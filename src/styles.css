@@ -1843,3 +1843,10 @@ input[type="text"]:focus {
 .trail-panel .tr-rivals .me { font-weight: 800; }
 .hud[data-level='off'] .trail-panel { display: none; }
 @media (max-width: 820px) { .trail-panel { bottom: auto; top: 64px; width: 160px; } .trail-panel .tr-tip { display: none; } }
+
+.map-credit {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #94a3b8;
+}

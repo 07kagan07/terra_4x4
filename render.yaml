@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: offroad-4x4
+    name: terra-4x4
     runtime: node
     plan: free
     region: frankfurt
