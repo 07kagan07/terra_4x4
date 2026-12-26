@@ -28,10 +28,14 @@ export interface DriveRequest {
   effRadius: number;
   steerAbs: number;
   massKg: number;
+  /** Bit i = the half shaft of wheel i is broken. */
+  broken: number;
 }
 
 /** Wheel, tyre, disc and half shaft (kg m^2). */
 const WHEEL_INERTIA = 2.8;
+/** What is left of a broken half shaft in the differential. */
+const STUB_INERTIA = 0.3;
 /** Below this a braked wheel counts as standing (rad/s). */
 const STICK = 0.003;
 
@@ -59,6 +63,11 @@ export class Powertrain {
   /** The box holds its gear and keeps crawling at idle until it is braked to a stop. */
   crawling = false;
   readonly edl = new Float64Array(4);
+  /** Torque each half shaft passes on to its wheel (N m). */
+  readonly shaftNm = new Float64Array(4);
+  /** Speed of the differential's four outputs: the wheel's own, or that of the stub once the shaft is broken. */
+  private readonly side = new Float64Array(4);
+  private wasBroken = 0;
   private shiftDir = 0;
   private cooldown = 0;
   private idleInt = 0;
@@ -81,6 +90,8 @@ export class Powertrain {
     this.stuckTime = this.accel = this.prevSpeed = 0;
     this.crawling = false;
     this.edl.fill(0);
+    this.shaftNm.fill(0);
+    this.wasBroken = 0;
     if (cold) this.coolantC = 84;
   }
 
@@ -145,7 +156,10 @@ export class Powertrain {
   }
 
   step(dt: number, r: DriveRequest, w: WheelLoads): void {
-    const s = this.spec, om = w.omega, low = r.mode === '4L';
+    const s = this.spec, wheel = w.omega, om = this.side, low = r.mode === '4L';
+    // A broken half shaft: the differential turns a loose stub, and the wheel only rolls along and brakes.
+    for (let i = 0; i < 4; i++) if (!(r.broken & this.wasBroken & (1 << i))) om[i] = wheel[i];
+    this.wasBroken = r.broken;
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.accel += ((r.forwardSpeed - this.prevSpeed) / dt - this.accel) * Math.min(1, dt * 5);
     this.prevSpeed = r.forwardSpeed;
@@ -231,8 +245,17 @@ export class Powertrain {
     A.fill(0);
     for (let i = 0; i < 4; i++) {
       const o = i * 6, tb = w.brake[i] + this.edl[i];
-      const cb = tb > 0 ? tb / Math.max(STICK, Math.abs(om[i])) : 0;
       q[i] = sh[i] * G;
+      if (r.broken & (1 << i)) {
+        A[o + i] = STUB_INERTIA / dt + 0.6;
+        A[o + 5] = (STUB_INERTIA / dt) * om[i];
+        const c = tb > 0 ? tb / Math.max(STICK, Math.abs(wheel[i])) : 0, m = WHEEL_INERTIA / dt + w.slope[i];
+        let x = (m * wheel[i] - w.react[i]) / (m + c + 0.6);
+        if (w.brake[i] > 0 && Math.abs(wheel[i]) <= STICK && Math.abs(x) <= STICK) x = 0;
+        wheel[i] = x;
+        continue;
+      }
+      const cb = tb > 0 ? tb / Math.max(STICK, Math.abs(om[i])) : 0;
       A[o + i] = WHEEL_INERTIA / dt + w.slope[i] + cb + 0.6;
       A[o + 5] = (WHEEL_INERTIA / dt + w.slope[i]) * om[i] - w.react[i];
     }
@@ -278,13 +301,20 @@ export class Powertrain {
     let newT = 0;
     for (let i = 0; i < 4; i++) {
       let x = A[i * 6 + 5];
+      newT += q[i] * x;
+      if (r.broken & (1 << i)) { this.shaftNm[i] = 0; continue; }
       // A brake that is stronger than the load holds the wheel dead still.
       if (w.brake[i] > 0 && Math.abs(om[i]) <= STICK && Math.abs(x) <= STICK) x = 0;
-      if (i > 1) rearNm += (WHEEL_INERTIA / dt) * (x - om[i]) + w.react[i] + w.slope[i] * (x - om[i]) + (w.brake[i] > 0 ? Math.min(w.brake[i], w.brake[i] * Math.abs(x) / STICK) * Math.sign(x) : 0);
+      const grip = (WHEEL_INERTIA / dt) * (x - om[i]) + w.react[i] + w.slope[i] * (x - om[i]) + (w.brake[i] > 0 ? Math.min(w.brake[i], w.brake[i] * Math.abs(x) / STICK) * Math.sign(x) : 0);
+      this.shaftNm[i] = grip;
+      if (i > 1) rearNm += grip;
+      newT += q[i] * (x - A[i * 6 + 5]);
       A[i * 6 + 5] = x;
-      newT += q[i] * x;
     }
-    for (let i = 0; i < 4; i++) om[i] = A[i * 6 + 5];
+    for (let i = 0; i < 4; i++) {
+      om[i] = A[i * 6 + 5];
+      if (!(r.broken & (1 << i))) wheel[i] = om[i];
+    }
 
     const tp = p0 + cp * (newE - newT), tl = cl * (newE - newT);
     this.wheelNm = eta * (tr * tp + tl) * G;
@@ -295,7 +325,7 @@ export class Powertrain {
 
     // --- brake-based traction control on spinning wheels (not in 2H) ---
     for (let a = 0; a < 4; a += 2) {
-      const d = Math.abs(om[a]) - Math.abs(om[a + 1]);
+      const d = Math.abs(wheel[a]) - Math.abs(wheel[a + 1]);
       const thr = 1.8 + r.steerAbs * v * 0.5;
       const on = s.hasEDL && r.traction && f > 0 && r.throttle > 0.05 && !(a === 0 ? r.frontLock : r.rearLock);
       const t = on ? Math.min(850, Math.max(0, Math.abs(d) - thr) * 170) : 0;

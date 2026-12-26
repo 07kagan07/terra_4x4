@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DriveMode, VehicleSpec } from '../vehicles/specs';
+import { AxleStress } from './axleStress';
 import { gripScale } from '../world/groundWetness';
 import { SOIL_PROFILES, computeTireSoilForces, SurfaceType, TireSoilInput, TireSoilOutput } from './terramechanics';
 import { WheelSoilStamp } from './soilDeformationTypes';
@@ -138,6 +139,8 @@ export class VehiclePhysics {
   hdcEnabled = false;
   /** Driver's switch; a change of vehicle or a reset leaves it as it was. */
   tractionControl = true;
+  /** Half shafts: they wear when overloaded and can snap. Survives resetAt(); only repair() mends them. */
+  readonly axles = new AxleStress();
   manualTrans = false;
   tirePsi = 32; // 8..40 PSI
 
@@ -189,7 +192,7 @@ export class VehiclePhysics {
   };
   private readonly request: DriveRequest = {
     throttle: 0, brake: 0, handbrake: false, mode: '4H', manual: false, rearLock: false, frontLock: false, traction: true, flooded: false,
-    forwardSpeed: 0, effRadius: 0.4, steerAbs: 0, massKg: 2000
+    forwardSpeed: 0, effRadius: 0.4, steerAbs: 0, massKg: 2000, broken: 0
   };
   private readonly carcass: CarcassParams = {
     kBase: 0, cMax: 0, maxSidewall: 0.1, rimGuardStart: 0.08, rimZone: 0.03, smoothAlpha: 1, bulgeBoost: 1
@@ -321,6 +324,7 @@ export class VehiclePhysics {
     this.rearDiffLock = false;
     this.frontDiffLock = false;
     this.hdcEnabled = false;
+    this.axles.repair();
     this.gear = 1;
     this.rpm = spec.idleRpm;
     this.turboBoostBar = 0;
@@ -1019,7 +1023,9 @@ export class VehiclePhysics {
     req.effRadius = sumEffR * 0.25;
     req.steerAbs = Math.abs(this.currentSteer);
     req.massKg = mTotal;
+    req.broken = this.axles.broken;
     train.step(dt, req, this.loads);
+    this.axles.update(dt, train.shaftNm, spec, this.currentSteer);
     this.gear = train.gear;
     this.rpm = train.rpm;
     this.turboBoostBar = train.boost * spec.maxBoostBar;

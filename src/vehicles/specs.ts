@@ -1,4 +1,6 @@
-export type VehicleId = 'ranger' | 'amarok';
+export type VehicleId = 'ranger' | 'amarok' | 'l200';
+/** Anything unknown (an older client, a damaged message) becomes the first truck. */
+export const asVehicleId = (v: unknown): VehicleId => (v === 'amarok' || v === 'l200' ? v : 'ranger');
 export type DriveMode = '2H' | '4A' | '4H' | '4L';
 
 export interface TorquePoint {
@@ -11,6 +13,8 @@ export interface VehicleSpec {
   make: string;
   model: string;
   displayName: string;
+  /** for name plates and lists */
+  shortName: string;
   defaultColor: string;
   // Dimensions (meters)
   length: number;
@@ -85,6 +89,8 @@ export interface VehicleSpec {
   steerRatio: number;         // steering wheel to road wheel
   winchStallN: number;
   winchLineSpeed: number;     // m/s without load
+  frontShaftNm: number;       // what one half shaft carries before it starts to give way; the front ones have CV joints
+  rearShaftNm: number;
 }
 
 export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
@@ -93,6 +99,7 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
     make: 'Ford',
     model: 'Ranger XLT 2.2 TDCi 4×4 (2017)',
     displayName: 'Ford Ranger XLT 2.2 TDCi',
+    shortName: 'Ford Ranger 2.2',
     defaultColor: '#c6ccd2',
     // Real 2017 T6.1 XLT 2.2 TDCi 4x4 (~2" suspension lift, wide negative-offset stance)
     length: 5.36,
@@ -174,13 +181,16 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
     coolingKwPerK: 0.62,
     steerRatio: 17.7,
     winchStallN: 44000,
-    winchLineSpeed: 0.65
+    winchLineSpeed: 0.65,
+    frontShaftNm: 2800,
+    rearShaftNm: 4300
   },
   amarok: {
     id: 'amarok',
     make: 'Volkswagen',
     model: 'Amarok V6 3.0 TDI 4MOTION',
     displayName: 'VW Amarok V6 4MOTION',
+    shortName: 'VW Amarok V6',
     defaultColor: '#1d4d85',
     // Real Gen 1 Facelift V6 3.0 TDI 4MOTION specs (distinct shorter wheelbase & Torsen feel!)
     length: 5.25,
@@ -261,7 +271,101 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
     coolingKwPerK: 0.92,
     steerRatio: 16.2,
     winchStallN: 44000,
-    winchLineSpeed: 0.65
+    winchLineSpeed: 0.65,
+    frontShaftNm: 3400,
+    rearShaftNm: 4500
+  },
+  l200: {
+    id: 'l200',
+    make: 'Mitsubishi',
+    model: 'L200 2.2 DI-D Super Select 4WD-II (2019)',
+    displayName: 'Mitsubishi L200 2.2 DI-D',
+    shortName: 'Mitsubishi L200',
+    defaultColor: '#c4581c',
+    // Fifth generation facelift, double cab: narrow, short wheelbase, long tail, the tightest turning circle of the three
+    length: 5.305,
+    width: 1.815,
+    height: 1.78,
+    wheelbase: 3.00,
+    trackFront: 1.52,
+    trackRear: 1.515,
+    frontOverhang: 0.88,
+    rearOverhang: 1.425,
+    groundClearance: 0.205,
+    wadingDepth: 0.60,
+    massKg: 1995,
+    frontWeightBias: 0.56,
+    cgHeight: 0.73,
+    // 265/60 R18 A/T
+    tireRadius: 0.388,
+    tireWidth: 0.265,
+    rimRadius: 0.233,
+    // Comfortable front, plain leaf springs for a one-tonne load at the back: it hops when empty
+    frontSpringStiffness: 30500,
+    frontDamperComp: 2350,
+    frontDamperReb: 4500,
+    frontRestLength: 0.44,
+    frontMaxTravel: 0.28,
+    frontAntiRoll: 10000,
+    rearSpringStiffness: 30000,
+    rearDamperComp: 2200,
+    rearDamperReb: 4300,
+    rearRestLength: 0.45,
+    rearMaxTravel: 0.32,
+    rearAntiRoll: 0,
+    // 4N14 2.2 DI-D: 150 PS at 3500 rpm, 400 Nm around 2000 rpm; light aluminium block, little below 1500 rpm
+    idleRpm: 750,
+    redlineRpm: 4500,
+    shiftUpRpm: 3550,
+    shiftDownRpm: 1500,
+    maxBoostBar: 1.7,
+    torqueCurve: [
+      { rpm: 700, torqueNm: 165 },
+      { rpm: 1000, torqueNm: 230 },
+      { rpm: 1400, torqueNm: 330 },
+      { rpm: 1750, torqueNm: 400 },
+      { rpm: 2250, torqueNm: 400 },
+      { rpm: 2750, torqueNm: 372 },
+      { rpm: 3500, torqueNm: 301 },
+      { rpm: 4000, torqueNm: 238 },
+      { rpm: 4400, torqueNm: 175 }
+    ],
+    engineBrakeNm: 112,
+    // Aisin 6-speed automatic
+    gearRatios: [3.600, 2.090, 1.488, 1.000, 0.687, 0.580],
+    reverseRatio: 3.732,
+    finalDriveRatio: 3.917,
+    lowRangeRatio: 2.566,
+    // Super Select II: 2H, 4H (Torsen centre differential), 4HLc, 4LLc
+    availableModes: ['2H', '4A', '4H', '4L'],
+    defaultMode: '4A',
+    awdFrontSplit: 0.40,
+    hasFrontLocker: false,
+    hasRearLocker: true,
+    hasEDL: true,
+    maxSteerDeg: 38,
+    maxBrakeTorqueNm: 4700,
+    brakeBiasFront: 0.69,
+    frontUnsprungKg: 48,
+    rearUnsprungKg: 76,
+    rearSpringBase: 0.66,
+    frontRollCentre: 0.12,
+    rearRollCentre: 0.42,
+    frontAntiDive: 0.11,
+    rearAntiSquat: 0.12,
+    bumpStopForceN: 20000,
+    engineInertia: 0.21,
+    naTorqueNm: 190,
+    turboLagS: 0.5,
+    stallRpm: 2150,
+    stallTorqueRatio: 1.85,
+    shiftTimeS: 0.38,
+    coolingKwPerK: 0.60,
+    steerRatio: 17.3,
+    winchStallN: 44000,
+    winchLineSpeed: 0.65,
+    frontShaftNm: 2650,
+    rearShaftNm: 3900
   }
 };
 

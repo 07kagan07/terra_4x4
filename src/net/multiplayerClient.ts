@@ -1,5 +1,5 @@
 import type { WeatherState } from '../world/weather';
-import type { VehicleId } from '../vehicles/specs';
+import { asVehicleId, type VehicleId } from '../vehicles/specs';
 import type { MapId } from '../world/worldTypes';
 import {
   HookEnd,
@@ -262,6 +262,7 @@ export class MultiplayerClient {
       compact.wa = [r3(state.wa[0]), r3(state.wa[1]), r3(state.wa[2])];
     }
     if (state.tr) compact.tr = state.tr;
+    if (state.ax) compact.ax = state.ax;
     this.sendRaw({ t: 'state', s: compact });
   }
 
@@ -447,7 +448,7 @@ export class MultiplayerClient {
         this.events.onPeerProfile(
           String(msg.id),
           String(msg.name || 'Oyuncu'),
-          msg.vehicleId === 'amarok' ? 'amarok' : 'ranger',
+          asVehicleId(msg.vehicleId),
           String(msg.color || '#c6ccd2')
         );
         break;

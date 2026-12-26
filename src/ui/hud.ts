@@ -130,7 +130,8 @@ export class OffroadHud {
   private selectedVehicle: VehicleId = 'ranger';
   private selectedColors: Record<VehicleId, string> = {
     ranger: VEHICLE_SPECS.ranger.defaultColor,
-    amarok: VEHICLE_SPECS.amarok.defaultColor
+    amarok: VEHICLE_SPECS.amarok.defaultColor,
+    l200: VEHICLE_SPECS.l200.defaultColor
   };
   private selectedSpawn = 'konyaalti';
   private selectedMap: MapId = 'konyaalti_feslikan';
@@ -882,8 +883,7 @@ export class OffroadHud {
       nameEl.textContent = name;
       const metaEl = document.createElement('div');
       metaEl.className = 'mp-player-meta';
-      const vLabel = vehicleId === 'ranger' ? 'Ranger 2.2' : 'Amarok V6';
-      metaEl.textContent = `${vLabel} • ${metaText}`;
+      metaEl.textContent = `${VEHICLE_SPECS[vehicleId].shortName} • ${metaText}`;
 
       textWrap.appendChild(nameEl);
       textWrap.appendChild(metaEl);
@@ -904,7 +904,7 @@ export class OffroadHud {
 
     el.appendChild(makeRow(`${hostId === null ? '👑 ' : ''}${localName} (Sen)`, localVehicleId, localColor, `${hostId === null ? 'Oda kurucusu • ' : ''}Telsiz K${radioChannelOf(null)}`));
     for (const p of peers) {
-      el.appendChild(makeRow(p.id === hostId ? `👑 ${p.name}` : p.name, p.vehicleId, p.color, `${p.id === hostId ? 'Oda kurucusu • ' : ''}${p.distanceM} m • Telsiz K${radioChannelOf(p.id)}`, p.id));
+      el.appendChild(makeRow(p.id === hostId ? `👑 ${p.name}` : p.name, p.vehicleId, p.color, `${p.id === hostId ? 'Oda kurucusu • ' : ''}${p.distanceM} m • Telsiz K${radioChannelOf(p.id)}${p.axles ? ' • 🔧 aks kırık' : ''}`, p.id));
     }
   }
 

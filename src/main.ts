@@ -24,6 +24,8 @@ import { installLightCulling } from './render/lightCulling';
 import { ResolutionGovernor } from './render/resolutionGovernor';
 import { InputManager } from './controls/inputManager';
 import type { PadAction } from './controls/controlSettings';
+import { AxleWatch } from './ui/axleWatch';
+import { axleList } from './physics/axleStress';
 import { CameraRig, fitFov, LookInput } from './controls/cameraRig';
 import { SettingsPanel } from './ui/settingsPanel';
 import { RadioPanel } from './ui/radioPanel';
@@ -237,6 +239,11 @@ class OffroadProvingGroundApp {
   private readonly _netInvQuat = new THREE.Quaternion();
   private readonly _netLocalHub = new THREE.Vector3();
   private readonly _combinedAnchors: WinchAnchor[] = [];
+  private readonly _truckState = { x: 0, z: 0, heading: 0, speed: 0, rearLock: false };
+  private readonly axleWatch = new AxleWatch(document.getElementById('hud')!, {
+    alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
+    sound: (k, d) => this.audio.playAxle(k, d)
+  });
   private readonly _netState: VehicleNetState = {
     p: [0, 0, 0],
     q: [0, 0, 0, 1],
@@ -1046,6 +1053,7 @@ class OffroadProvingGroundApp {
     this.trailRun?.placed(sp.id);
     this.world.updateStreaming?.(new THREE.Vector3(sp.x, 20, sp.z), true);
     this.physics.resetAt(sp.x, sp.z, sp.headingRad, this.world);
+    this.physics.axles.repair(); // starting points are repair stations
     this.physics.setDriveMode(this.getDefaultDriveModeForSpawn(sp.id));
     this.syncInterpToCurrent();
     const gY = this.world.sampleGround(sp.x, sp.z).height;
@@ -1074,7 +1082,8 @@ class OffroadProvingGroundApp {
     this.camVertOffsetSmooth = this.interpPos.y;
     this.audio.playMechanicalClunk(180);
     this.hud.syncDrivetrainButtons(this.physics);
-    this.hud.showAlert('Araç düzeltildi!', 'success', 1800);
+    const broken = this.physics.axles.broken;
+    this.hud.showAlert(broken ? `Araç düzeltildi ama aks hâlâ kırık (${axleList(broken)})` : 'Araç düzeltildi!', broken ? 'warn' : 'success', broken ? 3000 : 1800);
   }
 
   private handleDriveMode(mode: DriveMode): void {
@@ -1087,7 +1096,7 @@ class OffroadProvingGroundApp {
     this.hud.syncDrivetrainButtons(this.physics);
     const desc: Record<DriveMode, string> = {
       '2H': '2H (Arkadan İtiş)',
-      '4A': this.physics.spec.id === 'amarok' ? '4A Torsen 4MOTION (40:60 AWD)' : '4A Otomatik 4×4',
+      '4A': this.physics.spec.id === 'l200' ? '4H Super Select: Torsen 40:60, sürekli 4 çeker' : '4A Torsen 4MOTION (40:60 AWD)',
       '4H': '4H (Merkez Kilitli 4×4)',
       '4L': `4L Ağır Devir (${this.physics.spec.lowRangeRatio}:1 Kaya Tırmanış Torku)`
     };
@@ -2026,6 +2035,13 @@ class OffroadProvingGroundApp {
       : this.input.sample();
     if (modalOpen) this.input.pads.poll(true); // the menu button still works
 
+    this.remotePlayers.onAxles ??= (name, broken, added, dist) => {
+      if (added) this.audio.playAxle('snap', dist);
+      this.hud.showAlert(
+        added ? `🔧 ${name} aks kırdı (${axleList(added)}), ${Math.round(dist)} m uzakta: vinçle çekebilirsin` : `✅ ${name} aksını tamir etti`,
+        added ? 'warn' : 'success', added ? 5500 : 2600
+      );
+    };
     // Update remote multiplayer players & stamp their mud tracks BEFORE physics & GPU flush!
     this.remotePlayers.update(rawDt, this.camera, this.interpPos);
 
@@ -2101,6 +2117,15 @@ class OffroadProvingGroundApp {
       this.audio.playImpact(this.physics.impactSpeed, this.world.obstaclesNear?.(hit.x, hit.z), hit.x, hit.z);
       this.crashCooldown = 0.25;
     }
+    this.physics.axles.delicacy = this.input.settings.axleWear;
+    this._fwd.set(0, 0, 1).applyQuaternion(this.physics.quaternion);
+    const at = this._truckState;
+    at.x = this.physics.position.x;
+    at.z = this.physics.position.z;
+    at.heading = Math.atan2(this._fwd.x, this._fwd.z);
+    at.speed = this.physics.velocity.length();
+    at.rearLock = this.physics.rearDiffLock;
+    this.axleWatch.update(simDt, this.physics.axles, at, this.world.spawns, !this.garageOpen);
     this.impactFelt = Math.max(this.impactFelt * Math.exp(-rawDt * 14), this.physics.impactSpeed);
     this.physics.impactSpeed = 0;
     this.input.pads.rumble(this.physics, this.impactFelt, !modalOpen);
@@ -2185,6 +2210,7 @@ class OffroadProvingGroundApp {
         delete ns.wa;
       }
       ns.fl = flags;
+      ns.ax = this.physics.axles.broken;
       if (this.activeMapId === 'orman_parkuru' && this.trailRun) ns.tr = this.trailRun.report();
       else delete ns.tr;
       this.mp.sendState(ns);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { VehicleId } from './specs';
 
 /**
  * Materials of the trucks. All small parts share one material whose colour, roughness and metalness live in the
@@ -354,8 +355,9 @@ export interface TruckAtlas {
 
 const atlases = new Map<string, TruckAtlas>();
 
-export function getTruckAtlas(isRanger: boolean): TruckAtlas {
-  const key = isRanger ? 'ranger' : 'amarok';
+export function getTruckAtlas(key: VehicleId): TruckAtlas {
+  const isRanger = key === 'ranger';
+  const isL200 = key === 'l200';
   const hit = atlases.get(key);
   if (hit) return hit;
   const W = 1024;
@@ -399,7 +401,7 @@ export function getTruckAtlas(isRanger: boolean): TruckAtlas {
     g.fillStyle = '#15181c';
     g.textBaseline = 'middle';
     g.font = 'bold 84px "Arial Narrow", Arial, sans-serif';
-    g.fillText(isRanger ? '07 MYU 77' : '06 AMR 606', 280, 66, 420);
+    g.fillText(isRanger ? '07 MYU 77' : isL200 ? '07 MIT 200' : '06 AMR 606', 280, 66, 420);
   });
 
   const emblem = cell(0, 130, 256, 128, () => {
@@ -438,6 +440,14 @@ export function getTruckAtlas(isRanger: boolean): TruckAtlas {
       g.fillText('XLT', 128, 68);
       g.fillStyle = chrome(34, 92);
       g.fillText('XLT', 125, 64);
+    } else if (isL200) {
+      g.font = 'bold 62px Arial, sans-serif';
+      g.fillStyle = '#1d2227';
+      g.fillText('DI-D', 128, 50);
+      g.fillStyle = chrome(24, 76);
+      g.fillText('DI-D', 126, 47);
+      g.font = 'bold 25px Arial, sans-serif';
+      g.fillText('SUPER SELECT', 126, 98, 236);
     } else {
       g.font = 'bold 78px Arial, sans-serif';
       g.fillStyle = '#1d2227';
@@ -470,7 +480,7 @@ export function getTruckAtlas(isRanger: boolean): TruckAtlas {
     } else {
       g.font = 'bold 60px Arial, sans-serif';
       g.fillStyle = chrome(60, 190);
-      g.fillText('4MOTION', 252, 128);
+      g.fillText(isL200 ? '4WD' : '4MOTION', 252, 128);
     }
   });
 
@@ -501,7 +511,7 @@ export function getTruckAtlas(isRanger: boolean): TruckAtlas {
     g.font = '20px Arial';
     g.fillText('18°C', 274, 80);
     g.fillStyle = isRanger ? '#ffb347' : '#5bd0ff';
-    g.fillText(isRanger ? 'SYNC 3' : 'App-Connect', 262, 122, 108);
+    g.fillText(isRanger ? 'SYNC 3' : isL200 ? 'Super Select' : 'App-Connect', 262, 122, 108);
     g.fillRect(262, 150, 106, 30);
     g.fillRect(262, 192, 106, 30);
   });

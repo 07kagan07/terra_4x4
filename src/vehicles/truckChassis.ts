@@ -198,8 +198,8 @@ export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
     k.tube([[-0.24, frameY, -1.15], [-0.30, frameY + 0.05, zR + 0.34], [-0.36, frameY + 0.235, zR + 0.05], [-0.62, frameY + 0.20, zR - 0.36], [-0.68, frameY + 0.05, zR - 0.62], [-0.66, frameY + 0.02, tail + 0.24]], 0.029, 10, { smooth: 16 });
     k.use(POLISHED);
     const tip = (x: number): void => k.at(x, frameY + 0.012, tail + 0.17, () => k.lathe([[0.034, -0.10], [0.036, 0.13], [0.039, 0.135], [0.042, 0.13], [0.042, -0.10]].reverse() as V2[], 16), 0, Math.PI, 0);
-    tip(-0.66);
-    if (!R) {
+    if (spec.id !== 'l200') tip(-0.66); // the L200 hides a plain pipe behind the bumper
+    if (spec.id === 'amarok') {
       k.use(PIPE).tube([[-0.40, frameY + 0.03, tail + 0.42], [0.2, frameY + 0.05, tail + 0.40], [0.62, frameY + 0.02, tail + 0.34], [0.66, frameY + 0.012, tail + 0.24]], 0.027, 10, { smooth: 18 });
       k.use(POLISHED);
       tip(0.66);

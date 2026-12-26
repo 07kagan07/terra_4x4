@@ -53,7 +53,7 @@ const faces = new Map<string, THREE.CanvasTexture>();
 function rpmMax(spec: VehicleSpec): number {
   return spec.redlineRpm > 5200 ? 8000 : 6000;
 }
-const speedMax = (spec: VehicleSpec): number => (spec.id === 'ranger' ? 200 : 220);
+const speedMax = (spec: VehicleSpec): number => (spec.id === 'amarok' ? 220 : 200);
 
 function lampIcon(g: CanvasRenderingContext2D, i: number, x: number, y: number, s: number): void {
   const COLORS = ['#ffb000', '#ffb000', '#39d667', '#39d667', '#4aa3ff', '#ff3b2f', '#ffb000', '#ffb000', '#ff3b2f', '#ffb000'];

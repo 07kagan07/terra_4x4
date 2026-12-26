@@ -7,7 +7,7 @@ import { SR, add, clamp, env, filt, gauss, hit, hump, level, lerp, makeRng, mul,
  * rpm and load stay phase-locked at run time and can be crossfaded without beating.
  */
 
-export type Truck = 'ranger' | 'amarok';
+export type Truck = 'ranger' | 'amarok' | 'l200';
 export const RPM_POINTS = [740, 1080, 1560, 2250, 3200, 4400];
 
 interface EngineRecipe {
@@ -30,6 +30,8 @@ interface EngineRecipe {
 
 // 2.2 Duratorq: inline four, iron block, 1-3-4-2, chain drive, viscous fan. Even firing every 180 deg:
 // second order dominates, cylinder spread fills in the half orders, and the clatter is loud and hard.
+// 2.2 DI-D: the same firing order in an aluminium block with a very low compression ratio (14.4:1): softer knock, a thinner
+// and higher ring, a quicker electric fan.
 // 3.0 TDI: 90 deg V6 with split pins, fires every 120 deg alternating between banks. The two banks reach the
 // turbo through different path lengths, which puts orders 1.5 and 4.5 next to the third: the V6 growl.
 const RECIPES: Record<Truck, EngineRecipe> = {
@@ -38,6 +40,12 @@ const RECIPES: Record<Truck, EngineRecipe> = {
     modes: [560, 790, 1080, 1370, 1690, 2060, 2480, 2990, 3620, 4480, 5700, 7400],
     modeGain: [0.9, 1, 0.95, 0.8, 0.62, 0.46, 0.32, 0.21, 0.13, 0.08, 0.04, 0.02],
     knock: 0.8, tick: 0.45, fan: 0.6, pipeS: 0.0128, pipeR: -0.42, muffler: 780, bodyHz: [88, 152, 265, 430], gearOrder: 19
+  },
+  l200: {
+    trim: [1, 0.95, 1.03, 0.97], path: [0, 4, 7, 3], offset: [0, -0.4, 0.3, 0.2],
+    modes: [640, 910, 1230, 1580, 1950, 2380, 2900, 3480, 4200, 5150, 6400, 8100],
+    modeGain: [0.8, 1, 0.9, 0.72, 0.55, 0.42, 0.3, 0.2, 0.13, 0.08, 0.05, 0.02],
+    knock: 0.56, tick: 0.4, fan: 0.4, pipeS: 0.0136, pipeR: -0.4, muffler: 700, bodyHz: [96, 168, 285, 470], gearOrder: 17
   },
   amarok: {
     trim: [1, 0.89, 1.04, 0.87, 0.97, 0.92], path: [0, 15, 3, 19, 2, 13], offset: [0, 0.4, -0.3, 0.2, 0.2, -0.3],
@@ -48,7 +56,7 @@ const RECIPES: Record<Truck, EngineRecipe> = {
 };
 
 export function bakeEngineLoop(truck: Truck, rpm: number, load: 0 | 1): { rpm: number; data: Float32Array[] } {
-  const R = RECIPES[truck], cyl = R.trim.length, r = makeRng((truck === 'ranger' ? 101 : 907) + Math.round(rpm) * 7 + load * 13);
+  const R = RECIPES[truck], cyl = R.trim.length, r = makeRng({ ranger: 101, amarok: 907, l200: 503 }[truck] + Math.round(rpm) * 7 + load * 13);
   const seconds = clamp(4600 / rpm, 2.4, 5.2);
   const cycles = Math.max(12, Math.round((seconds * rpm) / 120));
   const n = Math.round((cycles * 120 * SR) / rpm);
@@ -136,7 +144,7 @@ export function bakeEngineLoop(truck: Truck, rpm: number, load: 0 | 1): { rpm: n
     ring(kB, bay, f * 1.043, tau, g * (m & 1 ? 0.55 : 0.9) * 0.2);
   }
   const burst = mul(white(n, r), kEnv);
-  filt(burst, 'bp', truck === 'ranger' ? 1500 : 1150, 0.5);
+  filt(burst, 'bp', truck === 'amarok' ? 1150 : 1500, 0.5);
   add(bay, burst, 0.9);
   // Structure-borne echo of every knock through the frame and panels: thickens the tail of the bursts.
   pipe(bay, 0.0083, 0.32, 2600); pipe(bay, 0.0131, -0.24, 1900);
@@ -184,14 +192,14 @@ function maxAbs(x: Float32Array): number {
 
 /** Starter motor working against compression, ending as the engine fires. */
 export function bakeCrank(truck: Truck): Float32Array {
-  const r = makeRng(truck === 'ranger' ? 31 : 37), n = Math.round(0.95 * SR), cyl = truck === 'ranger' ? 4 : 6;
+  const r = makeRng({ ranger: 31, amarok: 37, l200: 34 }[truck]), n = Math.round(0.95 * SR), cyl = truck === 'amarok' ? 6 : 4;
   const x = new Float32Array(n), k = new Float32Array(n), nz = white(n, r);
   let ph = 0, gear = 0, prev = 0;
   for (let i = 0; i < n; i++) {
     const t = i / SR, spin = Math.min(1, t / 0.12) * (t > 0.72 ? Math.max(0, 1 - (t - 0.72) / 0.18) : 1);
     ph += (235 / 60) * (cyl / 2) * spin / SR; // compression strokes
     const comp = 0.5 + 0.5 * Math.cos(2 * Math.PI * ph);
-    gear += (520 * (truck === 'ranger' ? 1 : 0.86) * (1 - 0.2 * comp) * (0.45 + 0.55 * spin)) / SR;
+    gear += (520 * { ranger: 1, amarok: 0.86, l200: 1.09 }[truck] * (1 - 0.2 * comp) * (0.45 + 0.55 * spin)) / SR;
     const s = 2 * Math.PI * gear;
     x[i] = spin * (0.6 + 0.4 * comp) * (0.3 * Math.sin(s) + 0.24 * Math.sin(2 * s + 1) + 0.18 * Math.sin(3.02 * s) + 0.1 * Math.sin(5.1 * s) + 0.75 * nz[i] * (0.4 + 0.6 * Math.max(0, Math.sin(s))));
     const kick = Math.floor(ph);

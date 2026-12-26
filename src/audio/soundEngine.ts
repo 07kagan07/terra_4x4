@@ -166,6 +166,7 @@ export class OffroadSoundEngine {
     this.bank.request('ranger');
     this.bank.request('world');
     this.bank.request('amarok');
+    this.bank.request('l200');
     document.addEventListener('visibilitychange', () => this.applyRunState());
   }
 
@@ -794,6 +795,24 @@ export class OffroadSoundEngine {
     this.shot(`${truck}:horn`, g, 1, 0, this.ext, 0, lp);
     this.shot(`${truck}:horn`, g * 0.13, 1, 0.5, this.ext, 0.19 + d * 0.001, 1500);
     this.shot(`${truck}:horn`, g * 0.07, 1, -0.6, this.ext, 0.34 + d * 0.001, 900);
+  }
+
+  /** Half shafts: groaning under load, letting go with a crack, or being replaced. */
+  playAxle(kind: 'creak' | 'snap' | 'repair', distanceM = 0): void {
+    if (!this.live || distanceM > 160) return;
+    const g = 1 / (1 + distanceM * 0.08), lp = distanceM > 3 ? clamp(9000 / (1 + distanceM * 0.035), 900, 9000) : 19000;
+    if (kind === 'creak') {
+      this.shot(`creak${(Math.random() * 3) | 0}`, 0.55 * g, 1.25 + Math.random() * 0.3, 0, this.ext, 0, lp);
+      this.shot('lock0', 0.22 * g, 1.3 + Math.random() * 0.3, 0, this.ext, 0.05, lp);
+    } else if (kind === 'snap') {
+      this.shot(`bang${(Math.random() * 3) | 0}`, 0.85 * g, 1.35, 0, this.ext, 0, lp, true);
+      this.shot('lock0', 0.9 * g, 0.72, 0, this.ext, 0.015, lp, true);
+      this.shot('unhook0', 0.4 * g, 0.7, 0, this.ext, 0.11, lp, true);
+      this.shot('lock0', 0.35 * g, 1.1, 0, this.ext, 0.24, lp);
+    } else {
+      this.shot('hook0', 0.4, 0.9);
+      this.shot('lock0', 0.4, 1.15, 0, this.ext, 0.18);
+    }
   }
 
   playWinchClank(attached: boolean): void {

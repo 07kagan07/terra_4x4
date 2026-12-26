@@ -68,15 +68,17 @@ function sanitizeName(raw, fallback) {
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
+const VEHICLE_COLORS = { ranger: '#c6ccd2', amarok: '#1d4d85', l200: '#c4581c' };
+
 function sanitizeVehicleId(raw) {
-  return raw === 'amarok' ? 'amarok' : 'ranger';
+  return Object.hasOwn(VEHICLE_COLORS, raw) ? raw : 'ranger';
 }
 
 function sanitizeColor(raw, vehicleId) {
   if (typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw)) {
     return raw.toLowerCase();
   }
-  return vehicleId === 'amarok' ? '#1d4d85' : '#c6ccd2';
+  return VEHICLE_COLORS[vehicleId];
 }
 
 function sendJson(ws, payload) {

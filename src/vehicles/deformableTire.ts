@@ -848,7 +848,9 @@ export function createDeformableTireMesh(
   const outerSign = isLeft ? 1 : -1;
 
   // 1. High-resolution GPU-Deforming Rubber Tire Mesh (finer for the local truck; cached and shared)
-  const sizeLabel = isRanger ? 'LT285/70R17' : 'LT255/60R18';
+  // L200: six straight spokes, machined faces over dark pockets
+  const isL200 = spec.id === 'l200';
+  const sizeLabel = isRanger ? 'LT285/70R17' : isL200 ? '265/60R18' : 'LT255/60R18';
   const tireTex = getSharedTireTextures(sizeLabel, isRanger);
   const uniforms: TireShaderUniforms = {
     uArcIndents: { value: new Float32Array(TIRE_ARC_SAMPLES) },
@@ -929,6 +931,8 @@ export function createDeformableTireMesh(
   const spokes = buildSpokes(
     isRanger
       ? { count: 6, a0: 0.13, a1: 0.25, w0: 0.036, w1: 0.03, x0: halfW * 0.38, x1: halfW * 0.78, depth: 0.03, r0: 0.05, r1: rimR * 0.97 }
+      : isL200
+      ? { count: 6, a0: 0.10, a1: 0.20, w0: 0.040, w1: 0.030, x0: halfW * 0.56, x1: halfW * 0.76, depth: 0.040, r0: 0.05, r1: rimR * 0.97 }
       : { count: 5, a0: 0.2, a1: 0.17, w0: 0.03, w1: 0.036, x0: halfW * 0.62, x1: halfW * 0.74, depth: 0.034, r0: 0.05, r1: rimR * 0.97 },
     outerSign
   );
@@ -1008,7 +1012,7 @@ export function createDeformableTireMesh(
 
   // 4. Non-Spinning Multi-Piston Performance Brake Caliper (straddles outer rotor rim!)
   const caliperPaintMat = new THREE.MeshStandardMaterial({
-    color: isRanger ? 0xdc2626 : 0x64748b, // Wildtrak Performance Red vs Amarok Anodized Slate
+    color: isRanger ? 0xdc2626 : isL200 ? 0x3b4048 : 0x64748b, // Wildtrak Performance Red vs Amarok Anodized Slate
     roughness: 0.28,
     metalness: 0.62
   });

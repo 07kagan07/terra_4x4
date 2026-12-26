@@ -1,6 +1,7 @@
 import { Kit, lerp, Look, rounded, Sink, smooth, Surface, V2, V3, clamp, bump, curve } from './panelMesher';
 import { TruckShape } from './truckShape';
 import { TruckAtlas } from './truckMaterials';
+import { l200Front, l200Rear } from './l200Body';
 
 export interface BodySinks {
   paint: Sink;
@@ -22,16 +23,16 @@ export const GLOSS: Look = { color: 0x08090b, rough: 0.16, metal: 0, dirt: 0.2 }
 export const RUBBER: Look = { color: 0x0a0b0c, rough: 0.9, metal: 0, dirt: 0.4 };
 export const CHROME: Look = { color: 0xdfe3e7, rough: 0.09, metal: 1, dirt: 0.5 };
 export const SATIN: Look = { color: 0xa9afb6, rough: 0.34, metal: 1, dirt: 0.7 };
-const REFLECTOR: Look = { color: 0xd5dade, rough: 0.2, metal: 1, dirt: 0 };
+export const REFLECTOR: Look = { color: 0xd5dade, rough: 0.2, metal: 1, dirt: 0 };
 const HOUSING: Look = { color: 0x15171a, rough: 0.35, metal: 0.2, dirt: 0 };
-const AMBER: Look = { color: 0xd8720c, rough: 0.3, metal: 0, dirt: 0.2 };
+export const AMBER: Look = { color: 0xd8720c, rough: 0.3, metal: 0, dirt: 0.2 };
 const CABIN: Look = { color: 0x24272b, rough: 0.86, metal: 0, dirt: 0 };
 const CABIN_DARK: Look = { color: 0x131517, rough: 0.85, metal: 0, dirt: 0 };
 const HEADLINER: Look = { color: 0x6b6963, rough: 0.95, metal: 0, dirt: 0 };
 
-const GAP = 0.0032;
+export const GAP = 0.0032;
 
-const flip = (l: V2[]): V2[] => l.map((p) => [-p[0], p[1]]);
+export const flip = (l: V2[]): V2[] => l.map((p) => [-p[0], p[1]]);
 
 /** Blocky extruded capitals, one unit wide and high. */
 const GLYPHS: Record<string, { o: V2[]; h?: V2[] }> = {
@@ -44,11 +45,14 @@ const GLYPHS: Record<string, { o: V2[]; h?: V2[] }> = {
   G: { o: [[0.16, 0], [1, 0], [1, 0.56], [0.54, 0.56], [0.54, 0.35], [0.73, 0.35], [0.73, 0.24], [0.3, 0.24], [0.27, 0.28], [0.27, 0.72], [0.3, 0.76], [1, 0.76], [1, 1], [0.16, 1], [0, 0.82], [0, 0.18]] },
   E: { o: [[0, 0], [1, 0], [1, 0.24], [0.28, 0.24], [0.28, 0.38], [0.86, 0.38], [0.86, 0.62], [0.28, 0.62], [0.28, 0.76], [1, 0.76], [1, 1], [0, 1]] },
   M: { o: [[0, 0], [0.2, 0], [0.2, 0.62], [0.5, 0.2], [0.8, 0.62], [0.8, 0], [1, 0], [1, 1], [0.8, 1], [0.5, 0.56], [0.2, 1], [0, 1]] },
+  L: { o: [[0, 0], [1, 0], [1, 0.24], [0.28, 0.24], [0.28, 1], [0, 1]] },
+  2: { o: [[0, 0], [1, 0], [1, 0.24], [0.42, 0.24], [0.94, 0.56], [1, 0.68], [1, 0.85], [0.85, 1], [0.15, 1], [0, 0.85], [0, 0.66], [0.27, 0.66], [0.31, 0.76], [0.69, 0.76], [0.72, 0.68], [0, 0.24]] },
+  0: { o: [[0.16, 0], [0.84, 0], [1, 0.18], [1, 0.82], [0.84, 1], [0.16, 1], [0, 0.82], [0, 0.18]], h: [[0.3, 0.24], [0.7, 0.24], [0.73, 0.28], [0.73, 0.72], [0.7, 0.76], [0.3, 0.76], [0.27, 0.72], [0.27, 0.28]] },
   K: { o: [[0, 0], [0.26, 0], [0.26, 0.34], [0.4, 0.48], [0.7, 0], [1, 0], [0.59, 0.64], [0.97, 1], [0.64, 1], [0.26, 0.64], [0.26, 1], [0, 1]] }
 };
 
 /** Letters standing proud of a surface. `map` turns text space (metres from the text centre) into the surface's u, v. */
-function lettering(k: Kit, f: Surface, text: string, w: number, h: number, pitch: number, depth: number, map: (x: number, y: number) => V2, out: V3, bevel = 0.0025): void {
+export function lettering(k: Kit, f: Surface, text: string, w: number, h: number, pitch: number, depth: number, map: (x: number, y: number) => V2, out: V3, bevel = 0.0025): void {
   [...text].forEach((ch, i) => {
     const g = GLYPHS[ch];
     if (!g) return;
@@ -59,7 +63,7 @@ function lettering(k: Kit, f: Surface, text: string, w: number, h: number, pitch
 }
 
 /** Side walls of a recess (outline going in by `depth`), facing inwards. */
-function well(k: Kit, f: Surface, outline: V2[], depth: number, out: V3, floor = true, draft = 0): void {
+export function well(k: Kit, f: Surface, outline: V2[], depth: number, out: V3, floor = true, draft = 0): void {
   k.panel(f, outline, { off: -depth, r: 0, depth: 0, du: 0.08, dv: 0.08, out, edgeOnly: !floor });
   const N = outline.length;
   let cu = 0;
@@ -129,7 +133,7 @@ function sweepX(k: Kit, prof: V2[], x0: number, x1: number, out: V3, nx = 1, ben
 }
 
 /** Frame looking along `yaw` from the nose: parts inside lamps are built facing +z. */
-function facing(k: Kit, p: V3, yaw: number, pitch: number, fn: () => void): void {
+export function facing(k: Kit, p: V3, yaw: number, pitch: number, fn: () => void): void {
   k.at(p[0], p[1], p[2], fn, pitch, yaw, 0);
 }
 
@@ -139,7 +143,7 @@ export function pointOn(f: Surface, u: number, v: number): V3 {
   return o;
 }
 
-function projector(k: Kit, S: BodySinks, r: number, lit: boolean): void {
+export function projector(k: Kit, S: BodySinks, r: number, lit: boolean): void {
   k.to(S.parts, REFLECTOR).lathe([[r * 1.36, 0.004], [r * 1.30, 0.012], [r * 1.18, 0.012], [r * 1.06, -0.012], [r, -0.022]], 24);
   k.use(GLOSS).lathe([[r * 1.36, 0.004], [r * 1.40, -0.03]], 24);
   // Bulging glass lens; the hot core sits behind it
@@ -148,7 +152,7 @@ function projector(k: Kit, S: BodySinks, r: number, lit: boolean): void {
   k.to(S.glass, { color: 0x9fc4e8, rough: 0.02, metal: 0, alpha: 0.16 }).lathe([[0, 0.014], [r * 0.4, 0.011], [r * 0.75, 0.0], [r, -0.02]], 18);
 }
 
-function bowlLamp(k: Kit, S: BodySinks, r: number): void {
+export function bowlLamp(k: Kit, S: BodySinks, r: number): void {
   k.to(S.parts, REFLECTOR).lathe([[r * 1.08, 0.012], [r, 0.012], [r * 0.93, -0.004], [r * 0.72, -0.024], [r * 0.4, -0.036], [r * 0.16, -0.038]], 24);
   k.use(CHROME).lathe([[r * 1.10, 0.0], [r * 1.08, 0.012]], 24);
   k.to(S.head).lathe([[0, -0.012], [r * 0.17, -0.016], [r * 0.2, -0.038]], 12);
@@ -183,6 +187,9 @@ export function buildBody(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): {
   if (R) {
     rangerFront(k, S, T, A);
     rangerRear(k, S, T, A);
+  } else if (T.id === 'l200') {
+    l200Front(k, S, T, A);
+    l200Rear(k, S, T, A);
   } else {
     amarokFront(k, S, T, A);
     amarokRear(k, S, T, A);
@@ -195,6 +202,7 @@ export function buildBody(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): {
 
 function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
   const R = T.isRanger;
+  const M = T.id === 'l200';
   const LEFT: V3 = [1, 0, 0];
   const d1 = T.doorFront;
   const d2 = T.doorSplit;
@@ -234,7 +242,7 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
     k.panel(T.flank, rounded([[z0, hTop], [z0, lo, 0.03], [z1, lo, 0.03], [z1, hTop]]), {
       du: 0.12, dv: 0.055, gap: GAP, r: 0.0045, depth: 0.03, out: LEFT, step: 0.06,
       fineU: [[handleZ - 0.085, handleZ + 0.085, 0.0243]],
-      fineV: [[hs - 0.036, hs + 0.084, 0.012], [T.sill + (R ? 0.25 : 0.18), T.sill + (R ? 0.36 : 0.27), 0.016]]
+      fineV: [[hs - 0.036, hs + 0.084, 0.012], [T.sill + (R ? 0.25 : 0.18), T.sill + (R ? 0.36 : M ? 0.33 : 0.27), 0.016]]
     });
     // Strap handle over its finger recess, with a keyhole on the front door
     const p = pointOn(T.flank, handleZ, hs);
@@ -257,7 +265,7 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
 
   // Sill below the doors and the cab corner that carries on into the C-pillar
   k.to(S.paint);
-  k.panel(T.flank, [[T.cabRear, T.sill], [d1, T.sill], [d1, T.doorLow], [d3, T.doorLow], [T.cabRear, T.doorLow]], { du: 0.12, dv: 0.03, gap: GAP, r: 0.004, depth: 0.03, out: LEFT });
+  k.panel(T.flank, [[T.cabEdge(T.sill), T.sill], [d1, T.sill], [d1, T.doorLow], [d3, T.doorLow], [T.cabEdge(T.sill), T.doorLow]], { du: 0.12, dv: 0.03, gap: GAP, r: 0.004, depth: 0.03, out: LEFT });
 
   // --- Uniside: C-pillar, cant rail and A-pillar as one pressing around the door openings ---
   const top = T.roofH - 0.004;
@@ -272,6 +280,9 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
     const h = lerp(top, T.hb, i / 10);
     zcBack.push([T.zC(h), h]);
   }
+  // The cab side ends where the bed begins: straight down, or swept forward
+  const sweep: V2[] = [];
+  if (M) for (let i = 0; i <= 12; i++) { const h = lerp(1.13, 0.80, i / 12); sweep.push([T.cabEdge(h), h]); }
   const frameA = (h: number): number => T.zA(h) - 0.052;
   const doorRearTop = d3 + (R ? 0.185 : 0.125);
   const innerA: V2[] = [];
@@ -283,7 +294,8 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
   const uniside: V2[] = [
     ...aFront,
     ...zcBack,
-    [T.cabRear, T.doorLow],
+    ...sweep,
+    [T.cabEdge(T.sill), T.doorLow],
     [d3, T.doorLow],
     [d3, hTop - 0.01],
     ...doorTopR,
@@ -348,14 +360,15 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
   // --- Bed side ---
   const bedTop = T.railH - 0.010;
   const b0 = T.bedFront;
-  const tail = T.zR - (R ? 1.23 : 1.24);
-  const lz = tail + (R ? 0.245 : 0.225);
-  const lampLow = R ? 0.868 : 0.868;
+  const tail = T.zR - T.tailLen;
+  const lz = tail + (R ? 0.245 : M ? 0.200 : 0.225);
+  const lampLow = M ? 0.796 : 0.868;
   const bedLow = R ? 0.60 : 0.555;
   const bumperTop = R ? 0.80 : 0.735;
   k.to(S.paint);
   const bedOutline: V2[] = [
-    [b0, T.sill + 0.03],
+    [T.cabEdge(T.sill) + b0 - T.cabRear, T.sill + 0.03],
+    ...sweep.slice().reverse().map((p): V2 => [p[0] + b0 - T.cabRear, p[1]]),
     [b0, bedTop],
     [lz, bedTop],
     [lz, lampLow],
@@ -376,7 +389,7 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
   for (const zc of [T.zF, T.zR]) {
     const path = T.arch(zc, 0.045, T.sill + 0.02, 18);
     const inner = zc > 0 ? 0.50 : 0.565;
-    const xo = 0.905;
+    const xo = M ? 0.872 : 0.905;
     const N = path.length - 1;
     k.patch(N, 1, (u, v, o) => {
       const t = clamp(u, 0, 1) * N;
@@ -397,7 +410,7 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
 
   // Mud flaps
   k.to(S.parts, RUBBER);
-  const xw = R ? 0.88 : 0.82;
+  const xw = R ? 0.88 : M ? 0.775 : 0.82;
   k.box(0.27, 0.25, 0.012, xw - 0.01, T.sill - 0.045, T.zF - T.archR - 0.035, 0.004, 0.10);
   k.box(0.29, 0.30, 0.012, xw - 0.01, T.sill - 0.02, T.zR - T.archR - 0.045, 0.004, 0.10);
 
@@ -450,7 +463,7 @@ function steps(k: Kit, S: BodySinks, T: TruckShape, s0: number, s1: number, hs: 
     });
   } else {
     k.to(S.parts, SATIN);
-    const x = 0.955;
+    const x = T.id === 'l200' ? 0.918 : 0.955;
     k.tube([[x - 0.16, hs + 0.05, s0 - 0.02], [x - 0.04, hs + 0.004, s0 + 0.05], [x, hs, s0 + 0.16], [x, hs, s1 - 0.16], [x - 0.04, hs + 0.004, s1 - 0.05], [x - 0.16, hs + 0.05, s1 + 0.02]], 0.036, 14, { smooth: 28 });
     k.use(PLASTIC);
     for (const z of [lerp(s0, s1, 0.27), lerp(s0, s1, 0.74)]) k.box(0.052, 0.012, 0.34, x, hs + 0.034, z, 0.005);
@@ -596,7 +609,7 @@ function hoodAndCowl(k: Kit, S: BodySinks, T: TruckShape): void {
   // Closes the corner where bonnet, fender tip and lamp meet
   const hc = R ? 1.096 : 1.060;
   k.sym(() => k.patch(10, 3, (u, v, o) => {
-    T.wrap()(lerp(R ? 0.68 : 0.70, 0.92, u), hc - 0.004, o);
+    T.wrap()(lerp(T.id === 'l200' ? 0.64 : R ? 0.68 : 0.70, 0.92, u), hc - 0.004, o);
     o[1] = hc - 0.004 + (R ? 0.010 : 0.014) * v;
     o[2] -= 0.002 + (R ? 0.105 : 0.075) * v;
   }, UP));
@@ -758,6 +771,7 @@ function greenhouse(k: Kit, S: BodySinks, T: TruckShape): void {
       q[0] *= 1 - 0.75 * t;
       q[2] = q[2] * (1 - 0.72 * t) - 0.045 * t;
     }));
+    if (T.id === 'l200') return;
     // Slim LED bar on low mounts at the front edge of the roof
     const zl = zf(0) - 0.13;
     const bx = (x: number): number => zl - 0.05 * (x / 0.55) ** 2;
@@ -787,8 +801,9 @@ function bed(k: Kit, S: BodySinks, T: TruckShape): void {
   const UP: V3 = [0, 1, 0];
   const LINER: Look = { color: 0x17191b, rough: 0.86, metal: 0, dirt: 0.35 };
   const z0 = T.bedFront - 0.035;
-  const z1 = T.zR - (R ? 1.23 : 1.24) + 0.115;
-  const xi = R ? 0.775 : 0.805;
+  const z1 = T.zR - T.tailLen + 0.115;
+  const M = T.id === 'l200';
+  const xi = R ? 0.775 : M ? 0.765 : 0.805;
   const fl = T.bedFloor;
   const top = T.railH - 0.03;
   k.to(S.parts, LINER);
@@ -811,7 +826,7 @@ function bed(k: Kit, S: BodySinks, T: TruckShape): void {
     return { us: u, f: (t) => { const a = Math.abs((((t * n) % 1) + 1) % 1 - 0.5) * p; return 0.012 * smooth(0.20 * p, 0.12 * p, a); } };
   };
   const wr = wallRibs(z0 - z1, 13);
-  const tubF = T.zR + T.archR + 0.06;
+  const tubF = Math.min(T.zR + T.archR + 0.06, z0 - 0.002);
   const tubR = T.zR - T.archR - 0.06;
   const tubH = R ? 1.095 : 1.045;
   const tubX = R ? 0.555 : 0.545;
@@ -847,7 +862,27 @@ function bed(k: Kit, S: BodySinks, T: TruckShape): void {
   const zt = pointOn(T.tail(), 0, T.railH)[2];
   k.at(0, T.railH - 0.012, zt + 0.047, () => k.pillow(2 * xi + 0.02, 0.034, 0.096, 0.012, 2));
 
-  if (!R) amarokGear(k, S, T, z0, z1);
+  if (T.id === 'amarok') amarokGear(k, S, T, z0, z1);
+  if (M) {
+    // Roll-up cover: narrow slats under a soft top, held by side rails
+    k.to(S.parts, { color: 0x0f1012, rough: 0.78, metal: 0, dirt: 0.6 });
+    const y = T.railH + 0.010;
+    const slats = 15;
+    const vs: number[] = [0];
+    for (let i = 0; i < slats; i++) for (const d of [0.04, 0.12, 0.88, 0.96]) vs.push((i + d) / slats);
+    vs.push(1);
+    k.patch(10, 1, (u, v, o) => {
+      const x = lerp(-1, 1, u);
+      const a = Math.abs((((v * slats) % 1) + 1) % 1 - 0.5) * 2;
+      o[0] = x * (xi + 0.045);
+      o[1] = y + 0.022 * (1 - x ** 4) - 0.005 * smooth(0.78, 0.94, a);
+      o[2] = lerp(z1 + 0.012, z0 + 0.004, v);
+    }, UP, undefined, undefined, vs);
+    k.use(SATIN);
+    k.sym(() => k.at(xi + 0.040, y + 0.004, (z0 + z1) / 2, () => k.pillow(0.030, 0.020, z0 - z1 - 0.02, 0.006, 1)));
+    k.use(PLASTIC);
+    k.at(0, y + 0.030, z0 - 0.07, () => k.pillow(2 * xi + 0.02, 0.040, 0.15, 0.018, 2));
+  }
 }
 
 function amarokGear(k: Kit, S: BodySinks, T: TruckShape, z0: number, z1: number): void {
@@ -896,7 +931,7 @@ function amarokGear(k: Kit, S: BodySinks, T: TruckShape, z0: number, z1: number)
 
 // =====================================================================================================================
 
-function bumperBadge(k: Kit, S: BodySinks, f: Surface, h: number, A: TruckAtlas, sgn: 1 | -1, out: V3): void {
+export function bumperBadge(k: Kit, S: BodySinks, f: Surface, h: number, A: TruckAtlas, sgn: 1 | -1, out: V3): void {
   k.to(S.parts, PLASTIC_DARK);
   const p: V2[] = [[-0.265, h - 0.062], [0.265, h - 0.062], [0.265, h + 0.062], [-0.265, h + 0.062]];
   k.panel(f, rounded(p.map((q): [number, number, number] => [q[0], q[1], 0.008]), 2), { du: 0.2, dv: 0.2, r: 0.003, depth: 0.012, off: 0.006, out });
@@ -1015,7 +1050,7 @@ function rangerFront(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): void {
   });
 }
 
-function bashPlate(k: Kit, S: BodySinks, T: TruckShape, half: number, h0: number): void {
+export function bashPlate(k: Kit, S: BodySinks, T: TruckShape, half: number, h0: number): void {
   const z1 = pointOn(T.wrap(), 0, h0)[2] - 0.02;
   k.to(S.parts, { color: 0x8d949b, rough: 0.42, metal: 1, dirt: 1 });
   const f: Surface = (x, t, o) => {
@@ -1060,7 +1095,7 @@ function honeycomb(k: Kit, f: Surface, r: number, inside: (x: number, h: number)
   }
 }
 
-function headlamp(k: Kit, S: BodySinks, T: TruckShape, lamp: V2[], inside: () => void): void {
+export function headlamp(k: Kit, S: BodySinks, T: TruckShape, lamp: V2[], inside: () => void): void {
   const out: V3 = [0.4, 0, 1];
   const base = T.wrap();
   k.to(S.parts, HOUSING);
@@ -1153,13 +1188,13 @@ function rangerRear(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): void {
 }
 
 /** Rear lamp: dark tub, glowing light guides, chrome cells and a deep red lens over it all. */
-function tailLamp(k: Kit, S: BodySinks, T: TruckShape, lamp: V2[], s0: number, s1: number, h0: number, h1: number): void {
-  const R = T.isRanger;
+export function tailLamp(k: Kit, S: BodySinks, T: TruckShape, lamp: V2[], s0: number, s1: number, h0: number, h1: number): void {
+  const R = T.id !== 'amarok';
   const out: V3 = [0.5, 0, -1];
   const base = T.wrap();
   k.to(S.parts, { color: 0x2a0606, rough: 0.35, metal: 0.3, dirt: 0 });
   well(k, base, lamp, 0.05, out);
-  const sm = T.plan.sAtZ(T.zR - (R ? 1.23 : 1.24) + 0.10);
+  const sm = T.plan.sAtZ(T.zR - T.tailLen + 0.10);
   const deep = T.wrap(() => -0.030);
   const mid = T.wrap(() => -0.020);
   const cell = (a: number, b: number, c: number, d: number, sink: Sink, look?: Look, r = 0.012, f = deep): void => {
@@ -1415,7 +1450,7 @@ function interior(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): void {
   k.to(S.parts, CABIN_DARK);
   k.occ = 0.5;
   // Floor, firewall, back wall
-  sweepX(k, [[zf + 0.10, 1.0], [zf, fl + 0.12], [zf - 0.25, fl], [zb, fl], [zb, T.hb + 0.04]], -0.86, 0.86, up);
+  sweepX(k, [[zf + 0.10, 1.0], [zf, fl + 0.12], [zf - 0.25, fl], [zb, fl], [zb, T.hb + 0.04]], -T.inner, T.inner, up);
   k.occ = 0.72;
   // Headliner and pillars seen from inside
   k.use(HEADLINER);
@@ -1454,7 +1489,7 @@ function interior(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): void {
       k.use(SATIN).tube([[0.775, 1.075, zm], [0.765, 1.08, zm + 0.05], [0.775, 1.075, zm + 0.10]], 0.007, 6);
       k.use(CABIN);
     }
-    k.use(CABIN_DARK).patch(1, 1, (u, v, o) => { o[0] = 0.86; o[1] = lerp(fl, T.hb, v); o[2] = lerp(zb, zf, u); }, [-1, 0, 0]);
+    k.use(CABIN_DARK).patch(1, 1, (u, v, o) => { o[0] = Math.max(T.inner, 0.845); o[1] = lerp(fl, T.hb, v); o[2] = lerp(zb, zf, u); }, [-1, 0, 0]);
   });
 
   // --- Dashboard ---
@@ -1566,16 +1601,18 @@ function interior(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): void {
 
 /** Dark inner skin: closes the view through the shut lines and is the only part of the body that casts shadows. */
 function underlay(k: Kit, S: BodySinks, T: TruckShape): void {
-  const R = T.isRanger;
+  const M = T.id === 'l200';
+  const wi = T.inner;
   k.to(S.shell);
   const cut = { r: 0, depth: 0 } as const;
   const L: V3 = [1, 0, 0];
   k.sym(() => {
     const top = (z: number): number => T.shoulder(z) + 0.15;
     // Behind fender and doors
-    k.panel(T.side, [[T.cabRear + 0.01, T.sill + 0.01], [T.zF - T.archR - 0.01, T.sill + 0.01], ...T.arch(T.zF, 0.012, 0.75, 12, T.sill + 0.02).reverse(), [T.zF + 0.52, 0.94], [T.zF + 0.46, 1.03], [T.zF + 0.40, top(1.8)], [T.doorFront, top(1)], [T.doorFront - 0.09, T.hb - 0.02], [T.cabRear + 0.01, T.hb - 0.02]], { ...cut, du: 0.16, dv: 0.10, off: -0.028, out: L, step: 0.12 });
-    const tail = T.zR - (R ? 1.23 : 1.24);
-    k.panel(T.side, [[T.bedFront - 0.01, T.sill + 0.05], ...T.arch(T.zR, 0.012, T.sill + 0.05, 12, 0.62), [tail + 0.30, 0.64], [tail + 0.30, T.railH - 0.02], [T.bedFront - 0.01, T.railH - 0.02]], { ...cut, du: 0.16, dv: 0.12, off: -0.024, out: L, step: 0.12 });
+    k.panel(T.side, [[T.cabEdge(T.sill) + 0.01, T.sill + 0.01], [T.zF - T.archR - 0.01, T.sill + 0.01], ...T.arch(T.zF, 0.012, 0.75, 12, T.sill + 0.02).reverse(), [T.zF + 0.52, 0.94], [T.zF + 0.46, 1.03], [T.zF + 0.40, top(1.8)], [T.doorFront, top(1)], [T.doorFront - 0.09, T.hb - 0.02], [T.cabRear + 0.01, T.hb - 0.02], ...(M ? [[T.cabRear + 0.01, 1.13], [T.cabEdge(0.80) + 0.01, 0.80]] as V2[] : [])], { ...cut, du: 0.16, dv: 0.10, off: -0.028, out: L, step: 0.12 });
+    const tail = T.zR - T.tailLen;
+    const wheel = T.arch(T.zR, 0.012, T.sill + 0.05, M ? 30 : 12, 0.62).filter((p) => p[0] < T.bedFront - 0.02);
+    k.panel(T.side, [[T.bedFront - 0.01, M ? wheel[0][1] : T.sill + 0.05], ...wheel, [tail + 0.30, 0.64], [tail + 0.30, T.railH - 0.02], [T.bedFront - 0.01, T.railH - 0.02]], { ...cut, du: 0.16, dv: 0.12, off: -0.024, out: L, step: 0.12 });
     // Cant rail and pillars
     k.panel(T.cab, [[T.zA(T.hb) - 0.075, T.hb - 0.04], [T.zA(T.hb) - 0.01, T.hb - 0.04], [T.zA(T.roofH) - 0.005, T.roofH - 0.01], [T.zC(T.roofH) + 0.01, T.roofH - 0.01], [T.zC(T.hb) + 0.01, T.hb - 0.04], [T.doorRear + 0.04, T.hb - 0.04], [T.doorRear + 0.21, T.roofH - 0.10], [T.doorSplit - 0.03, T.roofH - 0.10], [T.doorSplit - 0.03, T.hb - 0.04], [T.doorSplit + 0.03, T.hb - 0.04], [T.doorSplit + 0.03, T.roofH - 0.10], [T.zA(T.roofH - 0.10) - 0.075, T.roofH - 0.10]], { ...cut, du: 0.25, dv: 0.14, off: -0.022, out: L, step: 0.15 });
   });
@@ -1588,14 +1625,14 @@ function underlay(k: Kit, S: BodySinks, T: TruckShape): void {
   const back = T.tail(() => -0.055);
   k.patch(12, 3, (u, v, o) => back(lerp(-0.98, 0.98, u), lerp(T.sill + 0.10, T.railH - 0.03, v), o), null);
   // Bed floor and cab floor
-  for (const [z0, z1, h] of [[T.cabRear, T.zR + T.archR, T.bedFloor - 0.02], [T.zR - T.archR, T.zR - 1.20, T.bedFloor - 0.02], [T.zR + T.archR, T.zR - T.archR, T.bedFloor - 0.02]]) {
-    const w = z0 > T.zR && z1 < T.zR ? 0.56 : 0.86;
+  for (const [z0, z1, h] of [[T.cabRear, T.zR + T.archR, T.bedFloor - 0.02], [T.zR - T.archR, T.zR - T.tailLen + 0.035, T.bedFloor - 0.02], [T.zR + T.archR, T.zR - T.archR, T.bedFloor - 0.02]]) {
+    const w = z0 > T.zR && z1 < T.zR ? 0.56 : wi;
     k.patch(1, 1, (u, v, o) => { o[0] = lerp(-w, w, u); o[1] = h; o[2] = lerp(z0, z1, v); }, null);
   }
   // Blocks the view across the truck between cab and bed
   k.patch(1, 1, (u, v, o) => { o[0] = 0; o[1] = lerp(T.sill, T.railH - 0.05, v); o[2] = lerp(T.bedFront - 0.10, T.cabRear + 0.08, u); }, null);
-  k.patch(1, 1, (u, v, o) => { o[0] = lerp(-0.86, 0.86, u); o[1] = T.sill + 0.03; o[2] = lerp(T.cabRear, T.zF - T.archR, v); }, null);
-  k.patch(1, 1, (u, v, o) => { o[0] = lerp(-0.88, 0.88, u); o[1] = lerp(T.sill + 0.02, T.sill + 0.42, v); o[2] = T.zF - T.archR - 0.05; }, null);
+  k.patch(1, 1, (u, v, o) => { o[0] = lerp(-wi, wi, u); o[1] = T.sill + 0.03; o[2] = lerp(T.cabRear, T.zF - T.archR, v); }, null);
+  k.patch(1, 1, (u, v, o) => { o[0] = lerp(-wi - 0.02, wi + 0.02, u); o[1] = lerp(T.sill + 0.02, T.sill + 0.42, v); o[2] = T.zF - T.archR - 0.05; }, null);
   // Its upper half stands clear of the dashboard, whose lit faces would otherwise pick up shadow noise
   k.patch(1, 1, (u, v, o) => { o[0] = lerp(-0.60, 0.60, u); o[1] = lerp(T.sill + 0.42, T.hb - 0.03, v); o[2] = T.zF - T.archR + 0.12; }, null);
   // Cab glass does not cast; the seats and dash block enough light by themselves

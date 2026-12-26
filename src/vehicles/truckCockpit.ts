@@ -551,6 +551,20 @@ function steeringWheel(k: Kit, sink: Sink, T: TruckShape, cg: number, C: Record<
         k.patch(28, 1, (u, v, o) => { const a = u * 6.2832; o[0] = Math.cos(a) * 0.0315 * v; o[1] = Math.sin(a) * 0.0128 * v; o[2] = 0.0002; }, BACK, undefined, undefined, [0.02, 1]);
         k.use(CHROME).tube([[0.017, -0.003, -0.0008], [0.008, 0.004, -0.0008], [0.001, -0.003, -0.0008], [-0.008, 0.003, -0.0008], [-0.018, -0.002, -0.0008]], 0.0011, 5, { smooth: 14 });
       });
+    } else if (T.id === 'l200') {
+      k.use(C.TRIM).at(0, -0.114, 0.008, () => k.pillow(0.060, 0.100, 0.020, 0.008, 1, (q) => { q[0] *= 1 - 0.18 * smooth(0, 0.05, q[1]); }));
+      // Three diamonds
+      k.at(0, 0.000, -0.0236, () => {
+        k.use(CHROME);
+        for (const t of [0, 2.0944, -2.0944]) k.patch(1, 1, (u, v, o) => {
+          const a = 0.0118;
+          const p = u * a, q = v * a;
+          const x = (p - q) * 0.5, y = (p + q) * 0.866;
+          o[0] = x * Math.cos(t) - y * Math.sin(t);
+          o[1] = x * Math.sin(t) + y * Math.cos(t);
+          o[2] = 0;
+        }, BACK);
+      });
     } else {
       k.use(C.TRIM).at(0, -0.114, 0.008, () => k.pillow(0.050, 0.100, 0.020, 0.008, 1, (q) => { q[0] *= 1 + 0.20 * smooth(0, 0.05, q[1]); }));
       // Round badge with the two letters

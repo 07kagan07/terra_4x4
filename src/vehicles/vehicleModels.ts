@@ -44,6 +44,8 @@ export interface RemoteVehicleVisualPose {
   lightsOn: boolean;
   groundY: number;
   driveshaftAngle: number;
+  /** bit i = half shaft of wheel i is broken */
+  brokenAxles?: number;
   skipTireDeform?: boolean;
 }
 
@@ -121,7 +123,7 @@ function getTruckGeometry(spec: VehicleSpec): TruckGeometry {
   // The body is modelled in heights above the ground
   const T = truckShape(spec);
   let outside = { parts: 0, decal: 0 };
-  k.at(0, -spec.cgHeight, 0, () => { outside = buildBody(k, S, T, getTruckAtlas(spec.id === 'ranger')); });
+  k.at(0, -spec.cgHeight, 0, () => { outside = buildBody(k, S, T, getTruckAtlas(spec.id)); });
   buildChassis(k, S.mech, spec);
   const g = Object.fromEntries(Object.entries(S).map(([n, s]) => [n, s.toGeometry()])) as TruckGeometry;
   g.partsOutside = headOf(g.parts, outside.parts);
@@ -165,7 +167,7 @@ export function createVehicleVisual(
 
   const mats = createTruckMaterials(
     initialColor ?? spec.defaultColor,
-    getTruckAtlas(isRanger).texture,
+    getTruckAtlas(spec.id).texture,
     -spec.cgHeight + (isRanger ? 0.47 : 0.415),
     zFront,
     zRear
@@ -315,6 +317,7 @@ export function createVehicleVisual(
   const halfTrackF = spec.trackFront * 0.5;
   const halfTrackR = spec.trackRear * 0.5;
   let lastRemoteLights = false;
+  let brokenAxles = 0;
 
   /** Updates contact shadow, front double-wishbone IFS, solid rear axle, leaf springs, shocks & driveshaft */
   const applySharedChassisAndSuspension = (
@@ -398,7 +401,8 @@ export function createVehicleVisual(
       orientUnitBar(fs.tieRod, fs.rackEnd, tmpB, true);
 
       // 5. Dynamic CV Half-Shaft with Rubber Accordion Boots (Front Diff -> Wheel Hub!)
-      tmpB.set(lHub.x - side * 0.11, lHub.y, lHub.z);
+      if (brokenAxles & (1 << i)) tmpB.set(fs.diffOut.x + side * 0.20, fs.diffOut.y - 0.20, fs.diffOut.z + 0.05); // hangs from the differential
+      else tmpB.set(lHub.x - side * 0.11, lHub.y, lHub.z);
       orientUnitBar(fs.cv, fs.diffOut, tmpB, false);
     }
 
@@ -408,6 +412,9 @@ export function createVehicleVisual(
     axleQuat.setFromAxisAngle(zAxis, axleRoll);
     wheelPivots[2].rotateZ(axleRoll);
     wheelPivots[3].rotateZ(axleRoll);
+    // Without its shaft a rear wheel sits loose on the bearing and leans in at the top
+    if (brokenAxles & 4) wheelPivots[2].rotateZ(0.055);
+    if (brokenAxles & 8) wheelPivots[3].rotateZ(-0.055);
 
     rearAxleGroup.position.copy(axleMid);
     rearAxleGroup.quaternion.copy(axleQuat);
@@ -595,6 +602,7 @@ export function createVehicleVisual(
       }
 
       mats.uniforms.uMud.value = Math.min(1, mud);
+      brokenAxles = phys.axles.broken;
 
       const rlSpin = interpPose ? interpPose.spinAngle[2] : phys.wheels[2].spinAngle;
       const rrSpin = interpPose ? interpPose.spinAngle[3] : phys.wheels[3].spinAngle;
@@ -624,6 +632,7 @@ export function createVehicleVisual(
       }
 
       const staticLoadN = spec.massKg * 9.81 * 0.25;
+      brokenAxles = pose.brokenAxles ?? 0;
       const psiClamped = Math.max(8, Math.min(42, pose.tirePsi));
       const kTire = 62000 + psiClamped * 5900;
       mats.uniforms.uMud.value = Math.min(1, (pose.mudCoat[0] + pose.mudCoat[1] + pose.mudCoat[2] + pose.mudCoat[3]) * 0.25);

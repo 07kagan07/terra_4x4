@@ -40,6 +40,8 @@ export interface VehicleNetState {
   fl: number;
   /** Optional active winch anchor world coords [x, y, z] */
   wa?: [number, number, number];
+  /** Broken half shafts, bit i = wheel i */
+  ax?: number;
   /** Forest course: metres done, seconds, 1 when finished */
   tr?: [number, number, number];
 }

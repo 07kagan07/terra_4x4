@@ -35,6 +35,8 @@ export interface RemotePeerSummary {
   color: string;
   slot: number;
   distanceM: number;
+  /** bit i = half shaft of wheel i is broken */
+  axles: number;
 }
 
 interface NetSnapshot {
@@ -65,6 +67,7 @@ interface RemotePeerEntry {
   lastGroundZ: number;
   lastGroundY: number;
   collider: RemoteVehicleCollider;
+  axles: number;
 }
 
 const INTERP_DELAY_MS = 100;
@@ -89,7 +92,8 @@ function lerpSpinAngle(prev: number, curr: number, alpha: number): number {
 function drawNameplate(
   canvas: HTMLCanvasElement,
   profile: PeerProfile,
-  honking: boolean
+  honking: boolean,
+  axles = 0
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -141,11 +145,14 @@ function drawNameplate(
   // Vehicle badge subline
   ctx.fillStyle = honking ? '#1e293b' : '#94a3b8';
   ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
-  const vehBadge = profile.vehicleId === 'ranger' ? 'FORD RANGER 2.2' : 'VW AMAROK V6';
-  ctx.fillText(vehBadge, 52, H * 0.5 + 12);
+  const vehBadge = VEHICLE_SPECS[profile.vehicleId].shortName.toUpperCase();
+  if (axles && !honking) ctx.fillStyle = '#f87171';
+  ctx.fillText(axles ? `🔧 AKS KIRIK • ${vehBadge}` : vehBadge, 52, H * 0.5 + 12);
 }
 
 export class RemotePlayerManager {
+  /** A player's half shaft broke (added != 0) or all are whole again. */
+  onAxles: ((name: string, broken: number, added: number, distanceM: number) => void) | null = null;
   private readonly peers = new Map<string, RemotePeerEntry>();
   private readonly colliders: RemoteVehicleCollider[] = [];
   private readonly winchAnchors: WinchAnchor[] = [];
@@ -215,7 +222,7 @@ export class RemotePlayerManager {
       }
 
       if (vehChanged || colorChanged || nameChanged) {
-        drawNameplate(existing.nameplateCanvas, existing.profile, existing.hornTimer > 0);
+        drawNameplate(existing.nameplateCanvas, existing.profile, existing.hornTimer > 0, existing.axles);
         existing.nameplateTex.needsUpdate = true;
         existing.frontMeta.peerName = existing.profile.name;
         existing.frontMeta.color = existing.profile.color;
@@ -322,7 +329,8 @@ export class RemotePlayerManager {
         velocity,
         halfLength: spec.length * 0.5,
         halfWidth: spec.width * 0.5
-      }
+      },
+      axles: 0
     };
 
     // Hide visual until first valid state arrives
@@ -378,7 +386,7 @@ export class RemotePlayerManager {
     const entry = this.peers.get(id);
     if (!entry) return;
     entry.hornTimer = 0.55;
-    drawNameplate(entry.nameplateCanvas, entry.profile, true);
+    drawNameplate(entry.nameplateCanvas, entry.profile, true, entry.axles);
     entry.nameplateTex.needsUpdate = true;
   }
 
@@ -445,7 +453,8 @@ export class RemotePlayerManager {
         vehicleId: entry.profile.vehicleId,
         color: entry.profile.color,
         slot: entry.profile.slot,
-        distanceM: Math.round(dist)
+        distanceM: Math.round(dist),
+        axles: entry.axles
       });
     }
     return out;
@@ -542,9 +551,17 @@ export class RemotePlayerManager {
       if (entry.hornTimer > 0) {
         entry.hornTimer = Math.max(0, entry.hornTimer - dt);
         if (entry.hornTimer === 0) {
-          drawNameplate(entry.nameplateCanvas, entry.profile, false);
+          drawNameplate(entry.nameplateCanvas, entry.profile, false, entry.axles);
           entry.nameplateTex.needsUpdate = true;
         }
+      }
+      const axles = Number.isInteger(b.ax) ? b.ax! & 15 : 0;
+      if (axles !== entry.axles) {
+        const added = axles & ~entry.axles, whole = axles === 0;
+        entry.axles = pose.brokenAxles = axles;
+        drawNameplate(entry.nameplateCanvas, entry.profile, entry.hornTimer > 0, axles);
+        entry.nameplateTex.needsUpdate = true;
+        if (added || whole) this.onAxles?.(entry.profile.name, axles, added, pose.position.distanceTo(localPos));
       }
       entry.nameplate.position.set(pose.position.x, pose.position.y + 1.78, pose.position.z);
       const camDist = camera.position.distanceTo(entry.nameplate.position);

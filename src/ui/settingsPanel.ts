@@ -70,6 +70,7 @@ export class SettingsPanel {
         <h3>Görüntü</h3><label class="set-pick"><span>Grafik kalitesi</span></label>
         <h3>Ses</h3><div class="set-grid" data-box="snd"></div>
         <h3>Kokpit</h3><div class="set-grid" data-box="cab"></div>
+        <h3>Araç</h3><div class="set-grid" data-box="car"></div>
         <h3>Klavye ve dokunmatik</h3><div class="set-grid" data-box="keys"></div>
         <h3>Oyun kolu / direksiyon seti</h3>
         <select class="hud-select set-device" aria-label="Aygıt"></select>
@@ -99,6 +100,7 @@ export class SettingsPanel {
     this.addSlider('snd', { key: 'rad', label: 'Telsiz sesi', min: 0, max: 1.5, step: 0.05, text: vol, get: () => st.radioLevel, set: (v) => { st.radioLevel = v; } });
     this.addSlider('cab', { key: 'head', label: 'Baş hareketi', min: 0, max: 1, step: 0.05, text: (v) => (v === 0 ? 'Kapalı' : pct(v)), get: () => st.headMotion, set: (v) => { st.headMotion = v; } });
     this.addSlider('cab', { key: 'fov', label: 'Kokpit görüş açısı', min: 42, max: 78, step: 1, text: (v) => `${Math.round(v)}°`, get: () => st.cockpitFov, set: (v) => { st.cockpitFov = v; } });
+    this.addSlider('car', { key: 'axle', label: 'Aks kırılması', min: 0, max: 2, step: 0.25, text: (v) => (v === 0 ? 'Kapalı' : v < 1 ? 'Seyrek' : v === 1 ? 'Gerçekçi' : 'Sık'), get: () => st.axleWear, set: (v) => { st.axleWear = v; } });
     this.addSlider('keys', { key: 'ksteer', label: 'Direksiyon hızı', min: 0.4, max: 2, step: 0.1, text: speed, get: () => st.keySteer, set: (v) => { st.keySteer = v; } });
     this.addSlider('keys', { key: 'kpedal', label: 'Pedal hızı', min: 0.4, max: 2, step: 0.1, text: speed, get: () => st.keyPedal, set: (v) => { st.keyPedal = v; } });
     const tune = (key: 'steerDead' | 'steerCurve' | 'pedalDead' | 'pedalCurve' | 'rumble', label: string, min: number, max: number, step: number, text: (v: number) => string): void =>
