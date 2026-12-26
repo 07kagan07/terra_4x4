@@ -93,6 +93,24 @@ function sanitizeMap(map) {
   return MAPS.includes(map) ? map : null;
 }
 
+const WEATHER_KINDS = ['acik', 'bulutlu', 'sis', 'yagmur', 'kar'];
+const SLOWMO_STEPS = [1, 0.5, 0.2];
+
+function sanitizeWeather(raw) {
+  if (!raw || typeof raw !== 'object' || !WEATHER_KINDS.includes(raw.kind)) return null;
+  const out = { v: 1, kind: raw.kind };
+  for (const [k, max] of [['hour', 24], ['flow', 3600], ['wet', 1], ['puddle', 1], ['snow', 1]]) {
+    if (typeof raw[k] !== 'number' || !Number.isFinite(raw[k])) return null;
+    out[k] = r3(Math.max(0, Math.min(max, raw[k])));
+  }
+  return out;
+}
+
+/** Secret of one browser tab: lets the founder of a room take it back after a lost connection. Never sent on. */
+function sanitizeKey(raw) {
+  return typeof raw === 'string' && /^[a-z0-9]{12,40}$/.test(raw) ? raw : null;
+}
+
 function lowestFreeSlot(room) {
   const used = new Set();
   for (const peer of room.peers.values()) {
@@ -182,6 +200,12 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
     }
   }
 
+  /** The host alone decides what everybody shares: weather, clock, slow motion, map and clearing the tracks. */
+  function setHost(room, client) {
+    room.hostId = client.id;
+    broadcastRoom(room, { t: 'host', id: client.id });
+  }
+
   function removeClientFromRoom(client) {
     client.radioTx = false;
     if (!client.roomCode) return;
@@ -207,6 +231,9 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
     });
     if (room.peers.size === 0) {
       rooms.delete(oldCode);
+    } else if (room.hostId === client.id) {
+      // The one who has been here longest takes over
+      setHost(room, room.peers.values().next().value);
     }
   }
 
@@ -311,14 +338,16 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
 
           // Leave any previous room cleanly first
           removeClientFromRoom(client);
+          room = rooms.get(targetCode);
 
           client.vehicleId = sanitizeVehicleId(msg.vehicleId);
           client.color = sanitizeColor(msg.color, client.vehicleId);
           client.name = sanitizeName(msg.name, client.name);
           client.lastState = null;
 
+          const key = sanitizeKey(msg.key), founder = room && key !== null && key === room.founderKey;
           if (!room) {
-            room = { code: targetCode, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map) };
+            room = { code: targetCode, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1 };
             rooms.set(targetCode, room);
           }
 
@@ -338,6 +367,9 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             slot: client.slot,
             room: targetCode,
             map: room.map,
+            host: founder ? client.id : room.hostId,
+            wx: room.wx,
+            slow: room.slow,
             lanUrl,
             peers: existingPeers,
             winchLinks: Array.from(room.winchLinks.values())
@@ -347,15 +379,30 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             t: 'peer_join',
             peer: peerSummary(client, false)
           }, client.id);
+          if (founder) setHost(room, client);
           break;
         }
 
-        // One room, one map. Somebody alone in a room may change it; otherwise the room's map stands.
+        // One room, one map, chosen by the host; anybody else is told which one it is.
         case 'map': {
           const room = client.roomCode && rooms.get(client.roomCode);
           if (!room) return;
-          if (room.peers.size === 1) room.map = sanitizeMap(msg.map);
-          sendJson(ws, { t: 'room_map', map: room.map });
+          const map = sanitizeMap(msg.map);
+          if (room.hostId === client.id && map && map !== room.map) {
+            room.map = map;
+            broadcastRoom(room, { t: 'room_map', map });
+          } else sendJson(ws, { t: 'room_map', map: room.map });
+          break;
+        }
+
+        case 'room_set': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (!room || room.hostId !== client.id) return;
+          const wx = sanitizeWeather(msg.wx), slow = SLOWMO_STEPS.includes(msg.slow) ? msg.slow : null;
+          if (!wx && slow === null) return;
+          if (wx) room.wx = wx;
+          if (slow !== null) room.slow = slow;
+          broadcastRoom(room, { t: 'room_set', wx: room.wx, slow: room.slow }, client.id);
           break;
         }
 
@@ -461,7 +508,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
         case 'soil_reset': {
           if (!client.roomCode) return;
           const room = rooms.get(client.roomCode);
-          if (!room) return;
+          if (!room || room.hostId !== client.id) return;
           const now = Date.now();
           if (now - client.lastSoilResetMs < SOIL_RESET_COOLDOWN_MS) return;
           client.lastSoilResetMs = now;

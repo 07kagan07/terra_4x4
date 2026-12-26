@@ -56,6 +56,7 @@ const CAMERA_LABELS: Record<CameraMode, string> = {
 };
 
 const SLOWMO_STEPS = [1.0, 0.5, 0.2];
+const WEATHER_NAMES = { acik: '☀️ Hava açıldı', bulutlu: '☁️ Hava kapandı', sis: '🌫️ Sis çöktü', yagmur: '🌧️ Yağmur başladı', kar: '❄️ Kar başladı' };
 const TWO_PI = Math.PI * 2;
 
 export interface InterpolatedVehiclePose {
@@ -284,6 +285,11 @@ class OffroadProvingGroundApp {
     this.provingGroundWorld = new ProvingGroundWorld(this.renderer, textures);
     this.world = this.provingGroundWorld;
     this.env = setupProvingGroundScene(this.scene, this.renderer, this.provingGroundWorld);
+    // Dragging the clock fires many changes; one message at the end of a short pause is enough.
+    this.env.weather.onEdit = () => {
+      window.clearTimeout(this.shareTimer);
+      this.shareTimer = window.setTimeout(() => this.shareRoomSettings(), 150);
+    };
     this.gpsMiniMap = new GpsMiniMap(document.getElementById('gps-canvas') as HTMLCanvasElement | null);
     this.particles = new TerrainParticleSystem();
     this.scene.add(this.particles.points);
@@ -295,6 +301,7 @@ class OffroadProvingGroundApp {
       onStatusChange: (status, room) => {
         this.hud.setMpStatus(status, room, this.remotePlayers.getCount());
         if (status !== 'connected' && this.radio.online) this.radio.setOnline(false);
+        this.syncRoomControl();
       },
       onWelcome: (_id, slot, room, peers, winchLinks) => {
         this.remotePlayers.replaceAllPeers(peers);
@@ -432,6 +439,23 @@ class OffroadProvingGroundApp {
         this.audio.playHorn(dist);
         this.remotePlayers.triggerHornEffect(id);
       },
+      onHost: (id) => {
+        const mine = this.mp.isHost(), name = mine ? '' : this.peerName(id);
+        this.hud.showAlert(mine ? '👑 Oda artık sende: hava, saat, ağır çekim, harita ve iz temizleme senin elinde.' : `👑 Oda artık ${name} yönetiminde.`, 'success', 3800);
+        this.syncRoomControl();
+        this.shareRoomSettings();
+      },
+      onRoomSettings: (wx, slow, joined) => {
+        this.syncRoomControl();
+        if (this.mp.isHost()) {
+          this.shareRoomSettings();
+          return;
+        }
+        const w = this.env.weather, before = w.kind;
+        if (wx) w.applyState(wx, joined);
+        this.setSlowMo(Math.max(0, SLOWMO_STEPS.indexOf(slow)), !joined);
+        if (!joined && w.kind !== before) this.hud.showAlert(`${WEATHER_NAMES[w.kind]} (oda kurucusu havayı değiştirdi)`, 'success', 2600);
+      },
       onSoilReset: (_id, name) => {
         this.resetLocalSoilOnly();
         this.hud.showAlert(`🧹 ${name} çamur ve lastik izlerini sıfırladı.`, 'warn', 2200);
@@ -561,6 +585,7 @@ class OffroadProvingGroundApp {
         this.input.toggleTouchControls();
       },
       onResetSoil: () => {
+        if (this.refuseRoomControl('İzleri')) return;
         this.resetLocalSoilOnly();
         if (this.mp.isConnected()) {
           this.mp.sendSoilReset();
@@ -854,8 +879,15 @@ class OffroadProvingGroundApp {
     mapId: MapId,
     online: { name: string; roomCode: string } | null
   ): Promise<void> {
+    // A guest drives on the map of the room, whatever card was picked in the garage.
+    const roomMap = !online && !this.mp.mayControlRoom() ? this.mp.roomMap : null, moved = roomMap !== null && roomMap !== mapId;
+    if (moved) mapId = roomMap;
     const ok = await this.ensureMapLoaded(mapId);
     if (!ok) return;
+    if (moved) {
+      spawnId = Object.keys(this.world.spawns)[0];
+      this.refuseRoomControl('Haritayı');
+    }
     this.mp.map = mapId;
     this.garageOpen = false;
     this.spawnVehicle(vid, colorHex, spawnId);
@@ -875,7 +907,7 @@ class OffroadProvingGroundApp {
     this.mp.map = map;
     this.teleportTo(Object.keys(this.world.spawns)[0]);
     this.applySafeSpawnOffsetIfOccupied(this.mp.localSlot);
-    this.hud.showAlert('👥 Oda başka bir haritada oynuyordu, arkadaşlarının yanına geçtin.', 'success', 4500);
+    this.hud.showAlert('👥 Odanın haritasına geçtin, arkadaşların burada.', 'success', 4500);
   }
 
   private readDriveshaftAngle(): number {
@@ -1165,7 +1197,8 @@ class OffroadProvingGroundApp {
       this.activeVehicleId,
       this.activeColorHex,
       this.remotePlayers.getPeerSummaries(this.interpPos),
-      (id) => (id === null ? this.radio.channel : this.radio.channelOf(id))
+      (id) => (id === null ? this.radio.channel : this.radio.channelOf(id)),
+      this.mp.isHost() ? null : this.mp.hostId ?? ''
     );
   }
 
@@ -1758,10 +1791,46 @@ class OffroadProvingGroundApp {
     );
   }
 
+  private peerName(id: string | null): string {
+    return this.remotePlayers.getPeerSummaries(this.interpPos).find((p) => p.id === id)?.name ?? 'Oda kurucusu';
+  }
+
+  /** Tells a guest who decides, and returns true when the action must not happen. */
+  private refuseRoomControl(what: string): boolean {
+    if (this.mp.mayControlRoom()) return false;
+    this.hud.showAlert(`🔒 ${what} yalnızca oda kurucusu (${this.peerName(this.mp.hostId)}) değiştirebilir.`, 'warn', 2600);
+    return true;
+  }
+
+  private syncRoomControl(): void {
+    const free = this.mp.mayControlRoom();
+    this.env.weather.heldBy = free ? null : this.peerName(this.mp.hostId);
+    this.env.weather.onChange?.();
+    this.hud.setRoomLocked(!free);
+    if (this.mp.isConnected()) this.refreshMpPlayersUi();
+  }
+
+  private shareTimer = 0;
+  /** The host's weather goes out at once when changed, and again now and then: puddles and the clock move on. */
+  private shareRoomSettings(): void {
+    window.clearTimeout(this.shareTimer);
+    if (!this.mp.isConnected() || !this.mp.isHost()) return;
+    this.mp.sendRoomSettings(this.env.weather.getState(), SLOWMO_STEPS[this.slowMoIdx]);
+    this.shareTimer = window.setTimeout(() => this.shareRoomSettings(), 8000);
+  }
+
   private cycleSlowMo(): void {
-    this.slowMoIdx = (this.slowMoIdx + 1) % SLOWMO_STEPS.length;
+    if (this.refuseRoomControl('Ağır çekimi')) return;
+    this.setSlowMo((this.slowMoIdx + 1) % SLOWMO_STEPS.length, true);
+    this.shareRoomSettings();
+  }
+
+  private setSlowMo(index: number, tell: boolean): void {
+    if (index === this.slowMoIdx) return;
+    this.slowMoIdx = index;
     const sc = SLOWMO_STEPS[this.slowMoIdx];
     this.hud.setSlowMoScale(sc);
+    if (!tell) return;
     this.hud.showAlert(
       sc < 1 ? `⏱ Ağır Çekim: ${sc}x (Lastik ezilmesini yakından izleyin!)` : '⏱ Normal Hız (1x)',
       'success',

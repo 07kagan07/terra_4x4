@@ -99,6 +99,10 @@ export class Weather {
   wanted = false;
   /** Called after the player or the network changed something. */
   onChange: (() => void) | null = null;
+  /** Called when the player picked something in the panel; the host of a room passes it on. */
+  onEdit: (() => void) | null = null;
+  /** In somebody else's room: who decides about weather and clock */
+  heldBy: string | null = null;
 
   readonly precipitation = new Precipitation();
   private readonly look: Look = { ...LOOKS.acik };

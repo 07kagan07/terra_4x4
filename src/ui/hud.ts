@@ -673,6 +673,11 @@ export class OffroadHud {
     this.elMpOnlineBox?.classList.toggle('hidden', !online);
   }
 
+  /** Dims what only the host of a room may use; pressing it still explains why. */
+  setRoomLocked(locked: boolean): void {
+    for (const b of [document.getElementById('btn-slowmo'), this.elBtnResetSoil]) b?.classList.toggle('room-locked', locked);
+  }
+
   setMpPing(pingMs: number): void {
     if (!this.elMpPing) return;
     this.elMpPing.textContent = `${pingMs} ms`;
@@ -710,7 +715,9 @@ export class OffroadHud {
     localVehicleId: VehicleId,
     localColor: string,
     peers: RemotePeerSummary[],
-    radioChannelOf: (id: string | null) => number
+    radioChannelOf: (id: string | null) => number,
+    /** null = this player leads the room */
+    hostId: string | null
   ): void {
     const el = this.elMpPlayersList;
     if (!el) return;
@@ -759,9 +766,9 @@ export class OffroadHud {
       return row;
     };
 
-    el.appendChild(makeRow(`${localName} (Sen)`, localVehicleId, localColor, `Telsiz K${radioChannelOf(null)}`));
+    el.appendChild(makeRow(`${hostId === null ? '👑 ' : ''}${localName} (Sen)`, localVehicleId, localColor, `${hostId === null ? 'Oda kurucusu • ' : ''}Telsiz K${radioChannelOf(null)}`));
     for (const p of peers) {
-      el.appendChild(makeRow(p.name, p.vehicleId, p.color, `${p.distanceM} m • Telsiz K${radioChannelOf(p.id)}`, p.id));
+      el.appendChild(makeRow(p.id === hostId ? `👑 ${p.name}` : p.name, p.vehicleId, p.color, `${p.id === hostId ? 'Oda kurucusu • ' : ''}${p.distanceM} m • Telsiz K${radioChannelOf(p.id)}`, p.id));
     }
   }
 

@@ -23,6 +23,8 @@ const CSS = `
 .wx-row button span{display:block;font-size:17px;line-height:22px}
 .wx-row button:hover{background:rgba(255,255,255,.13)}
 .wx-row button.on{background:#f5821f;border-color:#f5821f;color:#fff}
+.wx-row button:disabled{opacity:.55;cursor:not-allowed}
+.wx-note{margin:2px 0 8px;color:#fbbf24;line-height:1.4}.wx-note[hidden]{display:none}
 .wx-label{color:#94a3b8;margin-bottom:4px}
 .wx-foot{color:#94a3b8;line-height:1.45}.wx-foot b{color:#f1f5f9}`;
 
@@ -32,6 +34,7 @@ export class WeatherPanel {
   private readonly clock: HTMLElement;
   private readonly slider: HTMLInputElement;
   private readonly foot: HTMLElement;
+  private readonly note = document.createElement('div');
   private readonly buttons: { el: HTMLButtonElement; on: () => boolean }[] = [];
   private timer = 0;
 
@@ -53,6 +56,8 @@ export class WeatherPanel {
     this.row(FLOWS.map(([f, label]) => ({ label, pick: () => (wx.flow = f), on: () => wx.flow === f })));
     this.label('Hava durumu');
     this.row(KINDS.map(([k, icon, label]) => ({ label, icon, pick: () => (wx.kind = k), on: () => wx.kind === k })));
+    this.note.className = 'wx-note';
+    r.insertBefore(this.note, this.slider);
     this.foot = document.createElement('div');
     this.foot.className = 'wx-foot';
     r.appendChild(this.foot);
@@ -89,8 +94,11 @@ export class WeatherPanel {
   }
 
   private set(fn: () => void): void {
-    fn();
-    this.wx.applyState({});
+    if (this.wx.heldBy === null) {
+      fn();
+      this.wx.applyState({});
+      this.wx.onEdit?.();
+    } else this.refresh();
   }
 
   private label(text: string): void {
@@ -120,7 +128,10 @@ export class WeatherPanel {
     const wx = this.wx, s = wx.getState(), m = Math.floor(s.hour * 60 + 0.5) % 1440;
     this.clock.textContent = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
     if (document.activeElement !== this.slider || wx.flow > 0) this.slider.value = String(s.hour);
-    for (const b of this.buttons) b.el.classList.toggle('on', b.on());
+    for (const b of this.buttons) { b.el.classList.toggle('on', b.on()); b.el.disabled = wx.heldBy !== null; }
+    this.slider.disabled = wx.heldBy !== null;
+    this.note.hidden = wx.heldBy === null;
+    this.note.textContent = `🔒 Saat ve havayı oda kurucusu belirliyor: ${wx.heldBy ?? ''}`;
     const ground = s.snow > 0.15 ? 'Karlı' : s.wet > 0.7 ? 'Islak, kaygan' : s.wet > 0.2 ? 'Nemli' : 'Kuru';
     let text = `Zemin: <b>${ground}</b> (ıslaklık %${Math.round(s.wet * 100)})`;
     if (wx.kind === 'kar') text += '<br>Büyük haritada kar 900 m üstüne, aşağıya yağmur yağar.';

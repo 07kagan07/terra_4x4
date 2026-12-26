@@ -1,3 +1,4 @@
+import type { WeatherState } from '../world/weather';
 import type { VehicleId } from '../vehicles/specs';
 import type { MapId } from '../world/worldTypes';
 import {
@@ -34,6 +35,10 @@ export interface MultiplayerClientEvents {
   /** first byte: slot of the talker, then u-law samples */
   onRadioVoice: (packet: Uint8Array) => void;
   onSoilReset: (id: string, name: string) => void;
+  /** Somebody else (or this player) now decides about the room */
+  onHost: (id: string) => void;
+  /** Weather and slow motion of the room; `joined` when they come with the welcome */
+  onRoomSettings: (wx: Partial<WeatherState> | null, slow: number, joined: boolean) => void;
   onWinchLinkSet: (link: RoomWinchLink) => void;
   onWinchLinkUpdate: (linkId: string, mode: WinchMode, restLength: number) => void;
   onWinchLinkRemove: (linkId: string, byName?: string) => void;
@@ -56,6 +61,19 @@ function resolveWsUrl(): string {
   return `${proto}//${window.location.host}/mp`;
 }
 
+/** Secret of this tab, so that whoever opened a room keeps it after a dropped connection. */
+function founderKey(): string {
+  const make = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    const k = sessionStorage.getItem('offroad.founder') ?? make();
+    sessionStorage.setItem('offroad.founder', k);
+    return k;
+  } catch {
+    return (memoryKey ??= make());
+  }
+}
+let memoryKey: string | null = null;
+
 export class MultiplayerClient {
   private ws: WebSocket | null = null;
   private status: MpConnectionStatus = 'offline';
@@ -75,6 +93,9 @@ export class MultiplayerClient {
 
   /** Map this player is on; a new room takes it over */
   map: MapId = 'proving_ground';
+  /** Map the room is on; the host's choice */
+  roomMap: MapId | null = null;
+  hostId: string | null = null;
   private pendingRoom = 'GENEL';
   private pendingProfile: { name: string; vehicleId: VehicleId; color: string } = {
     name: 'Sürücü',
@@ -90,6 +111,19 @@ export class MultiplayerClient {
 
   isConnected(): boolean {
     return this.status === 'connected' && this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  isHost(): boolean {
+    return this.localId !== null && this.hostId === this.localId;
+  }
+
+  /** Weather, clock, slow motion, map and tracks belong to the host while others may be around. */
+  mayControlRoom(): boolean {
+    return !this.isConnected() || this.isHost();
+  }
+
+  sendRoomSettings(wx: WeatherState, slow: number): void {
+    if (this.isHost()) this.sendRaw({ t: 'room_set', wx, slow });
   }
 
   connectAndJoin(
@@ -322,6 +356,8 @@ export class MultiplayerClient {
     }
     this.closeSocketOnly();
     this.localId = null;
+    this.hostId = null;
+    this.roomMap = null;
     this.roomCode = null;
     this.setStatus('offline', null);
   }
@@ -331,6 +367,7 @@ export class MultiplayerClient {
       t: 'join',
       room: this.pendingRoom,
       map: this.map,
+      key: founderKey(),
       name: this.pendingProfile.name,
       vehicleId: this.pendingProfile.vehicleId,
       color: this.pendingProfile.color
@@ -344,6 +381,12 @@ export class MultiplayerClient {
     } catch {
       // ignore closed write errors
     }
+  }
+
+  private takeRoomMap(map: unknown): void {
+    if (typeof map !== 'string') return;
+    this.roomMap = map as MapId;
+    this.events.onRoomMap(this.roomMap);
   }
 
   private setStatus(status: MpConnectionStatus, room: string | null): void {
@@ -369,14 +412,25 @@ export class MultiplayerClient {
         const room = String(msg.room);
         const peers = Array.isArray(msg.peers) ? (msg.peers as PeerWithState[]) : [];
         const winchLinks = Array.isArray(msg.winchLinks) ? (msg.winchLinks as RoomWinchLink[]) : [];
+        this.hostId = typeof msg.host === 'string' ? msg.host : null;
         this.setStatus('connected', room);
         this.events.onWelcome(this.localId, this.localSlot, room, peers, winchLinks);
-        if (typeof msg.map === 'string') this.events.onRoomMap(msg.map as MapId);
+        this.events.onRoomSettings(msg.wx && typeof msg.wx === 'object' ? (msg.wx as Partial<WeatherState>) : null, Number(msg.slow) || 1, true);
+        this.takeRoomMap(msg.map);
         this.sendRaw({ t: 'ping', ct: performance.now() });
         break;
       }
       case 'room_map': {
-        if (typeof msg.map === 'string') this.events.onRoomMap(msg.map as MapId);
+        this.takeRoomMap(msg.map);
+        break;
+      }
+      case 'host': {
+        this.hostId = String(msg.id);
+        this.events.onHost(this.hostId);
+        break;
+      }
+      case 'room_set': {
+        this.events.onRoomSettings(msg.wx && typeof msg.wx === 'object' ? (msg.wx as Partial<WeatherState>) : null, Number(msg.slow) || 1, false);
         break;
       }
       case 'peer_join': {
