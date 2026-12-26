@@ -123,7 +123,7 @@
         </div>
 
         <div class="controls-hint">
-          <span><b>PC:</b> WASD/Oklar • B: Korna • C: Kamera • X: X-Ray • T: Ağır Çekim • 1-4: 2H/4A/4H/4L • R/F: Dif. Kilit</span>
+          <span><b>PC:</b> WASD/Oklar • B: Korna • C: Kamera • X: X-Ray • T: Ağır Çekim • 1-4: 2H/4A/4H/4L • R: Dif. Kilit • L: Far • Ğ/Ü: Lastik basıncı</span>
           <span><b>Mobil & Online:</b> Arkadaşlarınla aynı odada sür, çamur izlerini paylaş, birbirini vinçle çek!</span>
         </div>
       </div>
@@ -136,7 +136,13 @@
       <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wave" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="cross" d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></symbol>
       <symbol id="i-touch" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></symbol>
       <symbol id="i-recover" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.3-5.2M5 4v4.5h4.5"/></symbol>
-      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M5.6 18.4l2.2-2.2M16.2 7.8l2.2-2.2"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M10.3 3h3.4l.5 2.6 1.9.8 2.2-1.5 2.4 2.4-1.5 2.2.8 1.9 2.6.5v3.4l-2.6.5-.8 1.9 1.5 2.2-2.4 2.4-2.2-1.5-1.9.8-.5 2.6h-3.4l-.5-2.6-1.9-.8-2.2 1.5-2.4-2.4 1.5-2.2-.8-1.9-2.6-.5v-3.4l2.6-.5.8-1.9-1.5-2.2 2.4-2.4 2.2 1.5 1.9-.8z" transform="translate(1.1 .9) scale(.91)"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><path d="M3 12h5M16 12h5M3 7v10M21 7v10"/><rect x="8" y="8" width="8" height="8" rx="1.5"/></symbol>
+      <symbol id="i-hill" viewBox="0 0 24 24"><path d="M3 6l18 13H3zM11 4.5l6 4.3M17 4.8v4h-4"/></symbol>
+      <symbol id="i-winch" viewBox="0 0 24 24"><path d="M12 3v8M12 11a4.5 4.5 0 1 1-4.5 4.5"/><circle cx="12" cy="4.5" r="1.6"/></symbol>
+      <symbol id="i-erase" viewBox="0 0 24 24"><path d="M9 19l-5-5 9-9 7 7-7 7zM8.5 9.5l7 7M9 19h11"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.5 2.6c-.8.4-1.1.8-1.1 1.7M12 16.8v.1"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
       <symbol id="i-hud" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0M12 17l4-6"/></symbol>
       <symbol id="i-xray" viewBox="0 0 24 24"><path d="M3 15v-3l4-1 2-4h7l3 4 2 1v3" stroke-dasharray="2.5 2"/><circle cx="7.5" cy="16" r="2.4"/><circle cx="17" cy="16" r="2.4"/></symbol>
       <symbol id="i-slow" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M10 3h4"/></symbol>
@@ -160,8 +166,6 @@
             <span class="dot"></span>
             <span id="hud-surface-name">KAYA / TAŞ</span>
           </div>
-          <button id="btn-xray" class="hud-icon-btn" title="Şeffaf Gövde / Süspansiyon İnceleme (X)"><svg class="ic"><use href="#i-xray"/></svg></button>
-          <button id="btn-slowmo" class="hud-icon-btn" title="Ağır Çekim (T)"><svg class="ic"><use href="#i-slow"/></svg><span id="slowmo-label">1x</span></button>
         </div>
 
         <div class="hud-top-right">
@@ -181,17 +185,21 @@
             <option value="moguls">〰️ Çapraz Artikülasyon</option>
             <option value="ramp">📐 22° RTI Rampası</option>
           </select>
-          <button id="btn-reset-soil" class="hud-icon-btn" title="Çamur, Bataklık & Lastik İzlerini Sıfırla">İzleri sil</button>
-          <button id="btn-camera" class="hud-icon-btn" title="Kamera (C)"><svg class="ic"><use href="#i-cam"/></svg><span id="cam-label">Takip</span></button>
-          <button id="btn-horn" class="hud-icon-btn" title="Korna (B)"><svg class="ic"><use href="#i-horn"/></svg></button>
-          <button id="btn-lights" class="hud-icon-btn" title="Farlar (L)"><svg class="ic"><use href="#i-light"/></svg></button>
-          <button id="btn-audio" class="hud-icon-btn" title="Ses"><svg class="ic"><use href="#i-sound"/></svg></button>
-          <button id="btn-touch-toggle" class="hud-icon-btn" title="Dokunmatik Kontroller"><svg class="ic"><use href="#i-touch"/></svg></button>
-          <button id="btn-recover" class="hud-icon-btn warn" title="Aracı Düzelt (Backspace)"><svg class="ic"><use href="#i-recover"/></svg></button>
-          <button id="btn-settings" class="hud-icon-btn" title="Ayarlar: ses, kokpit, kontroller (O)"><svg class="ic"><use href="#i-gear"/></svg></button>
-          <button id="btn-help" class="hud-icon-btn" title="Rehber">?</button>
+          <button id="btn-camera" class="hud-icon-btn" title="Kamera değiştir (C)"><svg class="ic"><use href="#i-cam"/></svg><span id="cam-label">Takip</span></button>
+          <button id="btn-audio" class="hud-icon-btn" title="Sesi aç / kapat"><svg class="ic"><use href="#i-sound"/></svg></button>
+          <button id="btn-settings" class="hud-icon-btn" title="Ayarlar: görüntü, ses, kokpit, kontroller (O)"><svg class="ic"><use href="#i-gear"/></svg><span class="lbl">Ayarlar</span></button>
+          <button id="btn-more" class="hud-icon-btn" title="Diğer araçlar" aria-haspopup="true" aria-expanded="false"><svg class="ic"><use href="#i-menu"/></svg><span class="lbl">Menü</span></button>
           <button id="btn-hud" class="hud-icon-btn" title="Göstergeler: tam / sade / gizli (U)"><svg class="ic"><use href="#i-hud"/></svg></button>
         </div>
+      </div>
+
+      <!-- Rarely used tools, opened from the top bar -->
+      <div id="more-menu" class="more-menu hidden">
+        <button id="btn-xray"><svg class="ic"><use href="#i-xray"/></svg><span>Şeffaf gövde</span><kbd>X</kbd></button>
+        <button id="btn-slowmo"><svg class="ic"><use href="#i-slow"/></svg><span>Ağır çekim <em id="slowmo-label">1x</em></span><kbd>T</kbd></button>
+        <button id="btn-reset-soil"><svg class="ic"><use href="#i-erase"/></svg><span>Lastik izlerini sil</span></button>
+        <button id="btn-touch-toggle"><svg class="ic"><use href="#i-touch"/></svg><span>Dokunmatik kontroller</span></button>
+        <button id="btn-help"><svg class="ic"><use href="#i-help"/></svg><span>Tuşlar ve rehber</span></button>
       </div>
 
       <!-- Alert Banner -->
@@ -351,33 +359,48 @@
         </div>
       </div>
 
-      <!-- Right: 4x4 Drivetrain & Live Tire Pressure (8-40 PSI) Console -->
+      <!-- Right: everything the driver switches while driving -->
       <div class="hud-drivetrain" id="hud-drivetrain">
         <div class="dt-group">
-          <span class="dt-label">AKTARMA</span>
+          <span class="dt-label">ÇEKİŞ</span>
           <div class="dt-seg" id="drive-mode-seg">
-            <button data-mode="2H">2H</button>
-            <button data-mode="4A">4A</button>
-            <button data-mode="4H">4H</button>
-            <button data-mode="4L" class="active">4L</button>
+            <button data-mode="2H"><kbd>1</kbd><b>2H</b><small>Arkadan</small></button>
+            <button data-mode="4A"><kbd>2</kbd><b>4A</b><small>Otomatik</small></button>
+            <button data-mode="4H"><kbd>3</kbd><b>4H</b><small>4 çeker</small></button>
+            <button data-mode="4L" class="active"><kbd>4</kbd><b>4L</b><small>Ağır</small></button>
           </div>
-        </div>
-        <div class="dt-group">
-          <span class="dt-label">KİLİTLER & YARDIM</span>
-          <div class="dt-toggles">
-            <button id="btn-rear-lock" class="dt-btn" title="Arka Diferansiyel Kilidi (R)">ARKA KİLİT</button>
-            <button id="btn-front-lock" class="dt-btn" title="Ön Diferansiyel Kilidi (F)">ÖN KİLİT</button>
-            <button id="btn-hdc" class="dt-btn" title="Yokuş İniş Kontrolü (H)">HDC</button>
-            <button id="btn-winch" class="dt-btn winch" title="Vinç Bağla / Çek (V)">VİNÇ</button>
-          </div>
+          <div class="dt-hint" id="mode-hint"></div>
         </div>
         <div class="dt-group psi-group">
           <div class="psi-head">
-            <span class="dt-label">LASTİK BASINCI (CANLI)</span>
-            <strong id="val-psi">22 PSI</strong>
+            <span class="dt-label">LASTİK BASINCI</span>
+            <small id="val-bar">1,5 bar</small>
           </div>
-          <input id="slider-psi" type="range" min="8" max="40" step="1" value="22" />
-          <div class="psi-hint" id="psi-hint">Arazi / Kaya Sarma (Orta Yanak Esnemesi)</div>
+          <div class="psi-row">
+            <button id="btn-psi-down" class="psi-step" title="Basıncı düşür (Ğ veya [)">−<kbd>Ğ</kbd></button>
+            <strong id="val-psi">22 PSI</strong>
+            <button id="btn-psi-up" class="psi-step" title="Basıncı artır (Ü veya ])">+<kbd>Ü</kbd></button>
+          </div>
+          <input id="slider-psi" type="range" min="8" max="40" step="1" value="22" aria-label="Lastik basıncı" />
+          <div class="psi-presets" id="psi-presets">
+            <button data-psi="12"><b>12</b><small>Çamur, kar</small></button>
+            <button data-psi="16"><b>16</b><small>Kum, kaya</small></button>
+            <button data-psi="22" class="active"><b>22</b><small>Toprak</small></button>
+            <button data-psi="32"><b>32</b><small>Asfalt</small></button>
+          </div>
+          <div class="dt-hint" id="psi-hint"></div>
+        </div>
+        <div class="dt-group">
+          <span class="dt-label">ARAÇ</span>
+          <div class="dt-toggles">
+            <button id="btn-rear-lock" class="ctl" title="Arka diferansiyel kilidi (R)"><svg class="ic"><use href="#i-lock"/></svg><span class="ctl-t"><b>Arka kilit</b><small>Serbest</small></span><kbd>R</kbd></button>
+            <button id="btn-front-lock" class="ctl" title="Ön diferansiyel kilidi (F)"><svg class="ic"><use href="#i-lock"/></svg><span class="ctl-t"><b>Ön kilit</b><small>Serbest</small></span><kbd>F</kbd></button>
+            <button id="btn-hdc" class="ctl" title="Yokuş iniş kontrolü, HDC (H)"><svg class="ic"><use href="#i-hill"/></svg><span class="ctl-t"><b>Yokuş iniş</b><small>Kapalı</small></span><kbd>H</kbd></button>
+            <button id="btn-lights" class="ctl light" title="Farları yak / söndür (L)"><svg class="ic"><use href="#i-light"/></svg><span class="ctl-t"><b>Farlar</b><small>Kapalı</small></span><kbd>L</kbd></button>
+            <button id="btn-horn" class="ctl" title="Korna (B)"><svg class="ic"><use href="#i-horn"/></svg><span class="ctl-t"><b>Korna</b><small>Bas</small></span><kbd>B</kbd></button>
+            <button id="btn-winch" class="ctl winch" title="Vinç bağla / çek (V)"><svg class="ic"><use href="#i-winch"/></svg><span class="ctl-t"><b>Vinç</b><small>Bağla</small></span><kbd>V</kbd></button>
+            <button id="btn-recover" class="ctl" title="Devrilen veya saplanan aracı düzelt (Backspace)"><svg class="ic"><use href="#i-recover"/></svg><span class="ctl-t"><b>Düzelt</b><small>Aracı çevir</small></span><kbd>⌫</kbd></button>
+          </div>
         </div>
       </div>
 
@@ -388,6 +411,7 @@
           <div class="rpm-meta">
             <span id="val-rpm">750 RPM</span>
             <span id="val-temp"></span>
+            <span id="val-drive"></span>
             <button id="btn-trans-mode" class="trans-pill" title="Otomatik / Manuel Vites">AUTO</button>
           </div>
         </div>
@@ -410,6 +434,12 @@
       <!-- Mobile Touch Controls -->
       <div id="touch-controls" class="touch-controls hidden">
         <div class="touch-left">
+          <div class="t-quick">
+            <button class="t-btn" id="t-mode" aria-label="Çekiş modunu değiştir"><b>4H</b><small>çekiş</small></button>
+            <button class="t-btn" id="t-psi" aria-label="Lastik basıncını değiştir"><b>22</b><small>PSI</small></button>
+            <button class="t-btn" id="t-light" aria-label="Farlar"><svg class="ic"><use href="#i-light"/></svg></button>
+            <button class="t-btn" id="t-horn" aria-label="Korna"><svg class="ic"><use href="#i-horn"/></svg></button>
+          </div>
           <div class="steer-pad" id="steer-pad">
             <div class="steer-track">
               <div class="steer-center-mark"></div>
@@ -459,7 +489,7 @@
               <li><b>O</b>: Ayarlar: ses düzeyi, oyun kolu, direksiyon seti, baş hareketi • <b>Ğ / Ü</b>: Lastik basıncı − / +</li>
               <li><b>Fare Sürükle + Tekerlek</b>: Etrafa bakma; tekerlek yakınlaştırır (kokpitte görüş açısı)</li>
               <li><b>X</b>: X-Ray Şasi Modu • <b>T</b>: Ağır Çekim (1x / 0.5x / 0.2x)</li>
-              <li><b>1 / 2 / 3 / 4</b>: 2H / 4A / 4H / 4L • <b>R / F</b>: Arka / Ön Kilit</li>
+              <li><b>1 / 2 / 3 / 4</b>: 2H / 4A / 4H / 4L • <b>R</b>: Arka kilit • <b>H</b>: Yokuş iniş • <b>L</b>: Farlar</li>
               <li><b>V</b>: Bağlama Seçici / Sar↔Halat • <b>N</b>: Ön/Arka Kanca • <b>G</b>: Çöz • <b>Backspace</b>: Düzelt</li>
             </ul>
           </div>

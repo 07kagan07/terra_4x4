@@ -67,6 +67,7 @@ export class SettingsPanel {
     this.root.innerHTML = `
       <div class="help-card set-card" role="dialog" aria-label="Ayarlar">
         <div class="help-head"><h2>AYARLAR</h2><button type="button" class="hud-icon-btn" data-do="close" aria-label="Kapat">✕</button></div>
+        <h3>Görüntü</h3><label class="set-pick"><span>Grafik kalitesi</span></label>
         <h3>Ses</h3><div class="set-grid" data-box="snd"></div>
         <h3>Kokpit</h3><div class="set-grid" data-box="cab"></div>
         <h3>Klavye ve dokunmatik</h3><div class="set-grid" data-box="keys"></div>
@@ -82,6 +83,9 @@ export class SettingsPanel {
       </div>`;
     document.getElementById('app')!.appendChild(this.root);
     const q = <T extends HTMLElement>(s: string): T => this.root.querySelector<T>(s)!;
+    // The picker keeps its own listeners; it only lives here instead of in the top bar
+    const quality = document.getElementById('select-quality');
+    if (quality) q('.set-pick').appendChild(quality);
     this.device = q('.set-device');
     this.padBox = q('[data-box=pad]');
     this.note = q('.set-note');

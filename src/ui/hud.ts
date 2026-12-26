@@ -1,7 +1,7 @@
 import { TRAIL_SPAWNS } from '../world/forestTrail';
 import { VehicleHookEnd, VehiclePhysics, VehicleWinchMode } from '../physics/vehiclePhysics';
 import { DriveMode, VehicleId, VEHICLE_SPECS } from '../vehicles/specs';
-import { SOIL_PROFILES } from '../physics/terramechanics';
+import { SOIL_PROFILES, type SurfaceType } from '../physics/terramechanics';
 import { GraphicsQuality } from '../world/testBenchTerrain';
 import type { MapId } from '../world/worldTypes';
 import type { ChatMessage, HookEnd, MpConnectionStatus, RoomSummary, WinchMode } from '../net/multiplayerTypes';
@@ -66,6 +66,19 @@ export interface HudCallbacks {
   onMpRequestRooms: () => void;
 }
 
+const MODE_HINTS: Record<DriveMode, string> = {
+  '2H': 'Asfalt ve düz yol',
+  '4A': 'Karışık zemin: güç kendiliğinden dağılır',
+  '4H': 'Çamur, kar, gevşek zemin',
+  '4L': 'Dik yokuş, kaya, derin çamur: yavaş ve güçlü'
+};
+
+/** The preset that suits each ground: soft ones want a wide footprint, hard ones a firm sidewall */
+const PSI_FOR_GROUND: Record<SurfaceType, number> = {
+  mud: 12, soupy_bog: 12, snow: 12, sand: 16, rock: 16,
+  grass: 22, forest_soil: 22, packed_dirt: 22, gravel: 22, water_bed: 22, asphalt: 32
+};
+
 /** full: every panel, min: gauges only, off: nothing but the warnings and the button that brings it back */
 type HudLevel = 'full' | 'min' | 'off';
 const HUD_LEVELS: HudLevel[] = ['full', 'min', 'off'];
@@ -101,6 +114,11 @@ export class OffroadHud {
   private hudLevel: { out: HudLevel; cab: HudLevel } = { out: 'full', cab: 'min' };
   private inCab = false;
   private readonly elHud = document.getElementById('hud')!;
+  private readonly elPsiPresets = Array.from(document.querySelectorAll<HTMLButtonElement>('#psi-presets button'));
+  private psi = 22;
+  private psiForGround = 22;
+  private mode: DriveMode = '4H';
+  private modes: DriveMode[] = [];
   private readonly elLamps = Array.from(document.querySelectorAll<HTMLElement>('#hud-lamps span'));
   private readonly lampOn: boolean[] = this.elLamps.map(() => false);
   private readonly elTemp = document.getElementById('val-temp')!;
@@ -444,23 +462,18 @@ export class OffroadHud {
     this.elWinchSpool?.addEventListener('click', () => this.cb.onWinchModeChange('spool_out'));
     document.getElementById('btn-winch-detach')?.addEventListener('click', () => this.cb.onWinchDetach());
 
-    // Live Tire PSI slider (8..40 PSI)
+    // Live tyre pressure (8..40 PSI): the slider holds the value, every other control goes through it
     const psiSlider = document.getElementById('slider-psi') as HTMLInputElement | null;
-    const psiVal = document.getElementById('val-psi');
-    const psiHint = document.getElementById('psi-hint');
     psiSlider?.addEventListener('input', () => {
-      const psi = Number(psiSlider.value);
-      if (psiVal) psiVal.textContent = `${psi} PSI`;
-      if (psiHint) {
-        if (psi <= 13) psiHint.textContent = 'Ekstrem Kaya/Çamur (Maks. Ezilme & Yanak Şişmesi!)';
-        else if (psi <= 20) psiHint.textContent = 'Off-Road Kaya Sarma & Kum Flotasyon';
-        else if (psi <= 28) psiHint.textContent = 'Karma Arazi / Orta Sertlik';
-        else psiHint.textContent = 'Asfalt / Sert Yanak (Minimum Çökme)';
-      }
-      this.cb.onPsiChange(psi);
+      this.showPsi(Number(psiSlider.value));
+      this.cb.onPsiChange(Number(psiSlider.value));
     });
     psiSlider?.addEventListener('change', () => psiSlider.blur());
     psiSlider?.addEventListener('pointerup', () => psiSlider.blur());
+    this.elPsiPresets.forEach((b) => b.addEventListener('click', () => this.setPsi(Number(b.dataset.psi))));
+    this.bindPsiHold('btn-psi-down', -1);
+    this.bindPsiHold('btn-psi-up', 1);
+    this.showPsi(Number(psiSlider?.value ?? 22));
 
     document.getElementById('btn-trans-mode')?.addEventListener('click', () => this.cb.onToggleManualTrans());
     document.getElementById('btn-shift-up')?.addEventListener('click', () => this.cb.onShiftUp());
@@ -468,8 +481,36 @@ export class OffroadHud {
 
     document.getElementById('btn-camera')?.addEventListener('click', () => this.cb.onCycleCamera());
     document.getElementById('btn-hud')?.addEventListener('click', () => this.cycleHudLevel());
-    document.getElementById('btn-horn')?.addEventListener('click', () => this.cb.onHorn());
-    document.getElementById('btn-lights')?.addEventListener('click', () => this.cb.onToggleLights());
+    // The horn answers the press, not the release
+    for (const id of ['btn-horn', 't-horn']) document.getElementById(id)?.addEventListener('pointerdown', () => this.cb.onHorn());
+    for (const id of ['btn-lights', 't-light']) document.getElementById(id)?.addEventListener('click', () => this.cb.onToggleLights());
+    document.getElementById('t-mode')?.addEventListener('click', () => {
+      const m = this.modes;
+      if (m.length) this.cb.onDriveMode(m[(m.indexOf(this.mode) + 1) % m.length]);
+    });
+    document.getElementById('t-psi')?.addEventListener('click', () => {
+      const steps = this.elPsiPresets.map((b) => Number(b.dataset.psi));
+      const now = Number(psiSlider?.value);
+      this.setPsi(steps.find((p) => p > now) ?? steps[0]);
+      this.showAlert(`Lastik basıncı: ${psiSlider?.value} PSI`, 'success', 1000);
+    });
+
+    // Rarely used tools: any press outside closes the list, and so does a choice other than slow motion
+    const more = document.getElementById('more-menu');
+    const btnMore = document.getElementById('btn-more');
+    const showMore = (on: boolean): void => {
+      more?.classList.toggle('hidden', !on);
+      btnMore?.setAttribute('aria-expanded', String(on));
+    };
+    btnMore?.addEventListener('click', () => showMore(Boolean(more?.classList.contains('hidden'))));
+    more?.addEventListener('click', (e) => {
+      if (!(e.target as HTMLElement).closest('#btn-slowmo')) showMore(false);
+    });
+    window.addEventListener('pointerdown', (e) => {
+      const t = e.target as HTMLElement;
+      if (!t.closest?.('#more-menu, #btn-more')) showMore(false);
+    }, true);
+    window.addEventListener('keydown', (e) => { if (e.code === 'Escape') showMore(false); });
     document.getElementById('btn-xray')?.addEventListener('click', () => this.cb.onToggleXRay());
     document.getElementById('btn-slowmo')?.addEventListener('click', () => this.cb.onCycleSlowMo());
     document.getElementById('btn-audio')?.addEventListener('click', () => this.cb.onToggleAudio());
@@ -537,7 +578,6 @@ export class OffroadHud {
 
     const isMapMode = mapId !== 'proving_ground';
     this.elGpsPanel?.classList.toggle('hidden', !isMapMode);
-    this.elBtnResetSoil?.classList.toggle('hidden', isMapMode);
   }
 
   updateGpsStats(stats: GpsHudStats): void {
@@ -592,15 +632,78 @@ export class OffroadHud {
   stepPsi(delta: number): void {
     const s = document.getElementById('slider-psi') as HTMLInputElement | null;
     if (!s) return;
-    s.value = String(Number(s.value) + delta);
-    s.dispatchEvent(new Event('input'));
+    this.setPsi(Number(s.value) + delta);
     this.showAlert(`Lastik basıncı: ${s.value} PSI`, 'success', 1000);
+  }
+
+  private setPsi(psi: number): void {
+    const s = document.getElementById('slider-psi') as HTMLInputElement | null;
+    if (!s) return;
+    s.value = String(psi);
+    s.dispatchEvent(new Event('input'));
+  }
+
+  /** One step per press, then a steady run while held. */
+  private bindPsiHold(id: string, delta: number): void {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    const slider = document.getElementById('slider-psi') as HTMLInputElement;
+    let timer = 0;
+    const stop = (): void => window.clearTimeout(timer);
+    const step = (wait: number): void => {
+      this.setPsi(Number(slider.value) + delta);
+      timer = window.setTimeout(() => step(70), wait);
+    };
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      stop();
+      btn.setPointerCapture(e.pointerId);
+      step(380);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(ev, stop);
+  }
+
+  private showPsi(psi: number): void {
+    this.psi = psi;
+    const put = (id: string, text: string): void => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    put('val-psi', `${psi} PSI`);
+    put('val-bar', `${(psi * 0.0689476).toFixed(1).replace('.', ',')} bar`);
+    this.elPsiPresets.forEach((b) => b.classList.toggle('active', Number(b.dataset.psi) === psi));
+    const t = document.querySelector('#t-psi b');
+    if (t) t.textContent = String(psi);
+    this.showPsiHint();
+    this.showDriveLine();
+  }
+
+  /** Says what the pressure does, and what suits the ground under the wheels when it is well off. */
+  private showPsiHint(): void {
+    const best = this.psiForGround;
+    this.elPsiPresets.forEach((b) => b.classList.toggle('best', Number(b.dataset.psi) === best));
+    const el = document.getElementById('psi-hint');
+    if (!el) return;
+    const off = Math.abs(this.psi - best) > 4;
+    el.classList.toggle('tip', off);
+    el.textContent = off
+      ? `Bu zemine ${best} PSI daha uygun`
+      : this.psi <= 13 ? 'En geniş taban, en az batma'
+      : this.psi <= 19 ? 'Geniş taban, kayayı sarar'
+      : this.psi <= 27 ? 'Karma arazi için dengeli'
+      : 'Sert yanak, asfaltta net direksiyon';
+  }
+
+  private showDriveLine(): void {
+    const el = document.getElementById('val-drive');
+    if (el) el.textContent = `${this.mode} · ${this.psi} PSI`;
   }
 
   private setLamp(i: number, on: boolean): void {
     if (this.lampOn[i] === on) return;
     this.lampOn[i] = on;
     this.elLamps[i].classList.toggle('on', on);
+    if (i === 4) this.setLightsState(on);
   }
 
   setCameraLabel(label: string): void {
@@ -608,7 +711,18 @@ export class OffroadHud {
   }
 
   setLightsState(on: boolean): void {
-    document.getElementById('btn-lights')?.classList.toggle('active', on);
+    this.setCtl('btn-lights', on, on ? 'Yanıyor' : 'Kapalı');
+    document.getElementById('t-light')?.classList.toggle('lit', on);
+  }
+
+  /** A driving switch: lit when on, with its state in words. */
+  private setCtl(id: string, on: boolean, state: string): void {
+    const b = document.getElementById(id);
+    if (!b) return;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+    const s = b.querySelector('small');
+    if (s) s.textContent = state;
   }
 
   setXRayState(on: boolean): void {
@@ -802,30 +916,28 @@ export class OffroadHud {
     this.elVehicleName.textContent = phys.spec.displayName;
     document.querySelectorAll<HTMLButtonElement>('#drive-mode-seg button').forEach((b) => {
       b.classList.toggle('active', b.dataset.mode === phys.driveMode);
+      // A mode the vehicle was not built with is not offered
+      b.hidden = !phys.spec.availableModes.includes(b.dataset.mode as DriveMode);
     });
+    this.mode = phys.driveMode;
+    this.modes = phys.spec.availableModes;
+    const hint = document.getElementById('mode-hint');
+    if (hint) hint.textContent = MODE_HINTS[phys.driveMode];
+    const tMode = document.querySelector('#t-mode b');
+    if (tMode) tMode.textContent = phys.driveMode;
+    this.showDriveLine();
 
     const btnRear = document.getElementById('btn-rear-lock') as HTMLButtonElement | null;
     const btnFront = document.getElementById('btn-front-lock') as HTMLButtonElement | null;
-    const btnHdc = document.getElementById('btn-hdc') as HTMLButtonElement | null;
-    const btnWinch = document.getElementById('btn-winch') as HTMLButtonElement | null;
     const btnTrans = document.getElementById('btn-trans-mode') as HTMLButtonElement | null;
 
-    if (btnRear) {
-      btnRear.disabled = !phys.spec.hasRearLocker;
-      btnRear.classList.toggle('active', phys.rearDiffLock);
-    }
-    if (btnFront) {
-      btnFront.disabled = !phys.spec.hasFrontLocker;
-      btnFront.textContent = phys.spec.hasFrontLocker ? 'ÖN KİLİT' : 'ÖN EDL';
-      btnFront.classList.toggle('active', phys.frontDiffLock);
-    }
-    if (btnHdc) btnHdc.classList.toggle('active', phys.hdcEnabled);
-    if (btnWinch) {
-      btnWinch.classList.toggle('active', phys.winch.active);
-      btnWinch.textContent = phys.winch.active
-        ? (phys.winch.pulling ? 'ÇEKİYOR' : 'BAĞLI')
-        : 'VİNÇ';
-    }
+    if (btnRear) btnRear.hidden = !phys.spec.hasRearLocker;
+    if (btnFront) btnFront.hidden = !phys.spec.hasFrontLocker;
+    this.elLamps[1].hidden = !phys.spec.hasFrontLocker;
+    this.setCtl('btn-rear-lock', phys.rearDiffLock, phys.rearDiffLock ? 'Kilitli' : 'Serbest');
+    this.setCtl('btn-front-lock', phys.frontDiffLock, phys.frontDiffLock ? 'Kilitli' : 'Serbest');
+    this.setCtl('btn-hdc', phys.hdcEnabled, phys.hdcEnabled ? 'Devrede' : 'Kapalı');
+    this.setCtl('btn-winch', phys.winch.active, phys.winch.active ? (phys.winch.pulling ? 'Çekiyor' : 'Bağlı') : 'Bağla');
     if (btnTrans) btnTrans.textContent = phys.manualTrans ? 'MANUEL' : 'AUTO';
   }
 
@@ -1032,6 +1144,8 @@ export class OffroadHud {
       this.lastSurfLabel = profile.labelTr;
       this.elSurfName.textContent = profile.labelTr;
       if (this.elSurfDot) this.elSurfDot.style.background = profile.badgeColor;
+      this.psiForGround = PSI_FOR_GROUND[surf];
+      this.showPsiHint();
     }
 
     const pitchRounded = Math.round(phys.pitchDeg);

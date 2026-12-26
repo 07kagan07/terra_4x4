@@ -178,6 +178,8 @@ export class InputManager {
           case 'BracketLeft': this.cb.onPsiStep(-1); break;
           case 'BracketRight': this.cb.onPsiStep(1); break;
         }
+      } else if (e.repeat && (code === 'BracketLeft' || code === 'BracketRight')) {
+        this.cb.onPsiStep(code === 'BracketLeft' ? -1 : 1);
       }
     });
 

@@ -68,9 +68,10 @@ export class WeatherPanel {
     const btn = document.createElement('button');
     btn.className = 'hud-icon-btn';
     btn.title = 'Saat ve Hava (K)';
-    btn.textContent = '🌦️';
+    btn.id = 'btn-weather';
+    btn.innerHTML = '🌦️<span class="lbl">Hava</span>';
     btn.addEventListener('click', () => { this.toggle(); btn.blur(); });
-    const anchor = document.getElementById('btn-lights');
+    const anchor = document.getElementById('btn-audio');
     if (anchor?.parentElement) anchor.parentElement.insertBefore(btn, anchor);
     else document.body.appendChild(btn);
     window.addEventListener('keydown', (e) => {

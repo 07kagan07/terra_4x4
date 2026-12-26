@@ -1073,6 +1073,11 @@ class OffroadProvingGroundApp {
   }
 
   private handleDriveMode(mode: DriveMode): void {
+    const modes = this.physics.spec.availableModes;
+    if (!modes.includes(mode)) {
+      this.hud.showAlert(`Bu araçta ${mode} yok. Seçenekler: ${modes.join(', ')}`, 'warn', 2200);
+      return;
+    }
     this.physics.setDriveMode(mode);
     this.hud.syncDrivetrainButtons(this.physics);
     const desc: Record<DriveMode, string> = {
@@ -1085,6 +1090,7 @@ class OffroadProvingGroundApp {
   }
 
   private handleRearLock(): void {
+    if (!this.physics.spec.hasRearLocker) return;
     const on = this.physics.toggleRearLock();
     this.hud.syncDrivetrainButtons(this.physics);
     this.hud.showAlert(on ? 'Arka Diferansiyel Kilitlendi (%100)' : 'Arka Diferansiyel Açıldı', on ? 'success' : 'warn', 1900);
@@ -1092,7 +1098,7 @@ class OffroadProvingGroundApp {
 
   private handleFrontLock(): void {
     if (!this.physics.spec.hasFrontLocker) {
-      this.hud.showAlert('VW Amarok ön aksta elektronik EDL kullanır', 'warn', 2200);
+      this.hud.showAlert(`${this.physics.spec.displayName}: ön diferansiyel kilidi yok`, 'warn', 2200);
       return;
     }
     const on = this.physics.toggleFrontLock();
