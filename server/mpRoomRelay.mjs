@@ -1,0 +1,651 @@
+import { WebSocketServer } from 'ws';
+import { HTTPS_OFFSET } from './httpsTwin.mjs';
+import { lanAddresses } from './selfSignedCert.mjs';
+
+const MAX_ROOM_PLAYERS = 8;
+const HEARTBEAT_MS = 15000;
+const CHAT_COOLDOWN_MS = 400;
+const HORN_COOLDOWN_MS = 600;
+const SOIL_RESET_COOLDOWN_MS = 2000;
+const MAX_BUFFERED_BYTES = 65536;
+/** Radio: voice comes as 40 ms packets of 8 kHz u-law (320 bytes). */
+const RADIO_CHANNELS = 16;
+/** Limits for strangers: a game sends well under half of this */
+const MAX_CLIENTS = 160;
+const MESSAGES_PER_S = 150;
+const RADIO_MAX_PACKET = 640;
+const RADIO_PACKETS_PER_S = 32;
+const WINCH_MIN_LENGTH = 2.0;
+const WINCH_MAX_LENGTH = 38.0;
+
+const r3 = (n) => Math.round(n * 1000) / 1000;
+
+function sanitizeHookEnd(raw) {
+  return raw === 'front' || raw === 'rear' ? raw : null;
+}
+
+function sanitizeWinchMode(raw) {
+  return raw === 'reel_in' || raw === 'tether' || raw === 'spool_out' ? raw : null;
+}
+
+function sanitizeWinchTargetKind(raw) {
+  return raw === 'world' || raw === 'peer' ? raw : null;
+}
+
+function sanitizeWinchTargetId(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length >= 1 && trimmed.length <= 48 ? trimmed : null;
+}
+
+function sanitizeRestLength(raw) {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+  const clamped = Math.max(WINCH_MIN_LENGTH, Math.min(WINCH_MAX_LENGTH, raw));
+  return r3(clamped);
+}
+
+function sanitizeTargetPos(raw) {
+  if (!Array.isArray(raw) || raw.length !== 3) return null;
+  for (let i = 0; i < 3; i++) {
+    if (typeof raw[i] !== 'number' || !Number.isFinite(raw[i])) return null;
+  }
+  return [r3(raw[0]), r3(raw[1]), r3(raw[2])];
+}
+
+/**
+ * Normalize a room code to 2..12 uppercase alphanumeric/underscore/hyphen chars.
+ */
+function normalizeRoomCode(raw) {
+  if (typeof raw !== 'string') return 'GENEL';
+  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 12);
+  if (cleaned.length < 2) return 'GENEL';
+  return cleaned;
+}
+
+function sanitizeName(raw, fallback) {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.replace(/\s+/g, ' ').trim().slice(0, 18);
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function sanitizeVehicleId(raw) {
+  return raw === 'amarok' ? 'amarok' : 'ranger';
+}
+
+function sanitizeColor(raw, vehicleId) {
+  if (typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw)) {
+    return raw.toLowerCase();
+  }
+  return vehicleId === 'amarok' ? '#1d4d85' : '#c6ccd2';
+}
+
+function sendJson(ws, payload) {
+  if (ws.readyState !== 1) return;
+  try {
+    ws.send(JSON.stringify(payload));
+  } catch {
+    // Ignore transient closed socket write errors
+  }
+}
+
+const MAPS = ['proving_ground', 'konyaalti_feslikan', 'orman_parkuru'];
+function sanitizeMap(map) {
+  return MAPS.includes(map) ? map : null;
+}
+
+function lowestFreeSlot(room) {
+  const used = new Set();
+  for (const peer of room.peers.values()) {
+    used.add(peer.slot);
+  }
+  for (let s = 0; s < MAX_ROOM_PLAYERS; s++) {
+    if (!used.has(s)) return s;
+  }
+  return 0;
+}
+
+function peerSummary(peer, includeState = false) {
+  const out = {
+    id: peer.id,
+    name: peer.name,
+    vehicleId: peer.vehicleId,
+    color: peer.color,
+    slot: peer.slot,
+    radio: peer.radio
+  };
+  if (includeState && peer.lastState) {
+    out.state = peer.lastState;
+  }
+  return out;
+}
+
+function broadcastRoom(room, payload, excludeId = null, dropWhenBackpressured = false) {
+  const data = JSON.stringify(payload);
+  for (const peer of room.peers.values()) {
+    if (excludeId && peer.id === excludeId) continue;
+    if (peer.ws.readyState !== 1) continue;
+    if (dropWhenBackpressured && peer.ws.bufferedAmount >= MAX_BUFFERED_BYTES) continue;
+    try {
+      peer.ws.send(data);
+    } catch {
+      // Ignore write errors on closing sockets
+    }
+  }
+}
+
+/** The address other computers can use, told only to a player who opened the game as localhost on this machine. */
+function lanUrlFor(req) {
+  const [host, port] = String(req.headers.host || '').split(':');
+  const ip = lanAddresses()[0];
+  if ((host !== 'localhost' && host !== '127.0.0.1') || !port || !ip) return undefined;
+  return `https://${ip}:${req.socket.encrypted ? port : Number(port) + HTTPS_OFFSET}`;
+}
+
+/**
+ * Attaches the same-origin multiplayer WebSocket relay on `path` (default `/mp`).
+ * `isPublic`: the list of rooms names only the open one, so nobody walks in on a private round.
+ * Leaves all other upgrade paths (such as Vite HMR) completely untouched.
+ */
+export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = false } = {}) {
+  if (!httpServer) return null;
+  if (httpServer.__mpRelayAttached) return httpServer.__mpRelayAttached;
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+  /** @type {Map<string, { code: string, peers: Map<string, any>, winchLinks: Map<string, any> }>} */
+  const rooms = new Map();
+  let nextPeerSeq = 1;
+  let nextWinchSeq = 1;
+
+  /** Tells everybody on the talker's channel that the key went down or up. */
+  function setRadioTx(client, room, on) {
+    if (client.radioTx === on) return;
+    client.radioTx = on;
+    const data = { t: 'radio_tx', id: client.id, slot: client.slot, on };
+    for (const p of room.peers.values()) if (p !== client && p.radio === client.radio) sendJson(p.ws, data);
+  }
+
+  /** Voice goes only to the players on the same channel. */
+  function relayVoice(client, raw) {
+    const room = client.roomCode && rooms.get(client.roomCode);
+    if (!room || !client.radioTx || raw.length === 0 || raw.length > RADIO_MAX_PACKET) return;
+    const now = Date.now();
+    client.radioBudget = Math.min(RADIO_PACKETS_PER_S, client.radioBudget + ((now - client.radioMs) / 1000) * RADIO_PACKETS_PER_S);
+    client.radioMs = now;
+    if (client.radioBudget < 1) return;
+    client.radioBudget--;
+    const packet = Buffer.allocUnsafe(raw.length + 1);
+    packet[0] = client.slot;
+    raw.copy(packet, 1);
+    for (const p of room.peers.values()) {
+      if (p === client || p.radio !== client.radio || p.ws.readyState !== 1 || p.ws.bufferedAmount >= MAX_BUFFERED_BYTES) continue;
+      p.ws.send(packet, { binary: true }, () => {});
+    }
+  }
+
+  function removeClientFromRoom(client) {
+    client.radioTx = false;
+    if (!client.roomCode) return;
+    const room = rooms.get(client.roomCode);
+    const oldCode = client.roomCode;
+    client.roomCode = null;
+    if (!room) return;
+    room.peers.delete(client.id);
+    for (const link of Array.from(room.winchLinks.values())) {
+      if (link.ownerId === client.id || (link.targetKind === 'peer' && link.targetId === client.id)) {
+        room.winchLinks.delete(link.linkId);
+        broadcastRoom(room, {
+          t: 'winch_link_remove',
+          linkId: link.linkId,
+          byName: client.name
+        });
+      }
+    }
+    broadcastRoom(room, {
+      t: 'peer_leave',
+      id: client.id,
+      name: client.name
+    });
+    if (room.peers.size === 0) {
+      rooms.delete(oldCode);
+    }
+  }
+
+  function onUpgrade(req, socket, head) {
+    let pathname = '/';
+    try {
+      pathname = new URL(req.url || '/', 'http://localhost').pathname;
+    } catch {
+      return;
+    }
+    if (pathname !== path) {
+      // Leave Vite HMR and all other upgrade paths completely untouched!
+      if (isPublic) socket.destroy();
+      return;
+    }
+    if (wss.clients.size >= MAX_CLIENTS) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  }
+
+  httpServer.on('upgrade', onUpgrade);
+
+  wss.on('connection', (ws, req) => {
+    const lanUrl = isPublic ? undefined : lanUrlFor(req);
+    const num = nextPeerSeq++;
+    const client = {
+      id: `p${num}`,
+      slot: 0,
+      roomCode: null,
+      name: `Sürücü-${String(num % 100).padStart(2, '0')}`,
+      vehicleId: 'ranger',
+      color: '#c6ccd2',
+      lastState: null,
+      lastChatMs: 0,
+      lastHornMs: 0,
+      lastSoilResetMs: 0,
+      radio: 1,
+      radioTx: false,
+      radioBudget: RADIO_PACKETS_PER_S,
+      radioMs: 0,
+      budget: MESSAGES_PER_S * 2,
+      budgetMs: Date.now(),
+      isAlive: true,
+      ws
+    };
+
+    ws.on('pong', () => {
+      client.isAlive = true;
+    });
+
+    ws.on('message', (raw, isBinary) => {
+      client.isAlive = true;
+      const now = Date.now();
+      client.budget = Math.min(MESSAGES_PER_S * 2, client.budget + ((now - client.budgetMs) / 1000) * MESSAGES_PER_S);
+      client.budgetMs = now;
+      if (client.budget < 1) return;
+      client.budget--;
+      if (isBinary) {
+        relayVoice(client, raw);
+        return;
+      }
+      let msg;
+      try {
+        msg = JSON.parse(raw.toString('utf8'));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return;
+
+      switch (msg.t) {
+        case 'ping': {
+          sendJson(ws, { t: 'pong', ct: Number(msg.ct) || 0, st: Date.now() });
+          break;
+        }
+
+        case 'list_rooms': {
+          const list = [];
+          for (const room of rooms.values()) {
+            if (isPublic && room.code !== 'GENEL') continue;
+            list.push({ code: room.code, count: room.peers.size, max: MAX_ROOM_PLAYERS });
+          }
+          list.sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+          sendJson(ws, { t: 'rooms', rooms: list });
+          break;
+        }
+
+        case 'join': {
+          const targetCode = normalizeRoomCode(msg.room);
+          let room = rooms.get(targetCode);
+          if (room && !room.peers.has(client.id) && room.peers.size >= MAX_ROOM_PLAYERS) {
+            sendJson(ws, {
+              t: 'error',
+              code: 'ROOM_FULL',
+              msg: `${targetCode} odası dolu (maks ${MAX_ROOM_PLAYERS} oyuncu).`
+            });
+            return;
+          }
+
+          // Leave any previous room cleanly first
+          removeClientFromRoom(client);
+
+          client.vehicleId = sanitizeVehicleId(msg.vehicleId);
+          client.color = sanitizeColor(msg.color, client.vehicleId);
+          client.name = sanitizeName(msg.name, client.name);
+          client.lastState = null;
+
+          if (!room) {
+            room = { code: targetCode, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map) };
+            rooms.set(targetCode, room);
+          }
+
+          client.slot = lowestFreeSlot(room);
+          client.roomCode = targetCode;
+
+          const existingPeers = [];
+          for (const p of room.peers.values()) {
+            existingPeers.push(peerSummary(p, true));
+          }
+
+          room.peers.set(client.id, client);
+
+          sendJson(ws, {
+            t: 'welcome',
+            id: client.id,
+            slot: client.slot,
+            room: targetCode,
+            map: room.map,
+            lanUrl,
+            peers: existingPeers,
+            winchLinks: Array.from(room.winchLinks.values())
+          });
+
+          broadcastRoom(room, {
+            t: 'peer_join',
+            peer: peerSummary(client, false)
+          }, client.id);
+          break;
+        }
+
+        // One room, one map. Somebody alone in a room may change it; otherwise the room's map stands.
+        case 'map': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (!room) return;
+          if (room.peers.size === 1) room.map = sanitizeMap(msg.map);
+          sendJson(ws, { t: 'room_map', map: room.map });
+          break;
+        }
+
+        case 'leave': {
+          removeClientFromRoom(client);
+          break;
+        }
+
+        case 'profile': {
+          if (!client.roomCode) return;
+          const room = rooms.get(client.roomCode);
+          if (!room) return;
+          client.vehicleId = sanitizeVehicleId(msg.vehicleId);
+          client.color = sanitizeColor(msg.color, client.vehicleId);
+          client.name = sanitizeName(msg.name, client.name);
+          for (const link of room.winchLinks.values()) {
+            if (link.ownerId === client.id) {
+              link.ownerName = client.name;
+            }
+            if (link.targetKind === 'peer' && link.targetId === client.id) {
+              link.targetName = client.name;
+            }
+          }
+          broadcastRoom(room, {
+            t: 'peer_profile',
+            id: client.id,
+            name: client.name,
+            vehicleId: client.vehicleId,
+            color: client.color
+          }, client.id);
+          break;
+        }
+
+        case 'state': {
+          if (!client.roomCode || !msg.s || typeof msg.s !== 'object') return;
+          const room = rooms.get(client.roomCode);
+          if (!room) return;
+          client.lastState = msg.s;
+          broadcastRoom(
+            room,
+            {
+              t: 'state',
+              id: client.id,
+              ts: Date.now(),
+              s: msg.s
+            },
+            client.id,
+            true
+          );
+          break;
+        }
+
+        case 'chat': {
+          if (!client.roomCode) return;
+          const room = rooms.get(client.roomCode);
+          if (!room) return;
+          const now = Date.now();
+          if (now - client.lastChatMs < CHAT_COOLDOWN_MS) return;
+          if (typeof msg.text !== 'string') return;
+          const text = msg.text.replace(/\s+/g, ' ').trim().slice(0, 140);
+          if (!text) return;
+          client.lastChatMs = now;
+          broadcastRoom(room, {
+            t: 'chat',
+            id: client.id,
+            name: client.name,
+            text,
+            ts: now
+          });
+          break;
+        }
+
+        case 'radio_ch': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (!room || !Number.isInteger(msg.ch) || msg.ch < 1 || msg.ch > RADIO_CHANNELS || msg.ch === client.radio) return;
+          setRadioTx(client, room, false);
+          client.radio = msg.ch;
+          broadcastRoom(room, { t: 'radio_ch', id: client.id, ch: msg.ch }, client.id);
+          // Somebody may be in the middle of a sentence on the new channel
+          for (const p of room.peers.values()) {
+            if (p !== client && p.radioTx && p.radio === msg.ch) sendJson(ws, { t: 'radio_tx', id: p.id, slot: p.slot, on: true });
+          }
+          break;
+        }
+
+        case 'radio_tx': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (room) setRadioTx(client, room, msg.on === true);
+          break;
+        }
+
+        case 'horn': {
+          if (!client.roomCode) return;
+          const room = rooms.get(client.roomCode);
+          if (!room) return;
+          const now = Date.now();
+          if (now - client.lastHornMs < HORN_COOLDOWN_MS) return;
+          client.lastHornMs = now;
+          broadcastRoom(room, { t: 'horn', id: client.id }, client.id);
+          break;
+        }
+
+        case 'soil_reset': {
+          if (!client.roomCode) return;
+          const room = rooms.get(client.roomCode);
+          if (!room) return;
+          const now = Date.now();
+          if (now - client.lastSoilResetMs < SOIL_RESET_COOLDOWN_MS) return;
+          client.lastSoilResetMs = now;
+          broadcastRoom(room, { t: 'soil_reset', id: client.id, name: client.name }, client.id);
+          break;
+        }
+
+        case 'winch_attach': {
+          if (!client.roomCode) return;
+          const room = rooms.get(client.roomCode);
+          if (!room) return;
+
+          const ownerHook = sanitizeHookEnd(msg.ownerHook);
+          const targetKind = sanitizeWinchTargetKind(msg.targetKind);
+          const mode = sanitizeWinchMode(msg.mode);
+          const restLength = sanitizeRestLength(msg.restLength);
+          const targetId = sanitizeWinchTargetId(msg.targetId);
+          if (!ownerHook || !targetKind || !mode || restLength === null || !targetId) return;
+
+          let targetName;
+          let targetHook;
+          let targetPos;
+
+          if (targetKind === 'peer') {
+            if (targetId === client.id) return;
+            const targetPeer = room.peers.get(targetId);
+            if (!targetPeer) return;
+            targetHook = sanitizeHookEnd(msg.targetHook);
+            if (!targetHook) return;
+            targetName = targetPeer.name;
+          } else {
+            targetPos = sanitizeTargetPos(msg.targetPos);
+            if (!targetPos) return;
+          }
+
+          for (const old of Array.from(room.winchLinks.values())) {
+            if (old.ownerId === client.id) {
+              room.winchLinks.delete(old.linkId);
+              broadcastRoom(room, {
+                t: 'winch_link_remove',
+                linkId: old.linkId,
+                byName: client.name
+              });
+            }
+          }
+
+          const link = {
+            linkId: `w${nextWinchSeq++}`,
+            ownerId: client.id,
+            ownerName: client.name,
+            ownerHook,
+            targetKind,
+            targetId,
+            mode,
+            restLength
+          };
+          if (targetKind === 'peer') {
+            link.targetName = targetName;
+            link.targetHook = targetHook;
+          } else {
+            link.targetPos = targetPos;
+          }
+
+          room.winchLinks.set(link.linkId, link);
+          broadcastRoom(room, { t: 'winch_link_set', link });
+          break;
+        }
+
+        case 'winch_update': {
+          if (!client.roomCode) return;
+          const room = rooms.get(client.roomCode);
+          if (!room) return;
+          if (typeof msg.linkId !== 'string') return;
+          const link = room.winchLinks.get(msg.linkId);
+          if (!link || link.ownerId !== client.id) return;
+
+          const mode = sanitizeWinchMode(msg.mode);
+          const restLength = sanitizeRestLength(msg.restLength);
+          if (!mode || restLength === null) return;
+
+          link.mode = mode;
+          link.restLength = restLength;
+          broadcastRoom(
+            room,
+            {
+              t: 'winch_link_update',
+              linkId: link.linkId,
+              mode: link.mode,
+              restLength: link.restLength
+            },
+            client.id
+          );
+          break;
+        }
+
+        case 'winch_detach': {
+          if (!client.roomCode) return;
+          const room = rooms.get(client.roomCode);
+          if (!room) return;
+
+          if (msg.linkId !== undefined) {
+            if (typeof msg.linkId !== 'string') return;
+            const link = room.winchLinks.get(msg.linkId);
+            if (!link) return;
+            const isOwner = link.ownerId === client.id;
+            const isTargetPeer = link.targetKind === 'peer' && link.targetId === client.id;
+            if (!isOwner && !isTargetPeer) return;
+            room.winchLinks.delete(link.linkId);
+            broadcastRoom(room, {
+              t: 'winch_link_remove',
+              linkId: link.linkId,
+              byName: client.name
+            });
+          } else {
+            for (const link of Array.from(room.winchLinks.values())) {
+              if (link.ownerId === client.id) {
+                room.winchLinks.delete(link.linkId);
+                broadcastRoom(room, {
+                  t: 'winch_link_remove',
+                  linkId: link.linkId,
+                  byName: client.name
+                });
+              }
+            }
+          }
+          break;
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      removeClientFromRoom(client);
+    });
+
+    ws.on('error', () => {
+      removeClientFromRoom(client);
+    });
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (ws.__mpAliveCheckPending) {
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      ws.__mpAliveCheckPending = true;
+      try {
+        ws.ping();
+      } catch {
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, HEARTBEAT_MS);
+
+  wss.on('connection', (ws) => {
+    ws.__mpAliveCheckPending = false;
+    ws.on('pong', () => {
+      ws.__mpAliveCheckPending = false;
+    });
+    ws.on('message', () => {
+      ws.__mpAliveCheckPending = false;
+    });
+  });
+
+  const cleanup = () => {
+    clearInterval(heartbeat);
+    httpServer.off('upgrade', onUpgrade);
+    try {
+      wss.close();
+    } catch {
+      // ignore
+    }
+  };
+  httpServer.once('close', cleanup);
+
+  const handle = { wss, rooms, cleanup };
+  httpServer.__mpRelayAttached = handle;
+  return handle;
+}

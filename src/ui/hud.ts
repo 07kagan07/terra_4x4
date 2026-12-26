@@ -1,0 +1,1158 @@
+import { TRAIL_SPAWNS } from '../world/forestTrail';
+import { VehicleHookEnd, VehiclePhysics, VehicleWinchMode } from '../physics/vehiclePhysics';
+import { DriveMode, VehicleId, VEHICLE_SPECS } from '../vehicles/specs';
+import { SOIL_PROFILES } from '../physics/terramechanics';
+import { GraphicsQuality } from '../world/testBenchTerrain';
+import type { MapId } from '../world/worldTypes';
+import type { ChatMessage, HookEnd, MpConnectionStatus, RoomSummary, WinchMode } from '../net/multiplayerTypes';
+import type { RemotePeerSummary } from '../net/remotePlayerManager';
+import type { GpsHudStats } from './gpsMiniMap';
+
+export interface WinchMarkerView {
+  key: string;
+  screenX: number;
+  screenY: number;
+  label: string;
+  distM: number;
+  isPeer: boolean;
+  color: string;
+}
+
+export interface WinchIncomingView {
+  linkId: string;
+  ownerName: string;
+  ownerHook: HookEnd;
+  tensionKn: number;
+}
+
+export interface HudCallbacks {
+  onPreviewVehicle: (vehicleId: VehicleId, colorHex: string) => void;
+  onStartDrive: (vehicleId: VehicleId, colorHex: string, spawnId: string, mapId: MapId) => void;
+  onStartOnline: (vehicleId: VehicleId, colorHex: string, spawnId: string, name: string, roomCode: string, mapId: MapId) => void;
+  onOpenGarage: () => void;
+  onSelectTeleport: (spawnId: string) => void;
+  onQualityChange: (q: GraphicsQuality) => void;
+  onDriveMode: (mode: DriveMode) => void;
+  onToggleRearLock: () => void;
+  onToggleFrontLock: () => void;
+  onToggleHdc: () => void;
+  onWinchClick: () => void;
+  onWinchSelectHook: (hook: HookEnd) => void;
+  onWinchSelectInitMode: (mode: WinchMode) => void;
+  onWinchAutoAttach: () => void;
+  onWinchCancelPicker: () => void;
+  onWinchPickMarker: (key: string) => void;
+  onWinchModeChange: (mode: WinchMode) => void;
+  onWinchDetach: () => void;
+  onWinchDetachIncoming: (linkId: string) => void;
+  onPsiChange: (psi: number) => void;
+  onToggleManualTrans: () => void;
+  onShiftUp: () => void;
+  onShiftDown: () => void;
+  onCycleCamera: () => void;
+  onToggleLights: () => void;
+  onToggleXRay: () => void;
+  onCycleSlowMo: () => void;
+  onHorn: () => void;
+  onToggleAudio: () => void;
+  onToggleTouch: () => void;
+  onResetSoil: () => void;
+  onRecover: () => void;
+  onMpJoin: (name: string, roomCode: string) => void;
+  onMpLeave: () => void;
+  onMpCopyLink: () => void;
+  onMpSendChat: (text: string) => void;
+  onMpTeleportToPeer: (peerId: string) => void;
+  onMpRequestRooms: () => void;
+}
+
+/** full: every panel, min: gauges only, off: nothing but the warnings and the button that brings it back */
+type HudLevel = 'full' | 'min' | 'off';
+const HUD_LEVELS: HudLevel[] = ['full', 'min', 'off'];
+const HUD_LABELS: Record<HudLevel, string> = { full: 'tam', min: 'sade', off: 'gizli' };
+const HUD_KEY = 'terra_hud_v1';
+
+const SPAWNS: Record<MapId, Array<[string, string]>> = {
+  konyaalti_feslikan: [
+    ['konyaalti', '🏖️ Konyaaltı Atatürk Blv'],
+    ['bogacay', '🌉 Boğaçay Köprüsü / Hurma'],
+    ['cakirlar', '🌳 Çakırlar Merkez'],
+    ['geyikbayiri', '🧗 Geyikbayırı'],
+    ['caglarca', '↪️ Çağlarca'],
+    ['orman_gecidi', '🌲 Karçukuru / Sedir Geçidi'],
+    ['feslikan', '⛰️ Feslikan Yaylası']
+  ],
+  orman_parkuru: TRAIL_SPAWNS,
+  proving_ground: [
+    ['bog', '🌊 Çok Cıvık Bataklık'],
+    ['mud', '🟤 Yapışkan Çamur'],
+    ['sand', '🏜️ Derin Kum'],
+    ['snow', '❄️ Derin Kar (05D)'],
+    ['snow_hill', '🏔️ Karlı Tepe & Yayla'],
+    ['rocks', '🪨 Kaya Parkuru'],
+    ['logs', '🪵 Kütük & Basamak'],
+    ['moguls', '〰️ Çapraz Artikülasyon'],
+    ['ramp', '📐 22° RTI Rampası'],
+    ['pad', '📐 Düz Zemin & PSI']
+  ]
+};
+
+export class OffroadHud {
+  private hudLevel: { out: HudLevel; cab: HudLevel } = { out: 'full', cab: 'min' };
+  private inCab = false;
+  private readonly elHud = document.getElementById('hud')!;
+  private readonly elLamps = Array.from(document.querySelectorAll<HTMLElement>('#hud-lamps span'));
+  private readonly lampOn: boolean[] = this.elLamps.map(() => false);
+  private readonly elTemp = document.getElementById('val-temp')!;
+  private lastTemp = NaN;
+  private lastShifting = false;
+  private selectedVehicle: VehicleId = 'ranger';
+  private selectedColors: Record<VehicleId, string> = {
+    ranger: VEHICLE_SPECS.ranger.defaultColor,
+    amarok: VEHICLE_SPECS.amarok.defaultColor
+  };
+  private selectedSpawn = 'konyaalti';
+  private selectedMap: MapId = 'konyaalti_feslikan';
+  private alertTimeout: number | null = null;
+
+  private pitchCtx: CanvasRenderingContext2D;
+  private rollCtx: CanvasRenderingContext2D;
+
+  private readonly elSpeed = document.getElementById('val-speed')!;
+  private readonly elGear = document.getElementById('val-gear')!;
+  private readonly elRpm = document.getElementById('val-rpm')!;
+  private readonly elRpmBar = document.getElementById('rpm-bar-fill')!;
+  private readonly elPitch = document.getElementById('val-pitch')!;
+  private readonly elRoll = document.getElementById('val-roll')!;
+  private readonly elPatch = document.getElementById('val-patch')!;
+  private readonly elSoilRut = document.getElementById('val-soil-rut');
+  private readonly elTorque = document.getElementById('val-torque')!;
+  private readonly elSurfBadge = document.getElementById('hud-surface')!;
+  private readonly elSurfName = document.getElementById('hud-surface-name')!;
+  private readonly elVehicleName = document.getElementById('hud-vehicle-name')!;
+  private readonly elCamLabel = document.getElementById('cam-label')!;
+  private readonly elSlowMoLabel = document.getElementById('slowmo-label')!;
+  private readonly elAlert = document.getElementById('hud-alert')!;
+  private readonly elWmFdiff = document.getElementById('wm-fdiff')!;
+  private readonly elWmRdiff = document.getElementById('wm-rdiff')!;
+  private readonly elWmTcase = document.getElementById('wm-tcase')!;
+  private readonly elWheelBoxes = [
+    document.getElementById('wm-fl')!,
+    document.getElementById('wm-fr')!,
+    document.getElementById('wm-rl')!,
+    document.getElementById('wm-rr')!
+  ];
+  private readonly elMpDrawer = document.getElementById('mp-drawer');
+  private readonly elMpChipDot = document.getElementById('mp-chip-dot');
+  private readonly elMpChipLabel = document.getElementById('mp-chip-label');
+  private readonly elMpDrawerDot = document.getElementById('mp-drawer-dot');
+  private readonly elMpDrawerRoom = document.getElementById('mp-drawer-room');
+  private readonly elMpPing = document.getElementById('mp-ping');
+  private readonly elMpOfflineBox = document.getElementById('mp-offline-box');
+  private readonly elMpOnlineBox = document.getElementById('mp-online-box');
+  private readonly elMpPlayersList = document.getElementById('mp-players-list');
+  private readonly elMpRoomsList = document.getElementById('mp-rooms-list');
+  private readonly elMpChatLog = document.getElementById('mp-chat-log');
+  private readonly elMpNameGarage = document.getElementById('mp-name-input') as HTMLInputElement | null;
+  private readonly elMpRoomGarage = document.getElementById('mp-room-input') as HTMLInputElement | null;
+  private readonly elMpNameDrawer = document.getElementById('mp-drawer-name') as HTMLInputElement | null;
+  private readonly elMpRoomDrawer = document.getElementById('mp-drawer-room-input') as HTMLInputElement | null;
+  private readonly elMpChatInput = document.getElementById('mp-chat-input') as HTMLInputElement | null;
+
+  // Winch picker & control strip elements
+  private readonly elWinchPickerLayer = document.getElementById('winch-picker-layer');
+  private readonly elWinchStrip = document.getElementById('winch-strip');
+  private readonly elWinchPickerBar = document.getElementById('winch-picker-bar');
+  private readonly elWinchActiveBar = document.getElementById('winch-active-bar');
+  private readonly elWinchIncomingList = document.getElementById('winch-incoming-list');
+  private readonly elWinchHookFront = document.getElementById('btn-winch-hook-front');
+  private readonly elWinchHookRear = document.getElementById('btn-winch-hook-rear');
+  private readonly elWinchInitReel = document.getElementById('btn-winch-init-reel');
+  private readonly elWinchInitTether = document.getElementById('btn-winch-init-tether');
+  private readonly elWinchPickerHint = document.getElementById('winch-picker-hint');
+  private readonly elWinchTargetLabel = document.getElementById('winch-target-label');
+  private readonly elWinchLengthVal = document.getElementById('winch-length-val');
+  private readonly elWinchTensionVal = document.getElementById('winch-tension-val');
+  private readonly elWinchTensionFill = document.getElementById('winch-tension-fill');
+  private readonly elWinchReel = document.getElementById('btn-winch-reel');
+  private readonly elWinchTether = document.getElementById('btn-winch-tether');
+  private readonly elGpsPanel = document.getElementById('gps-panel');
+  private readonly elGpsLandmark = document.getElementById('gps-landmark');
+  private readonly elGpsAlt = document.getElementById('gps-alt');
+  private readonly elGpsRem = document.getElementById('gps-rem');
+  private readonly elSpawnPills = document.getElementById('spawn-pills');
+  private readonly elSpawnPickLabel = document.getElementById('spawn-pick-label');
+  private readonly elSelectTeleport = document.getElementById('select-teleport') as HTMLSelectElement | null;
+  private readonly elBtnResetSoil = document.getElementById('btn-reset-soil');
+
+  // Cached UI values to eliminate redundant DOM/Canvas churn
+  private lastSpeedText = '';
+  private lastGearText = '';
+  private lastRpmText = '';
+  private lastRpmPct = -1;
+  private lastSurfLabel = '';
+  private lastPitchRounded = 9999;
+  private lastRollRounded = 9999;
+  private lastPatchText = '';
+  private lastSoilText = '';
+  private lastTorqueText = '';
+  private lastDriveMode = '';
+  private readonly elSurfDot = this.elSurfBadge.querySelector('.dot') as HTMLElement | null;
+  private readonly elWinchSpool = document.getElementById('btn-winch-spool');
+
+  private readonly markerBtnPool = new Map<string, {
+    btn: HTMLButtonElement;
+    dot: HTMLSpanElement;
+    labelEl: HTMLSpanElement;
+    distEl: HTMLSpanElement;
+    seen: boolean;
+  }>();
+  private readonly incomingRowPool = new Map<string, {
+    row: HTMLDivElement;
+    textEl: HTMLSpanElement;
+    seen: boolean;
+  }>();
+
+  constructor(private cb: HudCallbacks) {
+    this.pitchCtx = (document.getElementById('pitch-canvas') as HTMLCanvasElement).getContext('2d')!;
+    this.rollCtx = (document.getElementById('roll-canvas') as HTMLCanvasElement).getContext('2d')!;
+    if (window.matchMedia('(max-width: 820px), (max-height: 520px)').matches) this.hudLevel.out = 'min';
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(HUD_KEY) ?? '{}') ?? {};
+      if (HUD_LEVELS.includes(saved.out)) this.hudLevel.out = saved.out;
+      if (HUD_LEVELS.includes(saved.cab)) this.hudLevel.cab = saved.cab;
+    } catch {
+      // No storage: defaults
+    }
+    this.applyHudLevel();
+    this.initMultiplayerInputs();
+    this.bindEvents();
+  }
+
+  private initMultiplayerInputs(): void {
+    let savedName = '';
+    try {
+      savedName = window.localStorage.getItem('terra_mp_name') || '';
+    } catch {
+      // ignore storage restrictions
+    }
+    if (!savedName) {
+      savedName = `Sürücü-${Math.floor(10 + Math.random() * 89)}`;
+    }
+    const urlRoom = new URLSearchParams(window.location.search).get('room');
+    const cleanRoom = urlRoom
+      ? urlRoom.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 12) || 'GENEL'
+      : 'GENEL';
+
+    if (this.elMpNameGarage) this.elMpNameGarage.value = savedName;
+    if (this.elMpNameDrawer) this.elMpNameDrawer.value = savedName;
+    if (this.elMpRoomGarage) this.elMpRoomGarage.value = cleanRoom;
+    if (this.elMpRoomDrawer) this.elMpRoomDrawer.value = cleanRoom;
+
+    if (urlRoom) {
+      document.getElementById('btn-start-online')?.classList.add('highlight');
+    }
+  }
+
+  private generateRoomCode(): string {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = 'R';
+    for (let i = 0; i < 4; i++) {
+      code += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return code;
+  }
+
+  private readAndPersistName(source: 'garage' | 'drawer'): string {
+    const srcEl = source === 'garage' ? this.elMpNameGarage : this.elMpNameDrawer;
+    const raw = (srcEl?.value || '').trim().slice(0, 18);
+    const name = raw || `Sürücü-${Math.floor(10 + Math.random() * 89)}`;
+    if (this.elMpNameGarage) this.elMpNameGarage.value = name;
+    if (this.elMpNameDrawer) this.elMpNameDrawer.value = name;
+    try {
+      window.localStorage.setItem('terra_mp_name', name);
+    } catch {
+      // ignore
+    }
+    return name;
+  }
+
+  private readRoomCode(source: 'garage' | 'drawer'): string {
+    const srcEl = source === 'garage' ? this.elMpRoomGarage : this.elMpRoomDrawer;
+    const clean = (srcEl?.value || 'GENEL').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 12);
+    const finalCode = clean.length >= 2 ? clean : 'GENEL';
+    if (this.elMpRoomGarage) this.elMpRoomGarage.value = finalCode;
+    if (this.elMpRoomDrawer) this.elMpRoomDrawer.value = finalCode;
+    return finalCode;
+  }
+
+  private bindEvents(): void {
+    document.querySelectorAll<HTMLButtonElement>('.vehicle-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const vid = card.dataset.vehicle as VehicleId;
+        this.selectedVehicle = vid;
+        document.querySelectorAll('.vehicle-card').forEach((c) => c.classList.toggle('active', c === card));
+        this.cb.onPreviewVehicle(vid, this.selectedColors[vid]);
+      });
+    });
+
+    document.querySelectorAll<HTMLElement>('.color-dots').forEach((group) => {
+      const vid = group.dataset.vehicle as VehicleId;
+      group.querySelectorAll<HTMLElement>('.cdot').forEach((dot) => {
+        dot.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.selectedVehicle = vid;
+          this.selectedColors[vid] = dot.dataset.color || VEHICLE_SPECS[vid].defaultColor;
+          group.querySelectorAll('.cdot').forEach((d) => d.classList.toggle('active', d === dot));
+          document.querySelectorAll<HTMLButtonElement>('.vehicle-card').forEach((c) => {
+            c.classList.toggle('active', c.dataset.vehicle === vid);
+          });
+          this.cb.onPreviewVehicle(vid, this.selectedColors[vid]);
+        });
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('.map-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const mapId = (card.dataset.map as MapId) || 'konyaalti_feslikan';
+        this.selectedMap = mapId;
+        document.querySelectorAll('.map-card').forEach((c) => c.classList.toggle('active', c === card));
+        this.renderSpawnOptionsForMap(mapId);
+      });
+    });
+
+    this.renderSpawnOptionsForMap(this.selectedMap);
+
+    document.getElementById('btn-start-drive')?.addEventListener('click', () => {
+      this.closeGarage();
+      this.cb.onStartDrive(
+        this.selectedVehicle,
+        this.selectedColors[this.selectedVehicle],
+        this.selectedSpawn,
+        this.selectedMap
+      );
+    });
+
+    document.getElementById('btn-mp-genel')?.addEventListener('click', () => {
+      if (this.elMpRoomGarage) this.elMpRoomGarage.value = 'GENEL';
+      if (this.elMpRoomDrawer) this.elMpRoomDrawer.value = 'GENEL';
+    });
+
+    document.getElementById('btn-mp-create')?.addEventListener('click', () => {
+      const code = this.generateRoomCode();
+      if (this.elMpRoomGarage) this.elMpRoomGarage.value = code;
+      if (this.elMpRoomDrawer) this.elMpRoomDrawer.value = code;
+    });
+
+    document.getElementById('btn-start-online')?.addEventListener('click', () => {
+      const name = this.readAndPersistName('garage');
+      const room = this.readRoomCode('garage');
+      this.closeGarage();
+      this.cb.onStartOnline(
+        this.selectedVehicle,
+        this.selectedColors[this.selectedVehicle],
+        this.selectedSpawn,
+        name,
+        room,
+        this.selectedMap
+      );
+    });
+
+    document.getElementById('btn-mp-panel')?.addEventListener('click', () => {
+      const opening = this.elMpDrawer?.classList.toggle('hidden') === false;
+      if (opening) {
+        this.cb.onMpRequestRooms();
+      }
+    });
+
+    document.getElementById('btn-mp-close')?.addEventListener('click', () => {
+      this.elMpDrawer?.classList.add('hidden');
+    });
+
+    document.getElementById('btn-mp-drawer-join')?.addEventListener('click', () => {
+      const name = this.readAndPersistName('drawer');
+      const room = this.readRoomCode('drawer');
+      this.cb.onMpJoin(name, room);
+    });
+
+    document.getElementById('btn-mp-drawer-new')?.addEventListener('click', () => {
+      const code = this.generateRoomCode();
+      if (this.elMpRoomDrawer) this.elMpRoomDrawer.value = code;
+      if (this.elMpRoomGarage) this.elMpRoomGarage.value = code;
+      const name = this.readAndPersistName('drawer');
+      this.cb.onMpJoin(name, code);
+    });
+
+    document.getElementById('btn-mp-drawer-refresh')?.addEventListener('click', () => {
+      this.cb.onMpRequestRooms();
+    });
+
+    document.getElementById('btn-mp-copy')?.addEventListener('click', () => {
+      this.cb.onMpCopyLink();
+    });
+
+    document.getElementById('btn-mp-leave')?.addEventListener('click', () => {
+      this.cb.onMpLeave();
+    });
+
+    document.getElementById('mp-chat-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!this.elMpChatInput) return;
+      const txt = this.elMpChatInput.value.trim();
+      if (txt) {
+        this.cb.onMpSendChat(txt);
+        this.elMpChatInput.value = '';
+      }
+      this.elMpChatInput.blur();
+    });
+
+    document.getElementById('btn-open-garage')?.addEventListener('click', () => {
+      this.openGarage();
+      this.cb.onOpenGarage();
+    });
+
+    const selTp = document.getElementById('select-teleport') as HTMLSelectElement | null;
+    selTp?.addEventListener('change', () => {
+      this.cb.onSelectTeleport(selTp.value);
+      selTp.blur();
+    });
+
+    const selQ = document.getElementById('select-quality') as HTMLSelectElement | null;
+    selQ?.addEventListener('change', () => {
+      this.cb.onQualityChange(selQ.value as GraphicsQuality);
+      selQ.blur();
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('#drive-mode-seg button').forEach((btn) => {
+      btn.addEventListener('click', () => this.cb.onDriveMode(btn.dataset.mode as DriveMode));
+    });
+
+    document.getElementById('btn-rear-lock')?.addEventListener('click', () => this.cb.onToggleRearLock());
+    document.getElementById('btn-front-lock')?.addEventListener('click', () => this.cb.onToggleFrontLock());
+    document.getElementById('btn-hdc')?.addEventListener('click', () => this.cb.onToggleHdc());
+    document.getElementById('btn-winch')?.addEventListener('click', () => this.cb.onWinchClick());
+
+    // Winch picker & control strip actions
+    this.elWinchHookFront?.addEventListener('click', () => this.cb.onWinchSelectHook('front'));
+    this.elWinchHookRear?.addEventListener('click', () => this.cb.onWinchSelectHook('rear'));
+    this.elWinchInitReel?.addEventListener('click', () => this.cb.onWinchSelectInitMode('reel_in'));
+    this.elWinchInitTether?.addEventListener('click', () => this.cb.onWinchSelectInitMode('tether'));
+    document.getElementById('btn-winch-auto')?.addEventListener('click', () => this.cb.onWinchAutoAttach());
+    document.getElementById('btn-winch-picker-cancel')?.addEventListener('click', () => this.cb.onWinchCancelPicker());
+    this.elWinchReel?.addEventListener('click', () => this.cb.onWinchModeChange('reel_in'));
+    this.elWinchTether?.addEventListener('click', () => this.cb.onWinchModeChange('tether'));
+    this.elWinchSpool?.addEventListener('click', () => this.cb.onWinchModeChange('spool_out'));
+    document.getElementById('btn-winch-detach')?.addEventListener('click', () => this.cb.onWinchDetach());
+
+    // Live Tire PSI slider (8..40 PSI)
+    const psiSlider = document.getElementById('slider-psi') as HTMLInputElement | null;
+    const psiVal = document.getElementById('val-psi');
+    const psiHint = document.getElementById('psi-hint');
+    psiSlider?.addEventListener('input', () => {
+      const psi = Number(psiSlider.value);
+      if (psiVal) psiVal.textContent = `${psi} PSI`;
+      if (psiHint) {
+        if (psi <= 13) psiHint.textContent = 'Ekstrem Kaya/Çamur (Maks. Ezilme & Yanak Şişmesi!)';
+        else if (psi <= 20) psiHint.textContent = 'Off-Road Kaya Sarma & Kum Flotasyon';
+        else if (psi <= 28) psiHint.textContent = 'Karma Arazi / Orta Sertlik';
+        else psiHint.textContent = 'Asfalt / Sert Yanak (Minimum Çökme)';
+      }
+      this.cb.onPsiChange(psi);
+    });
+    psiSlider?.addEventListener('change', () => psiSlider.blur());
+    psiSlider?.addEventListener('pointerup', () => psiSlider.blur());
+
+    document.getElementById('btn-trans-mode')?.addEventListener('click', () => this.cb.onToggleManualTrans());
+    document.getElementById('btn-shift-up')?.addEventListener('click', () => this.cb.onShiftUp());
+    document.getElementById('btn-shift-down')?.addEventListener('click', () => this.cb.onShiftDown());
+
+    document.getElementById('btn-camera')?.addEventListener('click', () => this.cb.onCycleCamera());
+    document.getElementById('btn-hud')?.addEventListener('click', () => this.cycleHudLevel());
+    document.getElementById('btn-horn')?.addEventListener('click', () => this.cb.onHorn());
+    document.getElementById('btn-lights')?.addEventListener('click', () => this.cb.onToggleLights());
+    document.getElementById('btn-xray')?.addEventListener('click', () => this.cb.onToggleXRay());
+    document.getElementById('btn-slowmo')?.addEventListener('click', () => this.cb.onCycleSlowMo());
+    document.getElementById('btn-audio')?.addEventListener('click', () => this.cb.onToggleAudio());
+    document.getElementById('btn-touch-toggle')?.addEventListener('click', () => this.cb.onToggleTouch());
+    document.getElementById('btn-reset-soil')?.addEventListener('click', () => this.cb.onResetSoil());
+    document.getElementById('btn-recover')?.addEventListener('click', () => this.cb.onRecover());
+
+    document.getElementById('btn-collapse-tele')?.addEventListener('click', (e) => {
+      const body = document.getElementById('tele-body');
+      if (!body) return;
+      const collapsed = body.classList.toggle('hidden');
+      (e.currentTarget as HTMLButtonElement).textContent = collapsed ? '+' : '−';
+    });
+
+    document.getElementById('btn-help')?.addEventListener('click', () => {
+      document.getElementById('help-modal')?.classList.remove('hidden');
+    });
+    document.getElementById('btn-close-help')?.addEventListener('click', () => {
+      document.getElementById('help-modal')?.classList.add('hidden');
+    });
+  }
+
+  private renderSpawnOptionsForMap(mapId: MapId): void {
+    const items = SPAWNS[mapId];
+
+    this.selectedSpawn = items[0][0];
+    if (this.elSpawnPickLabel) {
+      this.elSpawnPickLabel.textContent =
+        mapId === 'konyaalti_feslikan' ? 'Başlangıç Noktası (37 km Rota):' : mapId === 'orman_parkuru' ? 'Başlangıç (🟢 eğlence 🟡 orta 🟠 zor 🔴 çok zor):' : 'Test İstasyonu Seç:';
+    }
+
+    if (this.elSpawnPills) {
+      this.elSpawnPills.textContent = '';
+      for (let i = 0; i < items.length; i++) {
+        const [id, label] = items[i];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = i === 0 ? 'pill active' : 'pill';
+        btn.dataset.spawn = id;
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          this.selectedSpawn = id;
+          this.elSpawnPills?.querySelectorAll('.pill').forEach((p) => p.classList.toggle('active', p === btn));
+        });
+        this.elSpawnPills.appendChild(btn);
+      }
+    }
+
+    this.syncTeleportDropdown(mapId, items, this.selectedSpawn);
+  }
+
+  syncTeleportDropdown(mapId: MapId, items?: Array<[string, string]>, activeId?: string): void {
+    const list = items ?? SPAWNS[mapId];
+
+    if (this.elSelectTeleport) {
+      this.elSelectTeleport.textContent = '';
+      for (const [id, label] of list) {
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.textContent = label.replace(/^[^\p{L}\d]+/u, '');
+        this.elSelectTeleport.appendChild(opt);
+      }
+      if (activeId) this.elSelectTeleport.value = activeId;
+    }
+
+    const isMapMode = mapId !== 'proving_ground';
+    this.elGpsPanel?.classList.toggle('hidden', !isMapMode);
+    this.elBtnResetSoil?.classList.toggle('hidden', isMapMode);
+  }
+
+  updateGpsStats(stats: GpsHudStats): void {
+    if (this.elGpsLandmark) this.elGpsLandmark.textContent = stats.landmarkName;
+    if (this.elGpsAlt) this.elGpsAlt.textContent = `${stats.altM} m • %${stats.progressPct}`;
+    if (this.elGpsRem) this.elGpsRem.textContent = `${stats.remainingKm.toFixed(1)} km`;
+  }
+
+  openGarage(): void {
+    document.getElementById('garage-overlay')?.classList.remove('hidden');
+    document.getElementById('hud')?.classList.add('hidden');
+  }
+
+  closeGarage(): void {
+    document.getElementById('garage-overlay')?.classList.add('hidden');
+    document.getElementById('hud')?.classList.remove('hidden');
+  }
+
+  showAlert(msg: string, level: 'warn' | 'danger' | 'success' = 'warn', durationMs = 2800): void {
+    this.elAlert.textContent = msg;
+    this.elAlert.className = `hud-alert ${level}`;
+    if (this.alertTimeout !== null) window.clearTimeout(this.alertTimeout);
+    this.alertTimeout = window.setTimeout(() => {
+      this.elAlert.classList.add('hidden');
+    }, durationMs);
+  }
+
+  /** Steps through full, plain and hidden, separately for the cab and the outside views. */
+  cycleHudLevel(): void {
+    const v = this.inCab ? 'cab' : 'out';
+    this.hudLevel[v] = HUD_LEVELS[(HUD_LEVELS.indexOf(this.hudLevel[v]) + 1) % HUD_LEVELS.length];
+    this.applyHudLevel();
+    this.showAlert(`Göstergeler: ${HUD_LABELS[this.hudLevel[v]]}`, 'success', 1200);
+    try {
+      window.localStorage.setItem(HUD_KEY, JSON.stringify(this.hudLevel));
+    } catch {
+      // Lasts for the session only
+    }
+  }
+
+  setCockpitView(on: boolean): void {
+    this.inCab = on;
+    this.applyHudLevel();
+  }
+
+  private applyHudLevel(): void {
+    this.elHud.dataset.level = this.inCab ? this.hudLevel.cab : this.hudLevel.out;
+    this.elHud.classList.toggle('in-cab', this.inCab);
+  }
+
+  /** Tyre pressure by keys, through the slider so that both stay in step. */
+  stepPsi(delta: number): void {
+    const s = document.getElementById('slider-psi') as HTMLInputElement | null;
+    if (!s) return;
+    s.value = String(Number(s.value) + delta);
+    s.dispatchEvent(new Event('input'));
+    this.showAlert(`Lastik basıncı: ${s.value} PSI`, 'success', 1000);
+  }
+
+  private setLamp(i: number, on: boolean): void {
+    if (this.lampOn[i] === on) return;
+    this.lampOn[i] = on;
+    this.elLamps[i].classList.toggle('on', on);
+  }
+
+  setCameraLabel(label: string): void {
+    this.elCamLabel.textContent = label;
+  }
+
+  setLightsState(on: boolean): void {
+    document.getElementById('btn-lights')?.classList.toggle('active', on);
+  }
+
+  setXRayState(on: boolean): void {
+    document.getElementById('btn-xray')?.classList.toggle('active', on);
+  }
+
+  setSlowMoScale(scale: number): void {
+    this.elSlowMoLabel.textContent = `${scale}x`;
+    document.getElementById('btn-slowmo')?.classList.toggle('active', scale < 1);
+  }
+
+  setAudioState(on: boolean): void {
+    const btn = document.getElementById('btn-audio');
+    btn?.classList.toggle('muted', !on);
+  }
+
+  setFps(fps: number, drawCalls?: number): void {
+    const el = document.getElementById('hud-fps');
+    if (!el) return;
+    el.textContent = `${Math.round(fps)} FPS`;
+    el.style.color = fps >= 50 ? '#4ade80' : fps >= 30 ? '#facc15' : '#f87171';
+    if (drawCalls !== undefined) {
+      el.title = `Draw calls: ${drawCalls}`;
+    }
+  }
+
+  getLocalPlayerName(): string {
+    const val = (this.elMpNameDrawer?.value || this.elMpNameGarage?.value || '').trim();
+    return val || 'Sürücü';
+  }
+
+  isMpDrawerOpen(): boolean {
+    return Boolean(this.elMpDrawer && !this.elMpDrawer.classList.contains('hidden'));
+  }
+
+  setMpStatus(status: MpConnectionStatus, roomCode: string | null, peerCount: number): void {
+    if (this.elMpChipDot) {
+      this.elMpChipDot.className = `mp-status-dot ${status}`;
+    }
+    if (this.elMpDrawerDot) {
+      this.elMpDrawerDot.className = `mp-status-dot ${status}`;
+    }
+    if (this.elMpChipLabel) {
+      if (status === 'connected' && roomCode) {
+        this.elMpChipLabel.textContent = `${roomCode} (${peerCount + 1})`;
+      } else if (status === 'connecting') {
+        this.elMpChipLabel.textContent = 'Bağlanıyor...';
+      } else {
+        this.elMpChipLabel.textContent = 'Tek kişi';
+      }
+    }
+    if (this.elMpDrawerRoom) {
+      this.elMpDrawerRoom.textContent =
+        status === 'connected' && roomCode
+          ? `Oda: ${roomCode}`
+          : status === 'connecting'
+            ? 'Bağlanıyor...'
+            : 'Çevrimdışı';
+    }
+    const online = status === 'connected';
+    this.elMpOfflineBox?.classList.toggle('hidden', online);
+    this.elMpOnlineBox?.classList.toggle('hidden', !online);
+  }
+
+  setMpPing(pingMs: number): void {
+    if (!this.elMpPing) return;
+    this.elMpPing.textContent = `${pingMs} ms`;
+    this.elMpPing.style.color = pingMs < 60 ? '#4ade80' : pingMs < 140 ? '#facc15' : '#f87171';
+  }
+
+  updateMpRoomsList(rooms: RoomSummary[]): void {
+    const el = this.elMpRoomsList;
+    if (!el) return;
+    el.textContent = '';
+    if (rooms.length === 0) {
+      const hint = document.createElement('span');
+      hint.className = 'mp-player-meta';
+      hint.textContent = 'Aktif oda yok — GENEL veya yeni oda aç!';
+      el.appendChild(hint);
+      return;
+    }
+    for (const r of rooms) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mp-room-pill';
+      btn.textContent = `${r.code} (${r.count}/${r.max})`;
+      btn.addEventListener('click', () => {
+        if (this.elMpRoomDrawer) this.elMpRoomDrawer.value = r.code;
+        if (this.elMpRoomGarage) this.elMpRoomGarage.value = r.code;
+        const name = this.readAndPersistName('drawer');
+        this.cb.onMpJoin(name, r.code);
+      });
+      el.appendChild(btn);
+    }
+  }
+
+  updateMpPlayersList(
+    localName: string,
+    localVehicleId: VehicleId,
+    localColor: string,
+    peers: RemotePeerSummary[],
+    radioChannelOf: (id: string | null) => number
+  ): void {
+    const el = this.elMpPlayersList;
+    if (!el) return;
+    el.textContent = '';
+
+    const makeRow = (
+      name: string,
+      vehicleId: VehicleId,
+      color: string,
+      metaText: string,
+      tpPeerId?: string
+    ) => {
+      const row = document.createElement('div');
+      row.className = 'mp-player-row';
+
+      const info = document.createElement('div');
+      info.className = 'mp-player-info';
+
+      const dot = document.createElement('span');
+      dot.className = 'mp-player-dot';
+      dot.style.background = color;
+
+      const textWrap = document.createElement('div');
+      const nameEl = document.createElement('div');
+      nameEl.className = 'mp-player-name';
+      nameEl.textContent = name;
+      const metaEl = document.createElement('div');
+      metaEl.className = 'mp-player-meta';
+      const vLabel = vehicleId === 'ranger' ? 'Ranger 2.2' : 'Amarok V6';
+      metaEl.textContent = `${vLabel} • ${metaText}`;
+
+      textWrap.appendChild(nameEl);
+      textWrap.appendChild(metaEl);
+      info.appendChild(dot);
+      info.appendChild(textWrap);
+      row.appendChild(info);
+
+      if (tpPeerId) {
+        const tpBtn = document.createElement('button');
+        tpBtn.type = 'button';
+        tpBtn.className = 'mp-tp-btn';
+        tpBtn.textContent = '📍 Yanına Git';
+        tpBtn.addEventListener('click', () => this.cb.onMpTeleportToPeer(tpPeerId));
+        row.appendChild(tpBtn);
+      }
+      return row;
+    };
+
+    el.appendChild(makeRow(`${localName} (Sen)`, localVehicleId, localColor, `Telsiz K${radioChannelOf(null)}`));
+    for (const p of peers) {
+      el.appendChild(makeRow(p.name, p.vehicleId, p.color, `${p.distanceM} m • Telsiz K${radioChannelOf(p.id)}`, p.id));
+    }
+  }
+
+  appendChatMessage(msg: ChatMessage): void {
+    const log = this.elMpChatLog;
+    if (!log) return;
+    const row = document.createElement('div');
+    row.className = msg.system ? 'mp-chat-msg system' : 'mp-chat-msg';
+    if (msg.system) {
+      row.textContent = msg.text;
+    } else {
+      const strong = document.createElement('strong');
+      strong.textContent = `${msg.name}: `;
+      const span = document.createElement('span');
+      span.textContent = msg.text;
+      row.appendChild(strong);
+      row.appendChild(span);
+    }
+    log.appendChild(row);
+    while (log.childNodes.length > 60) {
+      log.removeChild(log.firstChild!);
+    }
+    log.scrollTop = log.scrollHeight;
+  }
+
+  clearChatLog(): void {
+    if (this.elMpChatLog) this.elMpChatLog.textContent = '';
+  }
+
+  syncDrivetrainButtons(phys: VehiclePhysics): void {
+    this.elVehicleName.textContent = phys.spec.displayName;
+    document.querySelectorAll<HTMLButtonElement>('#drive-mode-seg button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.mode === phys.driveMode);
+    });
+
+    const btnRear = document.getElementById('btn-rear-lock') as HTMLButtonElement | null;
+    const btnFront = document.getElementById('btn-front-lock') as HTMLButtonElement | null;
+    const btnHdc = document.getElementById('btn-hdc') as HTMLButtonElement | null;
+    const btnWinch = document.getElementById('btn-winch') as HTMLButtonElement | null;
+    const btnTrans = document.getElementById('btn-trans-mode') as HTMLButtonElement | null;
+
+    if (btnRear) {
+      btnRear.disabled = !phys.spec.hasRearLocker;
+      btnRear.classList.toggle('active', phys.rearDiffLock);
+    }
+    if (btnFront) {
+      btnFront.disabled = !phys.spec.hasFrontLocker;
+      btnFront.textContent = phys.spec.hasFrontLocker ? 'ÖN KİLİT' : 'ÖN EDL';
+      btnFront.classList.toggle('active', phys.frontDiffLock);
+    }
+    if (btnHdc) btnHdc.classList.toggle('active', phys.hdcEnabled);
+    if (btnWinch) {
+      btnWinch.classList.toggle('active', phys.winch.active);
+      btnWinch.textContent = phys.winch.active
+        ? (phys.winch.pulling ? 'ÇEKİYOR' : 'BAĞLI')
+        : 'VİNÇ';
+    }
+    if (btnTrans) btnTrans.textContent = phys.manualTrans ? 'MANUEL' : 'AUTO';
+  }
+
+  updateWinchStrip(state: {
+    pickerOpen: boolean;
+    hookEnd: VehicleHookEnd;
+    initMode: WinchMode;
+    reachableCount: number;
+    active: boolean;
+    targetLabel: string;
+    cableLengthM: number;
+    tensionN: number;
+    tensionRatio: number;
+    mode: VehicleWinchMode;
+    incoming: WinchIncomingView[];
+  }): void {
+    const showAny = state.pickerOpen || state.active || state.incoming.length > 0;
+    this.elWinchStrip?.classList.toggle('hidden', !showAny);
+    this.elWinchPickerBar?.classList.toggle('hidden', !state.pickerOpen);
+    this.elWinchActiveBar?.classList.toggle('hidden', !state.active);
+    this.elWinchIncomingList?.classList.toggle('hidden', state.incoming.length === 0);
+
+    if (state.pickerOpen) {
+      this.elWinchHookFront?.classList.toggle('active', state.hookEnd === 'front');
+      this.elWinchHookRear?.classList.toggle('active', state.hookEnd === 'rear');
+      this.elWinchInitReel?.classList.toggle('active', state.initMode === 'reel_in');
+      this.elWinchInitTether?.classList.toggle('active', state.initMode === 'tether');
+      if (this.elWinchPickerHint) {
+        this.elWinchPickerHint.textContent =
+          state.reachableCount > 0
+            ? `${state.reachableCount} nokta menzilde (38 m)`
+            : 'Menzilde nokta yok (38 m)';
+      }
+    }
+
+    if (state.active) {
+      if (this.elWinchTargetLabel) {
+        this.elWinchTargetLabel.textContent = state.targetLabel || 'Vinç Noktası';
+      }
+      if (this.elWinchLengthVal) {
+        this.elWinchLengthVal.textContent = `${state.cableLengthM.toFixed(1)} m`;
+      }
+      if (this.elWinchTensionVal) {
+        this.elWinchTensionVal.textContent = `${Math.round(state.tensionN / 1000)} kN`;
+      }
+      if (this.elWinchTensionFill) {
+        const pct = Math.max(0, Math.min(100, Math.round(state.tensionRatio * 100)));
+        this.elWinchTensionFill.style.width = `${pct}%`;
+      }
+      this.elWinchReel?.classList.toggle('active', state.mode === 'reel_in');
+      this.elWinchTether?.classList.toggle('active', state.mode === 'tether');
+      this.elWinchSpool?.classList.toggle('active', state.mode === 'spool_out');
+    }
+
+    const listEl = this.elWinchIncomingList;
+    if (listEl) {
+      for (const entry of this.incomingRowPool.values()) {
+        entry.seen = false;
+      }
+      for (let i = 0; i < state.incoming.length; i++) {
+        const inc = state.incoming[i];
+        const hookTr = inc.ownerHook === 'rear' ? 'Arka' : 'Ön';
+        let entry = this.incomingRowPool.get(inc.linkId);
+        if (!entry) {
+          const row = document.createElement('div');
+          row.className = 'winch-incoming-row';
+          const textEl = document.createElement('span');
+          textEl.className = 'winch-incoming-text';
+          const detachBtn = document.createElement('button');
+          detachBtn.type = 'button';
+          detachBtn.className = 'winch-action-btn danger';
+          detachBtn.textContent = '✕ Çöz';
+          const linkId = inc.linkId;
+          detachBtn.addEventListener('click', () => this.cb.onWinchDetachIncoming(linkId));
+          row.appendChild(textEl);
+          row.appendChild(detachBtn);
+          listEl.appendChild(row);
+          entry = { row, textEl, seen: true };
+          this.incomingRowPool.set(inc.linkId, entry);
+        }
+        entry.seen = true;
+        entry.textEl.textContent = `🔗 ${inc.ownerName} (${hookTr}) sana bağlı • ${Math.round(inc.tensionKn)} kN`;
+      }
+      for (const [key, entry] of this.incomingRowPool.entries()) {
+        if (!entry.seen) {
+          entry.row.remove();
+          this.incomingRowPool.delete(key);
+        }
+      }
+    }
+  }
+
+  updateWinchPickerMarkers(markers: WinchMarkerView[]): void {
+    const layer = this.elWinchPickerLayer;
+    if (!layer) return;
+
+    if (markers.length === 0) {
+      layer.classList.add('hidden');
+      for (const entry of this.markerBtnPool.values()) {
+        entry.btn.style.display = 'none';
+      }
+      return;
+    }
+
+    layer.classList.remove('hidden');
+    for (const entry of this.markerBtnPool.values()) {
+      entry.seen = false;
+    }
+
+    for (let i = 0; i < markers.length; i++) {
+      const m = markers[i];
+      let entry = this.markerBtnPool.get(m.key);
+      if (!entry) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = m.isPeer ? 'winch-marker peer' : 'winch-marker world';
+        const dot = document.createElement('span');
+        dot.className = 'winch-marker-dot';
+        const labelEl = document.createElement('span');
+        const distEl = document.createElement('span');
+        distEl.className = 'winch-marker-dist';
+        btn.appendChild(dot);
+        btn.appendChild(labelEl);
+        btn.appendChild(distEl);
+        const markerKey = m.key;
+        btn.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+        });
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.cb.onWinchPickMarker(markerKey);
+        });
+        layer.appendChild(btn);
+        entry = { btn, dot, labelEl, distEl, seen: true };
+        this.markerBtnPool.set(m.key, entry);
+      }
+
+      entry.seen = true;
+      entry.btn.style.display = 'inline-flex';
+      entry.btn.style.transform = `translate3d(${m.screenX.toFixed(1)}px, ${m.screenY.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      entry.btn.className = m.isPeer ? 'winch-marker peer' : 'winch-marker world';
+      entry.dot.style.background = m.color;
+      entry.labelEl.textContent = m.label;
+      entry.distEl.textContent = `${Math.round(m.distM)} m`;
+    }
+
+    for (const [key, entry] of this.markerBtnPool.entries()) {
+      if (!entry.seen) {
+        entry.btn.remove();
+        this.markerBtnPool.delete(key);
+      }
+    }
+  }
+
+  update(phys: VehiclePhysics, handbrake = false, lightsOn = false): void {
+    const speedStr = Math.round(phys.speedKmh).toString();
+    if (speedStr !== this.lastSpeedText) {
+      this.lastSpeedText = speedStr;
+      this.elSpeed.textContent = speedStr;
+    }
+
+    const gearText = phys.gear === -1 ? 'R' : (phys.manualTrans ? `M${phys.gear}` : `D${phys.gear}`);
+    if (gearText !== this.lastGearText) {
+      this.lastGearText = gearText;
+      this.elGear.textContent = gearText;
+    }
+
+    const rpmRounded = Math.round(phys.rpm / 10) * 10;
+    const rpmStr = `${rpmRounded} RPM`;
+    if (rpmStr !== this.lastRpmText) {
+      this.lastRpmText = rpmStr;
+      this.elRpm.textContent = rpmStr;
+    }
+
+    const rpmPct = Math.round(Math.min(100, Math.max(5, ((phys.rpm - 600) / (phys.spec.redlineRpm - 600)) * 100)));
+    if (rpmPct !== this.lastRpmPct) {
+      this.lastRpmPct = rpmPct;
+      this.elRpmBar.style.width = `${rpmPct}%`;
+    }
+
+    this.setLamp(0, phys.rearDiffLock);
+    this.setLamp(1, phys.frontDiffLock);
+    this.setLamp(2, phys.hdcEnabled);
+    this.setLamp(3, handbrake);
+    this.setLamp(4, lightsOn);
+    this.setLamp(5, phys.absActive);
+    this.setLamp(6, phys.engineFlooded);
+    this.setLamp(8, phys.tractionControlActive);
+    this.setLamp(7, phys.coolantTempC > 112);
+    const shown = Math.round(phys.coolantTempC);
+    if (shown !== this.lastTemp) {
+      this.lastTemp = shown;
+      this.elTemp.textContent = `${shown} °C`;
+    }
+    const shifting = phys.shiftInProgress;
+    if (shifting !== this.lastShifting) {
+      this.lastShifting = shifting;
+      this.elGear.classList.toggle('shifting', shifting);
+    }
+
+    const surf = phys.getDominantSurface();
+    const profile = SOIL_PROFILES[surf];
+    if (profile.labelTr !== this.lastSurfLabel) {
+      this.lastSurfLabel = profile.labelTr;
+      this.elSurfName.textContent = profile.labelTr;
+      if (this.elSurfDot) this.elSurfDot.style.background = profile.badgeColor;
+    }
+
+    const pitchRounded = Math.round(phys.pitchDeg);
+    if (pitchRounded !== this.lastPitchRounded) {
+      this.lastPitchRounded = pitchRounded;
+      this.elPitch.textContent = `${pitchRounded > 0 ? '+' : ''}${pitchRounded}°`;
+      this.drawInclinometer(this.pitchCtx, pitchRounded, 'pitch');
+    }
+
+    const rollRounded = Math.round(phys.rollDeg);
+    if (rollRounded !== this.lastRollRounded) {
+      this.lastRollRounded = rollRounded;
+      this.elRoll.textContent = `${rollRounded > 0 ? '+' : ''}${rollRounded}°`;
+      this.drawInclinometer(this.rollCtx, rollRounded, 'roll');
+    }
+
+    if (phys.driveMode !== this.lastDriveMode) {
+      this.lastDriveMode = phys.driveMode;
+      this.elWmTcase.textContent = phys.driveMode;
+    }
+    this.elWmFdiff.classList.toggle('locked', phys.frontDiffLock);
+    this.elWmRdiff.classList.toggle('locked', phys.rearDiffLock);
+
+    for (let i = 0; i < 4; i++) {
+      const w = phys.wheels[i];
+      const box = this.elWheelBoxes[i];
+      box.classList.toggle('airborne', !w.grounded);
+      const fill = box.querySelector('.wm-fill') as HTMLElement;
+      const defEl = box.querySelector('.wm-def') as HTMLElement;
+      const slipEl = box.querySelector('.wm-slip') as HTMLElement;
+
+      const compPct = w.grounded ? Math.round(w.compressionRatio * 100) : 0;
+      fill.style.width = `${compPct}%`;
+      const absSlip = Math.abs(w.slipRatio);
+      const defCm = (w.deformation.maxDeflectionM * 100).toFixed(1);
+      fill.style.background = !w.grounded
+        ? '#f59e0b'
+        : w.deformation.maxDeflectionM > 0.085
+          ? '#38bdf8'
+          : absSlip > 0.45
+            ? '#ef4444'
+            : '#22c55e';
+
+      if (defEl) defEl.textContent = `${defCm}cm`;
+      if (slipEl) slipEl.textContent = `${Math.round(absSlip * 100)}%`;
+    }
+
+    const flDef = phys.wheels[0].deformation;
+    const patchCm = Math.round(flDef.contactPatchLengthM * 100);
+    const bulgePct = Math.round(flDef.sidewallBulge * 100);
+    const patchStr = `${patchCm} cm • Yanak ${bulgePct}%`;
+    if (patchStr !== this.lastPatchText) {
+      this.lastPatchText = patchStr;
+      this.elPatch.textContent = patchStr;
+    }
+
+    if (this.elSoilRut) {
+      let maxRut = 0;
+      let maxMud = 0;
+      for (let i = 0; i < 4; i++) {
+        const w = phys.wheels[i];
+        const depth = Math.max(w.rutDepth, w.sinkage);
+        if (depth > maxRut) maxRut = depth;
+        if (w.mudCoat > maxMud) maxMud = w.mudCoat;
+      }
+      const rutCm = (maxRut * 100).toFixed(1);
+      const mudPct = Math.round(maxMud * 100);
+      const soilStr = `${rutCm} cm • %${mudPct}`;
+      if (soilStr !== this.lastSoilText) {
+        this.lastSoilText = soilStr;
+        this.elSoilRut.textContent = soilStr;
+        this.elSoilRut.style.color = maxRut > 0.22 ? '#f97316' : maxRut > 0.08 ? '#facc15' : '#f1f5f9';
+      }
+    }
+
+    const torqueStr = `${phys.turboBoostBar.toFixed(1)} bar • ${Math.round(phys.engineTorqueNm)} Nm`;
+    if (torqueStr !== this.lastTorqueText) {
+      this.lastTorqueText = torqueStr;
+      this.elTorque.textContent = torqueStr;
+    }
+  }
+
+  private drawInclinometer(ctx: CanvasRenderingContext2D, deg: number, kind: 'pitch' | 'roll'): void {
+    const w = ctx.canvas.width;
+    const h = ctx.canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const cx = w / 2;
+    const cy = h / 2 + 4;
+    const r = 24;
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(8, cy);
+    ctx.lineTo(w - 8, cy);
+    ctx.stroke();
+
+    const danger = Math.abs(deg) > 26;
+    const warn = Math.abs(deg) > 18;
+    const color = danger ? '#ef4444' : warn ? '#f59e0b' : '#38bdf8';
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((-deg * Math.PI) / 180);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+
+    if (kind === 'pitch') {
+      ctx.fillRect(-16, -6, 32, 7);
+      ctx.fillRect(-5, -13, 13, 7);
+      ctx.beginPath();
+      ctx.arc(-10, 3, 4, 0, Math.PI * 2);
+      ctx.arc(10, 3, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillRect(-13, -11, 26, 13);
+      ctx.fillRect(-10, -17, 20, 6);
+      ctx.fillRect(-14, 2, 5, 5);
+      ctx.fillRect(9, 2, 5, 5);
+    }
+    ctx.restore();
+  }
+}

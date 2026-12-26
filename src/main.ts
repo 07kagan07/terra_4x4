@@ -1,0 +1,2244 @@
+import './styles.css';
+import * as THREE from 'three';
+import {
+  ProvingGroundWorld,
+  setupProvingGroundScene,
+  ProvingGroundSceneHandle,
+  GraphicsQuality,
+  WinchAnchor
+} from './world/testBenchTerrain';
+import { KonyaaltiFeslikanWorld, KonyaaltiMapJson } from './world/konyaaltiMapWorld';
+import type { CityJson } from './world/cityPlan';
+import { ForestTrail } from './world/forestTrail';
+import { TrailRun } from './ui/trailRun';
+import type { GameWorld, MapId } from './world/worldTypes';
+import { GpsFriendMarker, GpsMiniMap } from './ui/gpsMiniMap';
+import { VEHICLE_SPECS, VehicleId, DriveMode } from './vehicles/specs';
+import { ExternalWinchConstraint, VehiclePhysics } from './physics/vehiclePhysics';
+import { createVehicleVisual, VehicleVisualRig } from './vehicles/vehicleModels';
+import { CableRenderRequest, WinchCableVisualManager } from './vehicles/winchCableVisual';
+import { TerrainParticleSystem } from './effects/particles';
+import { OffroadSoundEngine } from './audio/soundEngine';
+import { loadGameTextures, type GameTextures } from './render/groundLayers';
+import { installLightCulling } from './render/lightCulling';
+import { ResolutionGovernor } from './render/resolutionGovernor';
+import { InputManager } from './controls/inputManager';
+import type { PadAction } from './controls/controlSettings';
+import { CameraRig, fitFov, LookInput } from './controls/cameraRig';
+import { SettingsPanel } from './ui/settingsPanel';
+import { RadioPanel } from './ui/radioPanel';
+import { Radio } from './audio/radio';
+import { OffroadHud, WinchIncomingView, WinchMarkerView } from './ui/hud';
+import { MultiplayerClient } from './net/multiplayerClient';
+import { RemotePlayerManager } from './net/remotePlayerManager';
+import {
+  FLAG_BRAKE,
+  FLAG_LIGHTS,
+  FLAG_REVERSE,
+  FLAG_WINCH,
+  HookEnd,
+  RoomWinchLink,
+  VehicleNetState,
+  WinchMode
+} from './net/multiplayerTypes';
+
+type CameraMode = 'chase' | 'cockpit' | 'hood' | 'front_wheel' | 'rear_axle' | 'orbit';
+const CAMERA_MODES: CameraMode[] = ['chase', 'cockpit', 'hood', 'front_wheel', 'rear_axle', 'orbit'];
+/** Height of the chase boom, rad. */
+const CHASE_PITCH = 0.12;
+const CAMERA_LABELS: Record<CameraMode, string> = {
+  chase: 'Takip',
+  cockpit: 'Kokpit',
+  front_wheel: 'Ön Teker',
+  rear_axle: 'Arka Aks',
+  hood: 'Kaput',
+  orbit: 'Serbest'
+};
+
+const SLOWMO_STEPS = [1.0, 0.5, 0.2];
+const TWO_PI = Math.PI * 2;
+
+export interface InterpolatedVehiclePose {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  hubPos: THREE.Vector3[];
+  spinAngle: number[];
+  steerAngle: number[];
+  driveshaftAngle: number;
+}
+
+type SyncFromPhysicsWithInterp = (
+  phys: VehiclePhysics,
+  braking: boolean,
+  inReverse: boolean,
+  groundY: number,
+  interpPose?: InterpolatedVehiclePose
+) => void;
+
+type DisposableVisualRig = VehicleVisualRig & {
+  dispose?: () => void;
+};
+
+type ExtendedVehiclePhysics = VehiclePhysics & {
+  isBraking?: boolean;
+  driveshaftAngle?: number;
+};
+
+function wrapAnglePi(a: number): number {
+  let r = (a + Math.PI) % TWO_PI;
+  if (r < 0) r += TWO_PI;
+  return r - Math.PI;
+}
+
+/**
+ * Interpolates wheel/driveshaft spin angles smoothly across BOTH modulo-2pi wraps
+ * and unwrapped high-speed rotations without ever snapping backward!
+ */
+function lerpSpinAngle(prev: number, curr: number, alpha: number): number {
+  const diff = curr - prev;
+  if (Math.abs(diff) > Math.PI * 1.5) {
+    return prev + wrapAnglePi(diff) * alpha;
+  }
+  return prev + diff * alpha;
+}
+
+class OffroadProvingGroundApp {
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private world: GameWorld;
+  private provingGroundWorld: ProvingGroundWorld;
+  private konyaaltiDataCache: KonyaaltiMapJson | null = null;
+  private konyaaltiWorldInstance: KonyaaltiFeslikanWorld | null = null;
+  private trailWorldInstance: KonyaaltiFeslikanWorld | null = null;
+  private trailRun: TrailRun | null = null;
+  private activeMapId: MapId = 'proving_ground';
+  private gpsMiniMap: GpsMiniMap;
+  private gpsTimer = 0;
+  private readonly _gpsFriends: GpsFriendMarker[] = [];
+  private isLoadingMap = false;
+  private env: ProvingGroundSceneHandle;
+  private governor: ResolutionGovernor;
+  private grassDensity = 0.6;
+  private crashCooldown = 0;
+  private particles: TerrainParticleSystem;
+  private audio: OffroadSoundEngine;
+  private physics: VehiclePhysics;
+  private visual: VehicleVisualRig;
+  private input: InputManager;
+  private hud: OffroadHud;
+  private mp: MultiplayerClient;
+  private radio: Radio;
+  private radioPanel: RadioPanel;
+  private padTalk = false;
+  private readonly radioNormal = new THREE.Vector3();
+  private readonly radioLos = { id: '', at: 0, value: 1 };
+  private remotePlayers: RemotePlayerManager;
+  private winchVisuals: WinchCableVisualManager;
+
+  private winchPickerOpen = false;
+  private winchSelectedHook: HookEnd = 'front';
+  private winchInitMode: WinchMode = 'reel_in';
+  private roomWinchLinks = new Map<string, RoomWinchLink>();
+  private activeLocalLinkId: string | null = null;
+  private winchReachableCount = 0;
+
+  private activeVehicleId: VehicleId = 'ranger';
+  private activeColorHex: string = VEHICLE_SPECS.ranger.defaultColor;
+  private activeSpawnId = 'rocks';
+  private lightsOn = false;
+  private xrayOn = false;
+  private slowMoIdx = 0;
+  private camModeIdx = 0;
+  private orbitYaw = 0.28;
+  private orbitPitch = CHASE_PITCH;
+  private orbitDist = 6.2;
+  private orbitIdleTimer = 0;
+  private chaseHeadingSmooth = 0;
+  private camVertOffsetSmooth = 0;
+  private readonly camRig = new CameraRig();
+  private readonly look: LookInput = { yaw: 0, pitch: 0, stickX: 0, stickY: 0 };
+  private lookYaw = 0;
+  private lookPitch = 0;
+  private settingsPanel: SettingsPanel;
+  private impactFelt = 0;
+
+  private lastTime = performance.now();
+  private accumulator = 0;
+  private elapsed = 0;
+  private hudTimer = 0;
+  private mpUiTimer = 0;
+  private fpsFrames = 0;
+  private fpsAccum = 0;
+  private garageOpen = true;
+
+  // Pre-allocated zero-GC fixed-timestep interpolation snapshot & output
+  private readonly prevPos = new THREE.Vector3();
+  private readonly prevQuat = new THREE.Quaternion();
+  private readonly prevHubPos: THREE.Vector3[] = [
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3()
+  ];
+  private readonly prevSpin = [0, 0, 0, 0];
+  private readonly prevSteer = [0, 0, 0, 0];
+  private prevDriveshaft = 0;
+  private fallbackDriveshaftAngle = 0;
+
+  private readonly interpPos = new THREE.Vector3();
+  private readonly interpQuat = new THREE.Quaternion();
+  private readonly interpHubPos: THREE.Vector3[] = [
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3()
+  ];
+  private readonly interpSpin = [0, 0, 0, 0];
+  private readonly interpSteer = [0, 0, 0, 0];
+  private interpDriveshaft = 0;
+  private readonly interpPose: InterpolatedVehiclePose;
+
+  // Scratch vectors for camera & hook (zero per-frame GC)
+  private readonly _fwd = new THREE.Vector3();
+  private readonly _up = new THREE.Vector3();
+  private readonly _left = new THREE.Vector3();
+  private readonly _desiredPos = new THREE.Vector3();
+  private readonly _desiredLook = new THREE.Vector3();
+  private readonly _hookPos = new THREE.Vector3();
+  private readonly _winchHookA = new THREE.Vector3();
+  private readonly _winchHookB = new THREE.Vector3();
+  private readonly _winchVelTmp = new THREE.Vector3();
+  private readonly _winchVelDummy = new THREE.Vector3();
+  private readonly _projVec = new THREE.Vector3();
+  private readonly _externalWinchConstraints: ExternalWinchConstraint[] = [];
+  private readonly _extConstraintPool: ExternalWinchConstraint[] = Array.from({ length: 10 }, () => ({
+    linkId: '',
+    localHook: 'front' as HookEnd,
+    remotePoint: new THREE.Vector3(),
+    remoteVelocity: new THREE.Vector3(),
+    mode: 'tether' as WinchMode,
+    restLength: 10,
+    isPeerLink: true
+  }));
+  private readonly _cableRequests: CableRenderRequest[] = [];
+  private readonly _cablePool: CableRenderRequest[] = Array.from({ length: 10 }, () => ({
+    id: '',
+    startPos: new THREE.Vector3(),
+    endPos: new THREE.Vector3(),
+    restLength: 10,
+    tensionRatio: 0
+  }));
+  private readonly _markerViews: WinchMarkerView[] = [];
+  private readonly _markerPool: WinchMarkerView[] = [];
+  private readonly _incomingViews: WinchIncomingView[] = [];
+  private readonly _incomingPool: WinchIncomingView[] = [];
+  private readonly _netInvQuat = new THREE.Quaternion();
+  private readonly _netLocalHub = new THREE.Vector3();
+  private readonly _combinedAnchors: WinchAnchor[] = [];
+  private readonly _netState: VehicleNetState = {
+    p: [0, 0, 0],
+    q: [0, 0, 0, 1],
+    v: [0, 0, 0],
+    h: [-0.39, -0.39, -0.39, -0.39],
+    st: 0,
+    sp: [0, 0, 0, 0],
+    mc: [0, 0, 0, 0],
+    df: [0, 0, 0, 0],
+    psi: 22,
+    fl: 0
+  };
+
+  constructor(private readonly textures: GameTextures) {
+    this.interpPose = {
+      position: this.interpPos,
+      quaternion: this.interpQuat,
+      hubPos: this.interpHubPos,
+      spinAngle: this.interpSpin,
+      steerAngle: this.interpSteer,
+      driveshaftAngle: 0
+    };
+
+    const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance'
+    });
+    const isMobileInit = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileInit ? 1.0 : 1.15));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.governor = new ResolutionGovernor(this.renderer);
+    // Reading back shader logs forces every compile to finish synchronously (5 s of startup).
+    this.renderer.debug.checkShaderErrors = new URLSearchParams(window.location.search).has('debug');
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.12, 850);
+
+    // Build millimeter-exact Vehicle & Suspension Proving Ground (kept ready for instant switching!)
+    this.provingGroundWorld = new ProvingGroundWorld(this.renderer, textures);
+    this.world = this.provingGroundWorld;
+    this.env = setupProvingGroundScene(this.scene, this.renderer, this.provingGroundWorld);
+    this.gpsMiniMap = new GpsMiniMap(document.getElementById('gps-canvas') as HTMLCanvasElement | null);
+    this.particles = new TerrainParticleSystem();
+    this.scene.add(this.particles.points);
+
+    this.audio = new OffroadSoundEngine();
+    this.winchVisuals = new WinchCableVisualManager(this.scene, this.world);
+    this.remotePlayers = new RemotePlayerManager(this.scene, this.world);
+    this.mp = new MultiplayerClient({
+      onStatusChange: (status, room) => {
+        this.hud.setMpStatus(status, room, this.remotePlayers.getCount());
+        if (status !== 'connected' && this.radio.online) this.radio.setOnline(false);
+      },
+      onWelcome: (_id, slot, room, peers, winchLinks) => {
+        this.remotePlayers.replaceAllPeers(peers);
+        this.radio.setOnline(true, peers);
+        this.roomWinchLinks.clear();
+        this.activeLocalLinkId = null;
+        for (let i = 0; i < winchLinks.length; i++) {
+          const lnk = winchLinks[i];
+          this.roomWinchLinks.set(lnk.linkId, lnk);
+          if (lnk.ownerId === this.mp.localId) {
+            this.activeLocalLinkId = lnk.linkId;
+          }
+        }
+        this.updateRoomQueryParam(room);
+        this.applySafeSpawnOffsetIfOccupied(slot);
+        this.hud.setMpStatus('connected', room, this.remotePlayers.getCount());
+        this.hud.clearChatLog();
+        this.hud.appendChatMessage({
+          id: 'sys',
+          name: 'Sistem',
+          text: `${room} odasına katıldın (${peers.length + 1} oyuncu).`,
+          ts: Date.now(),
+          system: true
+        });
+        this.refreshMpPlayersUi();
+        this.syncWinchStripHud();
+        this.hud.showAlert(`👥 Oda ${room} bağlandı! Davet linkini paylaşabilirsin.`, 'success', 2800);
+      },
+      onRoomMap: (map) => void this.followRoomMap(map),
+      onPeerJoin: (peer) => {
+        this.remotePlayers.addOrUpdatePeer(peer);
+        this.radio.setPeerChannel(peer.id, peer.radio ?? 1);
+        this.hud.setMpStatus('connected', this.mp.roomCode, this.remotePlayers.getCount());
+        this.hud.appendChatMessage({
+          id: 'sys',
+          name: 'Sistem',
+          text: `${peer.name} odaya katıldı.`,
+          ts: Date.now(),
+          system: true
+        });
+        this.refreshMpPlayersUi();
+        this.hud.showAlert(`👋 ${peer.name} odaya katıldı!`, 'success', 2200);
+      },
+      onPeerLeave: (id, name) => {
+        for (const [lid, lnk] of this.roomWinchLinks.entries()) {
+          if (lnk.ownerId === id || (lnk.targetKind === 'peer' && lnk.targetId === id)) {
+            this.roomWinchLinks.delete(lid);
+            if (lid === this.activeLocalLinkId) {
+              this.activeLocalLinkId = null;
+            }
+          }
+        }
+        if (this.physics.winch.active && this.physics.winch.anchor?.id.startsWith(`player:${id}:`)) {
+          this.activeLocalLinkId = null;
+          this.physics.releaseWinch();
+          this.audio.playWinchClank(false);
+          this.hud.syncDrivetrainButtons(this.physics);
+          this.hud.showAlert(`${name} ayrıldığı için vinç halatı çözüldü.`, 'warn', 2400);
+        }
+        this.radio.removePeer(id);
+        this.remotePlayers.removePeer(id);
+        this.hud.setMpStatus(this.mp.getStatus(), this.mp.roomCode, this.remotePlayers.getCount());
+        this.hud.appendChatMessage({
+          id: 'sys',
+          name: 'Sistem',
+          text: `${name} odadan ayrıldı.`,
+          ts: Date.now(),
+          system: true
+        });
+        this.refreshMpPlayersUi();
+        this.syncWinchStripHud();
+      },
+      onWinchLinkSet: (link) => {
+        this.roomWinchLinks.set(link.linkId, link);
+        if (link.ownerId === this.mp.localId) {
+          this.activeLocalLinkId = link.linkId;
+        }
+        if (link.targetKind === 'peer' && link.targetId === this.mp.localId) {
+          this.audio.playWinchClank(true);
+          this.hud.showAlert(`🔗 ${link.ownerName} aracına bağlandı!`, 'warn', 2600);
+        }
+        this.syncWinchStripHud();
+      },
+      onWinchLinkUpdate: (linkId, mode, restLength) => {
+        const existing = this.roomWinchLinks.get(linkId);
+        if (!existing) return;
+        existing.mode = mode;
+        existing.restLength = restLength;
+      },
+      onWinchLinkRemove: (linkId, byName) => {
+        this.roomWinchLinks.delete(linkId);
+        if (linkId === this.activeLocalLinkId) {
+          this.activeLocalLinkId = null;
+          if (this.physics.winch.active) {
+            this.physics.releaseWinch();
+            this.audio.playWinchClank(false);
+            this.hud.syncDrivetrainButtons(this.physics);
+          }
+          const prefix = byName ? `${byName} ` : '';
+          this.hud.showAlert(`${prefix}vinç halatı çözüldü.`, 'warn', 2400);
+        }
+        this.syncWinchStripHud();
+      },
+      onPeerProfile: (id, name, vehicleId, color) => {
+        const existing = this.remotePlayers.getPeerSummaries(this.interpPos).find((p) => p.id === id);
+        this.remotePlayers.addOrUpdatePeer({
+          id,
+          name,
+          vehicleId,
+          color,
+          slot: existing?.slot ?? 0
+        });
+        this.refreshMpPlayersUi();
+      },
+      onPeerState: (id, state) => {
+        this.remotePlayers.pushState(id, state);
+      },
+      onChat: (id, name, text, ts) => {
+        this.hud.appendChatMessage({ id, name, text, ts });
+        if (!this.hud.isMpDrawerOpen() && id !== this.mp.localId) {
+          this.hud.showAlert(`💬 ${name}: ${text}`, 'success', 2800);
+        }
+      },
+      onRadioChannel: (id, ch) => {
+        this.radio.setPeerChannel(id, ch);
+        this.refreshMpPlayersUi();
+      },
+      onRadioTx: (id, slot, on) => this.radio.peerTx(id, slot, on),
+      onRadioVoice: (packet) => this.radio.voice(packet),
+      onHorn: (id) => {
+        const peerPos = this.remotePlayers.getPeerPosition(id);
+        const dist = peerPos
+          ? Math.hypot(peerPos.x - this.interpPos.x, peerPos.z - this.interpPos.z)
+          : 25;
+        this.audio.playHorn(dist);
+        this.remotePlayers.triggerHornEffect(id);
+      },
+      onSoilReset: (_id, name) => {
+        this.resetLocalSoilOnly();
+        this.hud.showAlert(`🧹 ${name} çamur ve lastik izlerini sıfırladı.`, 'warn', 2200);
+      },
+      onRoomsList: (rooms) => {
+        this.hud.updateMpRoomsList(rooms);
+      },
+      onPing: (pingMs) => {
+        this.hud.setMpPing(pingMs);
+      },
+      onError: (_code, msg) => {
+        this.hud.showAlert(`⚠️ ${msg}`, 'danger', 3200);
+      }
+    });
+
+    // Initialize default vehicle (Ford Ranger Wildtrak V6) on calibration pad for garage showcase
+    const spec = VEHICLE_SPECS[this.activeVehicleId];
+    this.physics = new VehiclePhysics(spec);
+    this.physics.tirePsi = 22;
+    this.physics.setDriveMode(spec.defaultMode);
+    this.visual = createVehicleVisual(spec);
+    this.addVehicleToScene();
+
+    const sp = this.world.spawns.pad;
+    this.physics.resetAt(sp.x, sp.z, sp.headingRad, this.world);
+    this.syncInterpToCurrent();
+    const startG = this.world.sampleGround(sp.x, sp.z).height;
+    this.syncVisualWithPose(false, false, startG);
+    this.chaseHeadingSmooth = sp.headingRad;
+    this.camVertOffsetSmooth = this.interpPos.y;
+
+    const selTpInit = document.getElementById('select-teleport') as HTMLSelectElement | null;
+    if (selTpInit) selTpInit.value = this.activeSpawnId;
+
+    this.hud = new OffroadHud({
+      onPreviewVehicle: (vid, colorHex) => this.previewVehicleInGarage(vid, colorHex),
+      onStartDrive: (vid, colorHex, spawnId, mapId) => {
+        if (this.audio.enabled) this.audio.unlock();
+        void this.startSession(vid, colorHex, spawnId, mapId, null);
+      },
+      onStartOnline: (vid, colorHex, spawnId, name, roomCode, mapId) => {
+        if (this.audio.enabled) this.audio.unlock();
+        void this.startSession(vid, colorHex, spawnId, mapId, { name, roomCode });
+      },
+      onOpenGarage: () => {
+        this.garageOpen = true;
+        this.winchPickerOpen = false;
+        this.hud.updateWinchPickerMarkers([]);
+        this.syncWinchStripHud();
+        this.visual.setLights(true);
+      },
+      onSelectTeleport: (spawnId) => this.teleportTo(spawnId),
+      onQualityChange: (q: GraphicsQuality) => {
+        this.env.applyQuality(q, this.renderer);
+        this.governor.rebase();
+        this.grassDensity = q === 'low' ? 0 : q === 'medium' ? 0.6 : 1;
+        this.konyaaltiWorldInstance?.setGrassDensity(this.grassDensity);
+        this.trailWorldInstance?.setGrassDensity(this.grassDensity);
+      },
+      onDriveMode: (mode) => this.handleDriveMode(mode),
+      onToggleRearLock: () => this.handleRearLock(),
+      onToggleFrontLock: () => this.handleFrontLock(),
+      onToggleHdc: () => this.handleHdc(),
+      onWinchClick: () => this.handleWinchAction(),
+      onWinchSelectHook: (hook) => {
+        this.winchSelectedHook = hook;
+        this.syncWinchStripHud();
+      },
+      onWinchSelectInitMode: (mode) => {
+        this.winchInitMode = mode === 'tether' ? 'tether' : 'reel_in';
+        this.syncWinchStripHud();
+      },
+      onWinchAutoAttach: () => this.handleWinchAutoAttach(),
+      onWinchCancelPicker: () => {
+        this.winchPickerOpen = false;
+        this.hud.updateWinchPickerMarkers([]);
+        this.syncWinchStripHud();
+      },
+      onWinchPickMarker: (key) => this.attachByKey(key),
+      onWinchModeChange: (mode) => this.handleWinchModeChange(mode),
+      onWinchDetach: () => this.handleWinchDetach(),
+      onWinchDetachIncoming: (linkId) => {
+        if (this.mp.isConnected()) {
+          this.mp.sendWinchDetach(linkId);
+        } else {
+          this.roomWinchLinks.delete(linkId);
+          this.syncWinchStripHud();
+        }
+        this.audio.playWinchClank(false);
+      },
+      onPsiChange: (psi) => {
+        this.physics.tirePsi = psi;
+      },
+      onToggleManualTrans: () => {
+        this.physics.manualTrans = !this.physics.manualTrans;
+        this.hud.syncDrivetrainButtons(this.physics);
+        this.hud.showAlert(
+          this.physics.manualTrans ? 'Manuel Vites Aktif (Q/E veya +/−)' : 'Otomatik Vites Aktif',
+          'success',
+          1800
+        );
+      },
+      onShiftUp: () => {
+        this.physics.manualTrans = true;
+        this.physics.shiftUp();
+        this.hud.syncDrivetrainButtons(this.physics);
+      },
+      onShiftDown: () => {
+        this.physics.manualTrans = true;
+        this.physics.shiftDown();
+        this.hud.syncDrivetrainButtons(this.physics);
+      },
+      onCycleCamera: () => this.cycleCamera(),
+      onToggleLights: () => this.toggleLights(),
+      onToggleXRay: () => this.toggleXRay(),
+      onCycleSlowMo: () => this.cycleSlowMo(),
+      onHorn: () => this.handleHorn(),
+      onToggleAudio: () => {
+        const nextEnabled = !this.audio.enabled;
+        this.audio.setEnabled(nextEnabled);
+        if (nextEnabled) {
+          this.audio.unlock();
+        }
+        this.hud.setAudioState(this.audio.enabled);
+      },
+      onToggleTouch: () => {
+        this.input.toggleTouchControls();
+      },
+      onResetSoil: () => {
+        this.resetLocalSoilOnly();
+        if (this.mp.isConnected()) {
+          this.mp.sendSoilReset();
+        }
+        this.audio.playMechanicalClunk(200);
+        this.hud.showAlert('🧹 Çamur, bataklık ve tüm lastik izleri sıfırlandı!', 'success', 2000);
+      },
+      onRecover: () => this.recoverVehicle(),
+      onMpJoin: (name, roomCode) => {
+        if (this.audio.enabled) this.audio.unlock();
+        this.mp.connectAndJoin(roomCode, {
+          name,
+          vehicleId: this.activeVehicleId,
+          color: this.activeColorHex
+        });
+      },
+      onMpLeave: () => {
+        this.roomWinchLinks.clear();
+        this.activeLocalLinkId = null;
+        this.winchPickerOpen = false;
+        this.hud.updateWinchPickerMarkers([]);
+        if (this.physics.winch.active && this.physics.winch.isPeerTarget) {
+          this.physics.releaseWinch();
+          this.audio.playWinchClank(false);
+          this.hud.syncDrivetrainButtons(this.physics);
+        }
+        this.mp.disconnect();
+        this.remotePlayers.clearAll();
+        this.updateRoomQueryParam(null);
+        this.hud.setMpStatus('offline', null, 0);
+        this.hud.clearChatLog();
+        this.syncWinchStripHud();
+        this.hud.showAlert('Odadan çıkıldı (Solo mod).', 'warn', 1800);
+      },
+      onMpCopyLink: () => this.copyInviteLink(),
+      onMpSendChat: (text) => this.mp.sendChat(text),
+      onMpTeleportToPeer: (peerId) => this.teleportToPeer(peerId),
+      onMpRequestRooms: () => this.mp.requestRoomsList()
+    });
+
+    this.input = new InputManager(canvas, {
+      onDriveMode: (mode) => {
+        if (this.isUiModalOpen()) return;
+        this.handleDriveMode(mode);
+      },
+      onToggleRearLock: () => {
+        if (this.isUiModalOpen()) return;
+        this.handleRearLock();
+      },
+      onToggleFrontLock: () => {
+        if (this.isUiModalOpen()) return;
+        this.handleFrontLock();
+      },
+      onToggleHdc: () => {
+        if (this.isUiModalOpen()) return;
+        this.handleHdc();
+      },
+      onShiftUp: () => {
+        if (this.isUiModalOpen()) return;
+        this.physics.manualTrans = true;
+        this.physics.shiftUp();
+        this.hud.syncDrivetrainButtons(this.physics);
+      },
+      onShiftDown: () => {
+        if (this.isUiModalOpen()) return;
+        this.physics.manualTrans = true;
+        this.physics.shiftDown();
+        this.hud.syncDrivetrainButtons(this.physics);
+      },
+      onWinchAction: () => {
+        if (this.isUiModalOpen()) return;
+        this.handleWinchAction();
+      },
+      onWinchSwitchHook: () => {
+        if (this.isUiModalOpen()) return;
+        this.handleWinchSwitchHook();
+      },
+      onWinchRelease: () => {
+        if (this.isUiModalOpen()) return;
+        this.handleWinchDetach();
+      },
+      onCycleCamera: () => {
+        if (this.isUiModalOpen()) return;
+        this.cycleCamera();
+      },
+      onToggleLights: () => {
+        if (this.isUiModalOpen()) return;
+        this.toggleLights();
+      },
+      onToggleXRay: () => {
+        if (this.isUiModalOpen()) return;
+        this.toggleXRay();
+      },
+      onCycleSlowMo: () => {
+        if (this.isUiModalOpen()) return;
+        this.cycleSlowMo();
+      },
+      onHorn: () => {
+        if (this.isUiModalOpen()) return;
+        this.handleHorn();
+      },
+      onRecover: () => {
+        if (this.isUiModalOpen()) return;
+        this.recoverVehicle();
+      },
+      onPadAction: (a) => this.handlePadAction(a),
+      onToggleHud: () => {
+        if (this.isUiModalOpen()) return;
+        this.hud.cycleHudLevel();
+      },
+      onToggleSettings: () => {
+        if (!this.garageOpen) this.settingsPanel.toggle();
+      },
+      onPsiStep: (d) => {
+        if (this.isUiModalOpen()) return;
+        this.hud.stepPsi(d);
+      },
+      onOrbitDelta: (dx, dy) => {
+        if (this.isUiModalOpen()) return;
+        if (CAMERA_MODES[this.camModeIdx] === 'cockpit') {
+          this.lookYaw = Math.max(-2.7, Math.min(2.7, this.lookYaw - dx * 0.0042));
+          this.lookPitch = Math.max(-0.75, Math.min(0.85, this.lookPitch + dy * 0.0034));
+          this.orbitIdleTimer = 1.5;
+          return;
+        }
+        this.orbitYaw -= dx * 0.0065;
+        this.orbitPitch = Math.max(-0.04, Math.min(1.25, this.orbitPitch + dy * 0.005));
+        this.orbitIdleTimer = 1.5;
+      },
+      onAnyUserInteraction: () => {
+        if (this.audio.enabled) this.audio.unlock();
+      }
+    });
+
+    this.settingsPanel = new SettingsPanel(this.input);
+    this.radio = new Radio(this.mp, {
+      onChange: () => this.radioPanel?.refresh(),
+      onNotice: (text, kind) => this.hud.showAlert(text, kind, 5000),
+      nameOf: (id) => this.remotePlayers.getPeerSummaries(this.interpPos).find((p) => p.id === id)?.name ?? 'Oyuncu',
+      qualityOf: (id) => this.radioQuality(id)
+    });
+    this.radioPanel = new RadioPanel(this.radio, () => !this.garageOpen);
+    this.syncCameraUi();
+
+    window.addEventListener('resize', () => this.onResize());
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.isUiModalOpen()) return;
+        if (e.target !== canvas) return;
+        const view = CAMERA_MODES[this.camModeIdx];
+        if (view === 'cockpit') {
+          this.settingsPanel.setCockpitFov(this.input.settings.cockpitFov + e.deltaY * 0.02);
+          return;
+        }
+        if (view === 'chase') {
+          this.camRig.chaseDist = Math.max(3.4, Math.min(14, this.camRig.chaseDist + e.deltaY * 0.005));
+          return;
+        }
+        // Allow zooming right up to 2.2m to inspect tire lugs, rocks & suspension arms!
+        this.orbitDist = Math.max(2.2, Math.min(14, this.orbitDist + e.deltaY * 0.005));
+      },
+      { passive: true }
+    );
+
+    this.hud.syncDrivetrainButtons(this.physics);
+    this.updateCamera(0);
+    void this.warmUpShaders().then(() => {
+      this.lastTime = performance.now();
+      this.animate();
+    });
+  }
+
+  /** The truck fills a quarter of the screen: drawn first, it saves shading the ground behind it. */
+  private addVehicleToScene(): void {
+    this.visual.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.renderOrder === 0 && !(m.material as THREE.Material).transparent) m.renderOrder = -8;
+    });
+    this.scene.add(this.visual.root);
+  }
+
+  /** Compiles everything in the scene on the driver's threads while the page stays responsive. */
+  private async warmUpShaders(): Promise<void> {
+    // Not compileAsync(): it throws inside a timer and never resolves when a material is disposed while compiling
+    // (picking another truck during startup), which left the screen black.
+    const pending = this.renderer.compile(this.scene, this.camera) as unknown as Set<THREE.Material>;
+    const deadline = performance.now() + 8000;
+    while (pending.size > 0 && performance.now() < deadline) {
+      for (const m of pending) {
+        const program = (this.renderer.properties.get(m) as { currentProgram?: { isReady(): boolean } }).currentProgram;
+        if (!program || program.isReady()) pending.delete(m);
+      }
+      if (pending.size > 0) await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+
+  private isUiModalOpen(): boolean {
+    if (this.garageOpen) return true;
+    if (this.settingsPanel?.open) return true;
+    const helpModal = document.getElementById('help-modal');
+    return Boolean(helpModal && !helpModal.classList.contains('hidden'));
+  }
+
+  private getDefaultDriveModeForSpawn(spawnId: string): DriveMode {
+    if (this.activeMapId === 'konyaalti_feslikan') {
+      return spawnId === 'caglarca' || spawnId === 'orman_gecidi' ? '4H' : this.physics.spec.defaultMode;
+    }
+    if (this.activeMapId === 'orman_parkuru') return '4H';
+    return spawnId === 'pad' ? this.physics.spec.defaultMode : '4L';
+  }
+
+  private async ensureMapLoaded(mapId: MapId): Promise<boolean> {
+    if (this.activeMapId === mapId) return true;
+    if (this.isLoadingMap) return false;
+
+    if (mapId === 'proving_ground') {
+      for (const w of [this.konyaaltiWorldInstance, this.trailWorldInstance]) if (w) w.group.visible = false;
+      this.trailRun?.show(false);
+      this.provingGroundWorld.group.visible = true;
+      this.world = this.provingGroundWorld;
+      this.activeMapId = 'proving_ground';
+      this.camera.near = 0.12;
+      this.camera.far = 1100;
+      this.camera.updateProjectionMatrix();
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.density = 0.0009;
+      }
+      this.remotePlayers.setWorld(this.world);
+      this.winchVisuals.setWorld(this.world);
+      this.gpsMiniMap.setNavData(null);
+      this.hud.syncTeleportDropdown('proving_ground', undefined, 'rocks');
+      return true;
+    }
+
+    // Load real 1:1 Antalya Konyaaltı -> Feslikan Yaylası map JSON (cached after first fetch!)
+    this.isLoadingMap = true;
+    const trailMap = mapId === 'orman_parkuru';
+    this.hud.showAlert(trailMap ? '🌲 Orman Parkuru hazırlanıyor...' : '🗺️ Antalya Konyaaltı → Feslikan (1:1 • 37 km) haritası yükleniyor...', 'success', 8000);
+    try {
+      if (trailMap && !this.trailWorldInstance) {
+        await new Promise((r) => setTimeout(r, 30)); // lets the message appear first
+        const trail = new ForestTrail();
+        this.trailWorldInstance = new KonyaaltiFeslikanWorld(trail.mapData(), this.renderer, this.textures, null, trail);
+        this.trailWorldInstance.setGrassDensity(this.grassDensity);
+        this.scene.add(this.trailWorldInstance.group);
+        this.trailRun = new TrailRun(trail, (m, l, ms) => this.hud.showAlert(m, l, ms));
+      }
+      if (!trailMap && !this.konyaaltiDataCache) {
+        const res = await fetch('/maps/konyaalti_feslikan.json');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        this.konyaaltiDataCache = (await res.json()) as KonyaaltiMapJson;
+      }
+      if (!trailMap && !this.konyaaltiWorldInstance) {
+        // The map also works without the town plan, only with plain blocks.
+        const city = await fetch('/maps/konyaalti_city.json').then((r) => (r.ok ? (r.json() as Promise<CityJson>) : null)).catch(() => null);
+        this.konyaaltiWorldInstance = new KonyaaltiFeslikanWorld(this.konyaaltiDataCache!, this.renderer, this.textures, city);
+        this.konyaaltiWorldInstance.setGrassDensity(this.grassDensity);
+        this.scene.add(this.konyaaltiWorldInstance.group);
+      }
+      this.provingGroundWorld.group.visible = false;
+      const next = (trailMap ? this.trailWorldInstance : this.konyaaltiWorldInstance)!;
+      for (const w of [this.konyaaltiWorldInstance, this.trailWorldInstance]) if (w) w.group.visible = w === next;
+      this.trailRun?.show(trailMap);
+      this.world = next;
+      this.activeMapId = mapId;
+      this.camera.near = 0.4;
+      this.camera.far = 9500;
+      this.camera.updateProjectionMatrix();
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.density = 0.00022;
+      }
+      this.remotePlayers.setWorld(this.world);
+      this.winchVisuals.setWorld(this.world);
+      await this.warmUpShaders();
+      this.gpsMiniMap.setNavData(next.getMapNavData());
+      this.hud.syncTeleportDropdown(mapId, undefined, Object.keys(next.spawns)[0]);
+      return true;
+    } catch (err) {
+      this.hud.showAlert(`Harita yüklenemedi: ${(err as Error).message}`, 'danger', 3500);
+      return false;
+    } finally {
+      this.isLoadingMap = false;
+    }
+  }
+
+  private async startSession(
+    vid: VehicleId,
+    colorHex: string,
+    spawnId: string,
+    mapId: MapId,
+    online: { name: string; roomCode: string } | null
+  ): Promise<void> {
+    const ok = await this.ensureMapLoaded(mapId);
+    if (!ok) return;
+    this.mp.map = mapId;
+    this.garageOpen = false;
+    this.spawnVehicle(vid, colorHex, spawnId);
+    if (online) {
+      this.mp.connectAndJoin(online.roomCode, { name: online.name, vehicleId: vid, color: colorHex });
+    } else if (this.mp.isConnected()) {
+      this.mp.sendProfile(this.hud.getLocalPlayerName(), vid, colorHex);
+      this.mp.sendMap(mapId);
+    }
+  }
+
+  /** Everybody in a room drives on the same map; whoever comes later is brought there. */
+  private async followRoomMap(map: MapId): Promise<void> {
+    if (map === this.activeMapId || this.garageOpen) return;
+    while (this.isLoadingMap) await new Promise((r) => setTimeout(r, 100));
+    if (map === this.activeMapId || !(await this.ensureMapLoaded(map))) return;
+    this.mp.map = map;
+    this.teleportTo(Object.keys(this.world.spawns)[0]);
+    this.applySafeSpawnOffsetIfOccupied(this.mp.localSlot);
+    this.hud.showAlert('👥 Oda başka bir haritada oynuyordu, arkadaşlarının yanına geçtin.', 'success', 4500);
+  }
+
+  private readDriveshaftAngle(): number {
+    const physExt = this.physics as ExtendedVehiclePhysics;
+    if (typeof physExt.driveshaftAngle === 'number') {
+      return physExt.driveshaftAngle;
+    }
+    return this.fallbackDriveshaftAngle;
+  }
+
+  private snapshotPrevState(): void {
+    this.prevPos.copy(this.physics.position);
+    this.prevQuat.copy(this.physics.quaternion);
+    for (let i = 0; i < 4; i++) {
+      const w = this.physics.wheels[i];
+      this.prevHubPos[i].copy(w.worldHubPos);
+      this.prevSpin[i] = w.spinAngle;
+      this.prevSteer[i] = w.steerAngle;
+    }
+    this.prevDriveshaft = this.readDriveshaftAngle();
+  }
+
+  private syncInterpToCurrent(): void {
+    this.accumulator = 0;
+    this.fallbackDriveshaftAngle = 0;
+    const ds = this.readDriveshaftAngle();
+    this.prevPos.copy(this.physics.position);
+    this.prevQuat.copy(this.physics.quaternion);
+    this.interpPos.copy(this.physics.position);
+    this.interpQuat.copy(this.physics.quaternion);
+    for (let i = 0; i < 4; i++) {
+      const w = this.physics.wheels[i];
+      this.prevHubPos[i].copy(w.worldHubPos);
+      this.interpHubPos[i].copy(w.worldHubPos);
+      this.prevSpin[i] = w.spinAngle;
+      this.interpSpin[i] = w.spinAngle;
+      this.prevSteer[i] = w.steerAngle;
+      this.interpSteer[i] = w.steerAngle;
+    }
+    this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
+    this.camRig.reset(Math.atan2(this._fwd.x, this._fwd.z), this.interpPos.y);
+    this.prevDriveshaft = ds;
+    this.interpDriveshaft = ds;
+    this.interpPose.driveshaftAngle = ds;
+  }
+
+  private computeInterpolatedPose(alpha: number): void {
+    this.interpPos.lerpVectors(this.prevPos, this.physics.position, alpha);
+    this.interpQuat.slerpQuaternions(this.prevQuat, this.physics.quaternion, alpha);
+    for (let i = 0; i < 4; i++) {
+      const w = this.physics.wheels[i];
+      this.interpHubPos[i].lerpVectors(this.prevHubPos[i], w.worldHubPos, alpha);
+      this.interpSpin[i] = lerpSpinAngle(this.prevSpin[i], w.spinAngle, alpha);
+      this.interpSteer[i] = this.prevSteer[i] + (w.steerAngle - this.prevSteer[i]) * alpha;
+    }
+    const currDs = this.readDriveshaftAngle();
+    this.interpDriveshaft = lerpSpinAngle(this.prevDriveshaft, currDs, alpha);
+    this.interpPose.driveshaftAngle = this.interpDriveshaft;
+  }
+
+  private syncVisualWithPose(brakingVisual: boolean, reverseVisual: boolean, centerGroundY: number): void {
+    (this.visual.syncFromPhysics as SyncFromPhysicsWithInterp)(
+      this.physics,
+      brakingVisual,
+      reverseVisual,
+      centerGroundY,
+      this.interpPose
+    );
+  }
+
+  private previewVehicleInGarage(vid: VehicleId, colorHex: string): void {
+    const spec = VEHICLE_SPECS[vid];
+    const currentPsi = this.physics.tirePsi;
+    this.activeColorHex = colorHex;
+    if (this.activeVehicleId !== vid) {
+      (this.visual as DisposableVisualRig).dispose?.();
+      this.scene.remove(this.visual.root);
+      this.activeVehicleId = vid;
+      this.physics.initFromSpec(spec);
+      this.physics.tirePsi = currentPsi;
+      this.physics.setDriveMode(spec.defaultMode);
+      this.visual = createVehicleVisual(spec, colorHex);
+      this.addVehicleToScene();
+      const sp = this.world.spawns.pad;
+      this.physics.resetAt(sp.x, sp.z, sp.headingRad, this.world);
+      this.syncInterpToCurrent();
+      this.chaseHeadingSmooth = sp.headingRad;
+      this.camVertOffsetSmooth = this.interpPos.y;
+    } else {
+      this.visual.setColor(colorHex);
+    }
+    this.visual.setLights(true);
+    this.visual.setXRay(this.xrayOn);
+    const gY = this.world.sampleGround(this.interpPos.x, this.interpPos.z).height;
+    this.syncVisualWithPose(false, false, gY);
+    if (this.mp.isConnected()) {
+      this.mp.sendProfile(this.hud.getLocalPlayerName(), vid, colorHex);
+    }
+  }
+
+  private spawnVehicle(vid: VehicleId, colorHex: string, spawnId: string): void {
+    const spec = VEHICLE_SPECS[vid];
+    const currentPsi = this.physics.tirePsi;
+    this.activeColorHex = colorHex;
+    if (this.activeVehicleId !== vid) {
+      (this.visual as DisposableVisualRig).dispose?.();
+      this.scene.remove(this.visual.root);
+      this.activeVehicleId = vid;
+      this.physics.initFromSpec(spec);
+      this.visual = createVehicleVisual(spec, colorHex);
+      this.addVehicleToScene();
+    } else {
+      this.visual.setColor(colorHex);
+    }
+    this.physics.tirePsi = currentPsi;
+    this.visual.setLights(this.lightsOn);
+    this.visual.setXRay(this.xrayOn);
+
+    const selTp = document.getElementById('select-teleport') as HTMLSelectElement | null;
+    if (selTp) selTp.value = spawnId;
+    this.teleportTo(spawnId);
+    const modeLabel = this.physics.driveMode === '4L' ? '4L Ağır Devir' : this.physics.driveMode;
+    this.hud.showAlert(`${spec.displayName} • ${modeLabel} hazır! (Ön Teker için C, X-Ray için X)`, 'success', 3200);
+  }
+
+  private teleportTo(spawnId: string): void {
+    const fallback = Object.values(this.world.spawns)[0];
+    const sp = this.world.spawns[spawnId] ?? fallback;
+    if (!sp) return;
+    this.activeSpawnId = sp.id;
+    this.trailRun?.placed(sp.id);
+    this.world.updateStreaming?.(new THREE.Vector3(sp.x, 20, sp.z), true);
+    this.physics.resetAt(sp.x, sp.z, sp.headingRad, this.world);
+    this.physics.setDriveMode(this.getDefaultDriveModeForSpawn(sp.id));
+    this.syncInterpToCurrent();
+    const gY = this.world.sampleGround(sp.x, sp.z).height;
+    this.syncVisualWithPose(false, false, gY);
+
+    this.orbitYaw = 0;
+    this.orbitPitch = CHASE_PITCH;
+    this.orbitIdleTimer = 0;
+    this.lookYaw = this.lookPitch = 0;
+    this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
+    this.chaseHeadingSmooth = Math.atan2(this._fwd.x, this._fwd.z);
+    this.camVertOffsetSmooth = this.interpPos.y;
+    this.updateCamera(0);
+    this.hud.syncDrivetrainButtons(this.physics);
+  }
+
+  private recoverVehicle(): void {
+    const p = this.physics.position;
+    this._fwd.set(0, 0, 1).applyQuaternion(this.physics.quaternion);
+    const heading = Math.hypot(this._fwd.x, this._fwd.z) > 0.15
+      ? Math.atan2(this._fwd.x, this._fwd.z)
+      : this.chaseHeadingSmooth;
+    this.physics.resetAt(p.x, p.z, heading, this.world);
+    this.syncInterpToCurrent();
+    this.chaseHeadingSmooth = heading;
+    this.camVertOffsetSmooth = this.interpPos.y;
+    this.audio.playMechanicalClunk(180);
+    this.hud.syncDrivetrainButtons(this.physics);
+    this.hud.showAlert('Araç düzeltildi!', 'success', 1800);
+  }
+
+  private handleDriveMode(mode: DriveMode): void {
+    this.physics.setDriveMode(mode);
+    this.hud.syncDrivetrainButtons(this.physics);
+    const desc: Record<DriveMode, string> = {
+      '2H': '2H (Arkadan İtiş)',
+      '4A': this.physics.spec.id === 'amarok' ? '4A Torsen 4MOTION (40:60 AWD)' : '4A Otomatik 4×4',
+      '4H': '4H (Merkez Kilitli 4×4)',
+      '4L': `4L Ağır Devir (${this.physics.spec.lowRangeRatio}:1 Kaya Tırmanış Torku)`
+    };
+    this.hud.showAlert(desc[mode], 'success', 2200);
+  }
+
+  private handleRearLock(): void {
+    const on = this.physics.toggleRearLock();
+    this.hud.syncDrivetrainButtons(this.physics);
+    this.hud.showAlert(on ? 'Arka Diferansiyel Kilitlendi (%100)' : 'Arka Diferansiyel Açıldı', on ? 'success' : 'warn', 1900);
+  }
+
+  private handleFrontLock(): void {
+    if (!this.physics.spec.hasFrontLocker) {
+      this.hud.showAlert('VW Amarok ön aksta elektronik EDL kullanır', 'warn', 2200);
+      return;
+    }
+    const on = this.physics.toggleFrontLock();
+    this.hud.syncDrivetrainButtons(this.physics);
+    this.hud.showAlert(on ? 'Ön Diferansiyel Kilitlendi' : 'Ön Diferansiyel Açıldı', on ? 'success' : 'warn', 1900);
+  }
+
+  private handleHdc(): void {
+    this.physics.hdcEnabled = !this.physics.hdcEnabled;
+    this.hud.syncDrivetrainButtons(this.physics);
+    this.hud.showAlert(this.physics.hdcEnabled ? 'HDC Yokuş İniş Kontrolü Aktif' : 'HDC Kapatıldı', this.physics.hdcEnabled ? 'success' : 'warn', 1800);
+  }
+
+  private resetLocalSoilOnly(): void {
+    this.world.resetSoilDeformation();
+    for (const w of this.physics.wheels) {
+      w.mudCoat = 0;
+      w.rutDepth = 0;
+      w.hasPrevStamp = false;
+    }
+  }
+
+  private updateRoomQueryParam(room: string | null): void {
+    try {
+      const url = new URL(window.location.href);
+      if (room) {
+        url.searchParams.set('room', room);
+      } else {
+        url.searchParams.delete('room');
+      }
+      window.history.replaceState(null, '', url.toString());
+    } catch {
+      // ignore
+    }
+  }
+
+  private copyInviteLink(): void {
+    const room = this.mp.roomCode;
+    if (!room) return;
+    // `localhost` means a different computer for everybody who gets the link
+    const url = new URL(this.mp.lanUrl ?? window.location.href);
+    url.searchParams.set('room', room);
+    const inviteStr = url.toString();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(inviteStr).then(
+        () => this.hud.showAlert(`🔗 Davet linki kopyalandı: ${room}`, 'success', 2400),
+        () => this.hud.showAlert(`Oda Kodu: ${room}`, 'success', 2800)
+      );
+    } else {
+      this.hud.showAlert(`Oda Kodu: ${room}`, 'success', 2800);
+    }
+  }
+
+  private applySafeSpawnOffsetIfOccupied(slot: number): void {
+    const summaries = this.remotePlayers.getPeerSummaries(this.physics.position);
+    let occupied = false;
+    for (const s of summaries) {
+      if (s.distanceM < 4) {
+        occupied = true;
+        break;
+      }
+    }
+    if (!occupied) return;
+    this._fwd.set(0, 0, 1).applyQuaternion(this.physics.quaternion);
+    const heading = Math.atan2(this._fwd.x, this._fwd.z);
+    const rightX = Math.cos(heading);
+    const rightZ = -Math.sin(heading);
+    const lateralDir = slot % 2 === 0 ? 1 : -1;
+    const lateralDist = 3.6 + Math.floor(slot / 2) * 3.4;
+    const nx = this.physics.position.x + rightX * lateralDir * lateralDist;
+    const nz = this.physics.position.z + rightZ * lateralDir * lateralDist;
+    this.physics.resetAt(nx, nz, heading, this.world);
+    this.syncInterpToCurrent();
+    this.chaseHeadingSmooth = heading;
+    this.camVertOffsetSmooth = this.interpPos.y;
+  }
+
+  private teleportToPeer(peerId: string): void {
+    const info = this.remotePlayers.getPeerPosition(peerId);
+    if (!info) {
+      this.hud.showAlert('Oyuncu konumu henüz alınmadı.', 'warn', 2000);
+      return;
+    }
+    const rightX = Math.cos(info.headingRad);
+    const rightZ = -Math.sin(info.headingRad);
+    const tx = info.x + rightX * 3.8;
+    const tz = info.z + rightZ * 3.8;
+    this.physics.resetAt(tx, tz, info.headingRad, this.world);
+    this.syncInterpToCurrent();
+    const gY = this.world.sampleGround(tx, tz).height;
+    this.syncVisualWithPose(false, false, gY);
+    this.chaseHeadingSmooth = info.headingRad;
+    this.camVertOffsetSmooth = this.interpPos.y;
+    this.updateCamera(0);
+    this.audio.playMechanicalClunk(210);
+    this.hud.showAlert('Arkadaşının yanına ışınlandın!', 'success', 2000);
+  }
+
+  private refreshMpPlayersUi(): void {
+    this.hud.updateMpPlayersList(
+      this.hud.getLocalPlayerName(),
+      this.activeVehicleId,
+      this.activeColorHex,
+      this.remotePlayers.getPeerSummaries(this.interpPos),
+      (id) => (id === null ? this.radio.channel : this.radio.channelOf(id))
+    );
+  }
+
+  /** Radio reception from a player: clear when near, noisy far away or behind a mountain, never quite gone. */
+  private radioQuality(id: string): number {
+    const c = this.radioLos, now = performance.now();
+    if (c.id === id && now - c.at < 700) return c.value;
+    const p = this.remotePlayers.getPeerPosition(id);
+    if (!p) return 1;
+    const a = this.interpPos, dist = Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z);
+    let blocked = 0;
+    if (dist > 400) {
+      for (let i = 1; i < 12; i++) {
+        const t = i / 12;
+        const h = this.world.sampleGround(a.x + (p.x - a.x) * t, a.z + (p.z - a.z) * t, this.radioNormal).height;
+        blocked = Math.max(blocked, h - (a.y + (p.y - a.y) * t + 2));
+      }
+    }
+    c.id = id;
+    c.at = now;
+    c.value = Math.max(0.3, 1 - 0.4 * Math.min(1, Math.max(0, dist - 1500) / 18000) - 0.4 * Math.min(1, blocked / 300));
+    return c.value;
+  }
+
+  private handleHorn(): void {
+    if (this.audio.enabled) this.audio.unlock();
+    this.audio.playHorn(0);
+    if (this.mp.isConnected()) {
+      this.mp.sendHorn();
+    }
+  }
+
+  private handleWinchAction(): void {
+    if (!this.physics.winch.active) {
+      this.winchPickerOpen = !this.winchPickerOpen;
+      if (!this.winchPickerOpen) {
+        this.hud.updateWinchPickerMarkers([]);
+      } else {
+        this.hud.showAlert('Bağlamak istediğin direk veya araca tıkla (N: Ön/Arka)', 'success', 2600);
+      }
+      this.syncWinchStripHud();
+      return;
+    }
+
+    const nextMode: WinchMode = this.physics.winch.mode === 'reel_in' ? 'tether' : 'reel_in';
+    this.handleWinchModeChange(nextMode);
+  }
+
+  private handleWinchSwitchHook(): void {
+    this.winchSelectedHook = this.winchSelectedHook === 'front' ? 'rear' : 'front';
+    this.audio.playMechanicalClunk(200);
+    this.hud.showAlert(
+      this.winchSelectedHook === 'front' ? 'Kanca: Ön' : 'Kanca: Arka',
+      'success',
+      1400
+    );
+    this.syncWinchStripHud();
+  }
+
+  private handleWinchModeChange(mode: WinchMode): void {
+    if (!this.physics.winch.active) return;
+    this.physics.setWinchMode(mode);
+    if (this.mp.isConnected() && this.activeLocalLinkId) {
+      this.mp.sendWinchUpdate(this.activeLocalLinkId, mode, this.physics.winch.restLength, true);
+      const lnk = this.roomWinchLinks.get(this.activeLocalLinkId);
+      if (lnk) {
+        lnk.mode = mode;
+        lnk.restLength = this.physics.winch.restLength;
+      }
+    }
+    this.audio.playWinchClank(mode === 'reel_in');
+    this.hud.syncDrivetrainButtons(this.physics);
+    this.syncWinchStripHud();
+  }
+
+  private handleWinchDetach(): void {
+    if (!this.physics.winch.active && !this.winchPickerOpen) return;
+    if (this.winchPickerOpen) {
+      this.winchPickerOpen = false;
+      this.hud.updateWinchPickerMarkers([]);
+    }
+    if (this.physics.winch.active) {
+      const detachId = this.activeLocalLinkId;
+      this.activeLocalLinkId = null;
+      this.physics.releaseWinch();
+      if (this.mp.isConnected()) {
+        this.mp.sendWinchDetach(detachId ?? undefined);
+      }
+      if (detachId) {
+        this.roomWinchLinks.delete(detachId);
+      }
+      this.audio.playWinchClank(false);
+      this.hud.syncDrivetrainButtons(this.physics);
+      this.hud.showAlert('Vinç halatı bırakıldı', 'warn', 1800);
+    }
+    this.syncWinchStripHud();
+  }
+
+  private formatWorldAnchorLabel(kind: WinchAnchor['kind']): string {
+    return kind === 'tree' ? 'Ağaç' : kind === 'post' ? 'Direk' : 'Kaya';
+  }
+
+  private attachByKey(key: string): void {
+    if (key.startsWith('world:')) {
+      const rawId = key.slice(6);
+      let found: WinchAnchor | null = null;
+      for (let i = 0; i < this.world.winchAnchors.length; i++) {
+        const a = this.world.winchAnchors[i];
+        if (a.id === rawId) {
+          found = a;
+          break;
+        }
+      }
+      if (!found) {
+        this.hud.showAlert('Bağlantı noktası bulunamadı.', 'warn', 1800);
+        return;
+      }
+      const label = this.formatWorldAnchorLabel(found.kind);
+      const res = this.physics.attachWinchToAnchor(
+        found,
+        this.winchSelectedHook,
+        this.winchInitMode,
+        label,
+        false
+      );
+      if (res.attached) {
+        this.winchPickerOpen = false;
+        this.hud.updateWinchPickerMarkers([]);
+        this.audio.playWinchClank(true);
+        if (this.mp.isConnected()) {
+          this.mp.sendWinchAttach({
+            ownerHook: this.winchSelectedHook,
+            targetKind: 'world',
+            targetId: found.id,
+            targetPos: [found.position.x, found.position.y, found.position.z],
+            mode: this.winchInitMode,
+            restLength: this.physics.winch.restLength
+          });
+        }
+      }
+      this.hud.syncDrivetrainButtons(this.physics);
+      this.syncWinchStripHud();
+      this.hud.showAlert(res.message, res.attached ? 'success' : 'warn', 2400);
+      return;
+    }
+
+    if (key.startsWith('player:')) {
+      const metas = this.remotePlayers.getPeerHookAnchors();
+      let foundMeta = null;
+      for (let i = 0; i < metas.length; i++) {
+        if (metas[i].anchor.id === key) {
+          foundMeta = metas[i];
+          break;
+        }
+      }
+      if (!foundMeta) {
+        this.hud.showAlert('Arkadaş aracı artık menzilde değil.', 'warn', 1800);
+        return;
+      }
+      const hookTr = foundMeta.hookEnd === 'rear' ? 'Arka' : 'Ön';
+      const label = `${foundMeta.peerName} • ${hookTr}`;
+      const res = this.physics.attachWinchToAnchor(
+        foundMeta.anchor,
+        this.winchSelectedHook,
+        this.winchInitMode,
+        label,
+        true
+      );
+      if (res.attached) {
+        this.winchPickerOpen = false;
+        this.hud.updateWinchPickerMarkers([]);
+        this.audio.playWinchClank(true);
+        if (this.mp.isConnected()) {
+          this.mp.sendWinchAttach({
+            ownerHook: this.winchSelectedHook,
+            targetKind: 'peer',
+            targetId: foundMeta.peerId,
+            targetHook: foundMeta.hookEnd,
+            mode: this.winchInitMode,
+            restLength: this.physics.winch.restLength
+          });
+        }
+      }
+      this.hud.syncDrivetrainButtons(this.physics);
+      this.syncWinchStripHud();
+      this.hud.showAlert(res.message, res.attached ? 'success' : 'warn', 2400);
+    }
+  }
+
+  private handleWinchAutoAttach(): void {
+    this._combinedAnchors.length = 0;
+    for (const a of this.world.winchAnchors) this._combinedAnchors.push(a);
+    for (const a of this.remotePlayers.getWinchAnchors()) this._combinedAnchors.push(a);
+
+    if (this.physics.winch.active) {
+      this.handleWinchAction();
+      return;
+    }
+
+    const res = this.physics.attachOrToggleWinch(this._combinedAnchors, this.winchSelectedHook);
+    if (!res.attached || !this.physics.winch.anchor) {
+      this.audio.playWinchClank(false);
+      this.hud.showAlert(res.message, 'warn', 2400);
+      return;
+    }
+
+    const attached = this.physics.winch.anchor;
+    let isPeer = false;
+    let peerId = '';
+    let peerHook: HookEnd = 'rear';
+    let label = this.formatWorldAnchorLabel(attached.kind);
+    if (attached.id.startsWith('player:')) {
+      const metas = this.remotePlayers.getPeerHookAnchors();
+      for (let i = 0; i < metas.length; i++) {
+        if (metas[i].anchor.id === attached.id) {
+          isPeer = true;
+          peerId = metas[i].peerId;
+          peerHook = metas[i].hookEnd;
+          label = `${metas[i].peerName} • ${peerHook === 'rear' ? 'Arka' : 'Ön'}`;
+          break;
+        }
+      }
+    }
+
+    this.physics.winch.isPeerTarget = isPeer;
+    this.physics.winch.targetLabel = label;
+    if (this.winchInitMode === 'tether') {
+      this.physics.setWinchMode('tether');
+    }
+    this.winchPickerOpen = false;
+    this.hud.updateWinchPickerMarkers([]);
+    this.audio.playWinchClank(true);
+
+    if (this.mp.isConnected()) {
+      if (isPeer) {
+        this.mp.sendWinchAttach({
+          ownerHook: this.winchSelectedHook,
+          targetKind: 'peer',
+          targetId: peerId,
+          targetHook: peerHook,
+          mode: this.physics.winch.mode,
+          restLength: this.physics.winch.restLength
+        });
+      } else {
+        this.mp.sendWinchAttach({
+          ownerHook: this.winchSelectedHook,
+          targetKind: 'world',
+          targetId: attached.id,
+          targetPos: [attached.position.x, attached.position.y, attached.position.z],
+          mode: this.physics.winch.mode,
+          restLength: this.physics.winch.restLength
+        });
+      }
+    }
+
+    this.hud.syncDrivetrainButtons(this.physics);
+    this.syncWinchStripHud();
+    this.hud.showAlert(res.message, 'success', 2400);
+  }
+
+  private getIncomingWinchViews(): WinchIncomingView[] {
+    this._incomingViews.length = 0;
+    const localId = this.mp.localId;
+    if (!localId || this.roomWinchLinks.size === 0) return this._incomingViews;
+
+    let idx = 0;
+    const approxTensionKn = this.physics.incomingWinchTensionN / 1000;
+    for (const lnk of this.roomWinchLinks.values()) {
+      if (lnk.targetKind === 'peer' && lnk.targetId === localId) {
+        let slot = this._incomingPool[idx];
+        if (!slot) {
+          slot = { linkId: '', ownerName: '', ownerHook: 'front', tensionKn: 0 };
+          this._incomingPool[idx] = slot;
+        }
+        slot.linkId = lnk.linkId;
+        slot.ownerName = lnk.ownerName;
+        slot.ownerHook = lnk.ownerHook;
+        slot.tensionKn = approxTensionKn;
+        this._incomingViews.push(slot);
+        idx++;
+      }
+    }
+    return this._incomingViews;
+  }
+
+  private syncWinchStripHud(): void {
+    const incoming = this.getIncomingWinchViews();
+    if (this.garageOpen) {
+      this.hud.updateWinchStrip({
+        pickerOpen: false,
+        hookEnd: this.winchSelectedHook,
+        initMode: this.winchInitMode,
+        reachableCount: 0,
+        active: false,
+        targetLabel: '',
+        cableLengthM: 0,
+        tensionN: 0,
+        tensionRatio: 0,
+        mode: 'tether',
+        incoming: []
+      });
+      return;
+    }
+
+    const w = this.physics.winch;
+    this.hud.updateWinchStrip({
+      pickerOpen: this.winchPickerOpen,
+      hookEnd: this.winchSelectedHook,
+      initMode: this.winchInitMode,
+      reachableCount: this.winchReachableCount,
+      active: w.active,
+      targetLabel: w.targetLabel || 'Vinç Noktası',
+      cableLengthM: w.cableLength,
+      tensionN: w.tensionN,
+      tensionRatio: w.tensionRatio,
+      mode: w.mode,
+      incoming
+    });
+  }
+
+  private resolveLocalHookInterpolated(hookEnd: HookEnd, out: THREE.Vector3): THREE.Vector3 {
+    this.physics.getHookWorldPos(hookEnd, out);
+    out.add(this.interpPos).sub(this.physics.position);
+    return out;
+  }
+
+  private updateWinchPickerProjection(): void {
+    if (!this.winchPickerOpen || this.garageOpen) {
+      this.winchReachableCount = 0;
+      this.hud.updateWinchPickerMarkers([]);
+      return;
+    }
+
+    this.camera.updateMatrixWorld();
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    this.resolveLocalHookInterpolated(this.winchSelectedHook, this._winchHookA);
+
+    this._markerViews.length = 0;
+    let poolIdx = 0;
+    let reachableCount = 0;
+
+    // World bollards/trees/rocks
+    for (let i = 0; i < this.world.winchAnchors.length; i++) {
+      const a = this.world.winchAnchors[i];
+      const dist = this._winchHookA.distanceTo(a.position);
+      if (dist < 1.8 || dist > 38.0) continue;
+      reachableCount++;
+
+      this._projVec.copy(a.position);
+      this._projVec.y += 0.9;
+      this._projVec.project(this.camera);
+      if (this._projVec.z < -1 || this._projVec.z > 1) continue;
+
+      const sx = (this._projVec.x * 0.5 + 0.5) * width;
+      const sy = (-this._projVec.y * 0.5 + 0.5) * height;
+      if (sx < -40 || sx > width + 40 || sy < -40 || sy > height + 40) continue;
+
+      let mv = this._markerPool[poolIdx];
+      if (!mv) {
+        mv = { key: '', screenX: 0, screenY: 0, label: '', distM: 0, isPeer: false, color: '#22c55e' };
+        this._markerPool[poolIdx] = mv;
+      }
+      mv.key = `world:${a.id}`;
+      mv.screenX = sx;
+      mv.screenY = sy;
+      mv.label = this.formatWorldAnchorLabel(a.kind);
+      mv.distM = dist;
+      mv.isPeer = false;
+      mv.color = '#22c55e';
+      this._markerViews.push(mv);
+      poolIdx++;
+    }
+
+    // Remote peer dual front/rear hooks
+    const peerMetas = this.remotePlayers.getPeerHookAnchors();
+    for (let i = 0; i < peerMetas.length; i++) {
+      const m = peerMetas[i];
+      const dist = this._winchHookA.distanceTo(m.anchor.position);
+      if (dist < 1.8 || dist > 38.0) continue;
+      reachableCount++;
+
+      this._projVec.copy(m.anchor.position);
+      this._projVec.y += 0.55;
+      this._projVec.project(this.camera);
+      if (this._projVec.z < -1 || this._projVec.z > 1) continue;
+
+      const sx = (this._projVec.x * 0.5 + 0.5) * width;
+      const sy = (-this._projVec.y * 0.5 + 0.5) * height;
+      if (sx < -40 || sx > width + 40 || sy < -40 || sy > height + 40) continue;
+
+      let mv = this._markerPool[poolIdx];
+      if (!mv) {
+        mv = { key: '', screenX: 0, screenY: 0, label: '', distM: 0, isPeer: true, color: '#38bdf8' };
+        this._markerPool[poolIdx] = mv;
+      }
+      mv.key = m.anchor.id;
+      mv.screenX = sx;
+      mv.screenY = sy;
+      mv.label = `${m.peerName} (${m.hookEnd === 'rear' ? 'Arka' : 'Ön'})`;
+      mv.distM = dist;
+      mv.isPeer = true;
+      mv.color = m.color || '#38bdf8';
+      this._markerViews.push(mv);
+      poolIdx++;
+    }
+
+    this.winchReachableCount = reachableCount;
+    this.hud.updateWinchPickerMarkers(this._markerViews);
+  }
+
+  private updateWinchCables(): void {
+    this._cableRequests.length = 0;
+    let poolIdx = 0;
+    const localId = this.mp.localId;
+    const connected = this.mp.isConnected();
+    let renderedLocalActive = false;
+
+    if (connected && this.roomWinchLinks.size > 0) {
+      for (const lnk of this.roomWinchLinks.values()) {
+        if (poolIdx >= this._cablePool.length) break;
+        const req = this._cablePool[poolIdx];
+        let hasStart = false;
+        let hasEnd = false;
+
+        if (lnk.ownerId === localId) {
+          this.resolveLocalHookInterpolated(lnk.ownerHook, req.startPos);
+          hasStart = true;
+        } else {
+          hasStart = this.remotePlayers.getPeerHookPosAndVel(
+            lnk.ownerId,
+            lnk.ownerHook,
+            req.startPos,
+            this._winchVelDummy
+          );
+        }
+        if (!hasStart) continue;
+
+        if (lnk.targetKind === 'world') {
+          if (lnk.targetPos) {
+            req.endPos.set(lnk.targetPos[0], lnk.targetPos[1], lnk.targetPos[2]);
+            hasEnd = true;
+          } else {
+            for (let i = 0; i < this.world.winchAnchors.length; i++) {
+              const a = this.world.winchAnchors[i];
+              if (a.id === lnk.targetId) {
+                req.endPos.copy(a.position);
+                hasEnd = true;
+                break;
+              }
+            }
+          }
+        } else {
+          const targetHook: HookEnd = lnk.targetHook ?? 'rear';
+          if (lnk.targetId === localId) {
+            this.resolveLocalHookInterpolated(targetHook, req.endPos);
+            hasEnd = true;
+          } else {
+            hasEnd = this.remotePlayers.getPeerHookPosAndVel(
+              lnk.targetId,
+              targetHook,
+              req.endPos,
+              this._winchVelDummy
+            );
+          }
+        }
+        if (!hasEnd) continue;
+
+        req.id = lnk.linkId;
+        if (lnk.ownerId === localId && this.physics.winch.active) {
+          req.restLength = this.physics.winch.restLength;
+          req.tensionRatio = this.physics.winch.tensionRatio;
+          renderedLocalActive = true;
+        } else {
+          const dist = req.startPos.distanceTo(req.endPos);
+          req.restLength = lnk.restLength;
+          const stretch = Math.max(0, dist - lnk.restLength);
+          req.tensionRatio = Math.max(0, Math.min(1, stretch * 0.65));
+        }
+
+        this._cableRequests.push(req);
+        poolIdx++;
+      }
+    }
+
+    // Offline or before authoritative linkId round-trip: draw local active winch directly
+    if (!renderedLocalActive && this.physics.winch.active && this.physics.winch.anchor && poolIdx < this._cablePool.length) {
+      const req = this._cablePool[poolIdx];
+      req.id = 'local:active';
+      this.resolveLocalHookInterpolated(this.physics.winch.hookEnd, req.startPos);
+      req.endPos.copy(this.physics.winch.anchor.position);
+      req.restLength = this.physics.winch.restLength;
+      req.tensionRatio = this.physics.winch.tensionRatio;
+      this._cableRequests.push(req);
+    }
+
+    this.winchVisuals.update(this._cableRequests);
+  }
+
+  private cycleCamera(): void {
+    const prevMode = CAMERA_MODES[this.camModeIdx];
+    this.camModeIdx = (this.camModeIdx + 1) % CAMERA_MODES.length;
+    const mode = CAMERA_MODES[this.camModeIdx];
+    this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
+    this.camRig.reset(Math.atan2(this._fwd.x, this._fwd.z), this.interpPos.y);
+    this.lookYaw = this.lookPitch = 0;
+    if (mode === 'chase') {
+      this.orbitYaw = 0;
+      this.orbitPitch = CHASE_PITCH;
+      this.orbitIdleTimer = 0;
+      this.camVertOffsetSmooth = this.interpPos.y;
+    } else if (mode === 'orbit') {
+      this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
+      const heading = Math.hypot(this._fwd.x, this._fwd.z) > 0.15
+        ? Math.atan2(this._fwd.x, this._fwd.z)
+        : this.chaseHeadingSmooth;
+      this.chaseHeadingSmooth = heading;
+      this.orbitYaw = wrapAnglePi(heading + Math.PI);
+      this.orbitPitch = 0.22;
+      this.orbitDist = 4.6;
+      this.camVertOffsetSmooth = this.interpPos.y;
+    } else if (prevMode === 'hood') {
+      this.camVertOffsetSmooth = this.interpPos.y;
+    }
+    this.syncCameraUi();
+    this.hud.showAlert(`Kamera: ${CAMERA_LABELS[mode]}`, 'success', 1200);
+  }
+
+  private syncCameraUi(): void {
+    const mode = CAMERA_MODES[this.camModeIdx];
+    this.hud.setCameraLabel(CAMERA_LABELS[mode]);
+    this.hud.setCockpitView(mode === 'cockpit');
+  }
+
+  private handlePadAction(a: PadAction): void {
+    if (a === 'settings') {
+      if (!this.garageOpen) this.settingsPanel.toggle();
+      return;
+    }
+    if (this.isUiModalOpen()) return;
+    switch (a) {
+      case 'camera': this.cycleCamera(); break;
+      case 'shiftUp':
+      case 'shiftDown':
+        this.physics.manualTrans = true;
+        if (a === 'shiftUp') this.physics.shiftUp();
+        else this.physics.shiftDown();
+        this.hud.syncDrivetrainButtons(this.physics);
+        break;
+      case 'modeUp':
+      case 'modeDown': {
+        const m = this.physics.spec.availableModes;
+        const i = m.indexOf(this.physics.driveMode) + (a === 'modeUp' ? 1 : -1);
+        if (i >= 0 && i < m.length) this.handleDriveMode(m[i]);
+        break;
+      }
+      case 'rearLock': this.handleRearLock(); break;
+      case 'frontLock': this.handleFrontLock(); break;
+      case 'hdc': this.handleHdc(); break;
+      // There is no pointer to pick an anchor with, so the second press takes the nearest one
+      case 'winch':
+        if (this.winchPickerOpen) this.handleWinchAutoAttach();
+        else this.handleWinchAction();
+        break;
+      case 'winchRelease': this.handleWinchDetach(); break;
+      case 'lights': this.toggleLights(); break;
+      case 'horn': this.handleHorn(); break;
+      case 'recover': this.recoverVehicle(); break;
+      case 'hud': this.hud.cycleHudLevel(); break;
+      case 'handbrake': break; // read as a state
+    }
+  }
+
+  private toggleLights(): void {
+    this.lightsOn = !this.lightsOn;
+    this.visual.setLights(this.lightsOn);
+    this.hud.setLightsState(this.lightsOn);
+    this.audio.playMechanicalClunk(280);
+  }
+
+  private toggleXRay(): void {
+    this.xrayOn = !this.xrayOn;
+    this.visual.setXRay(this.xrayOn);
+    this.hud.setXRayState(this.xrayOn);
+    this.audio.playMechanicalClunk(this.xrayOn ? 310 : 170);
+    this.hud.showAlert(
+      this.xrayOn ? '🩻 X-Ray Şasi Modu Aktif — Salıncak, helezon ve aksı izleyin!' : 'X-Ray Kapatıldı',
+      'success',
+      2200
+    );
+  }
+
+  private cycleSlowMo(): void {
+    this.slowMoIdx = (this.slowMoIdx + 1) % SLOWMO_STEPS.length;
+    const sc = SLOWMO_STEPS[this.slowMoIdx];
+    this.hud.setSlowMoScale(sc);
+    this.hud.showAlert(
+      sc < 1 ? `⏱ Ağır Çekim: ${sc}x (Lastik ezilmesini yakından izleyin!)` : '⏱ Normal Hız (1x)',
+      'success',
+      1800
+    );
+  }
+
+  private onResize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.interpPos;
+    const q = this.interpQuat;
+    const inCab = !this.garageOpen && CAMERA_MODES[this.camModeIdx] === 'cockpit';
+    this.visual.setCockpitView(inCab);
+
+    // Showcase turntable while Garage overlay is open
+    if (this.garageOpen) {
+      const angle = this.elapsed * 0.26 + 0.65;
+      const dist = 6.2;
+      this.camRig.lens(this.camera, 44, 0);
+      this.camera.position.set(p.x + Math.sin(angle) * dist, p.y + 1.35, p.z + Math.cos(angle) * dist);
+      this.camera.lookAt(p.x, p.y + 0.15, p.z);
+      return;
+    }
+
+    const mode = CAMERA_MODES[this.camModeIdx];
+    this._fwd.set(0, 0, 1).applyQuaternion(q);
+    this._up.set(0, 1, 0).applyQuaternion(q);
+    this._left.set(1, 0, 0).applyQuaternion(q);
+
+    const look = this.look;
+    look.stickX = this.input.pads.lookX;
+    look.stickY = this.input.pads.lookY;
+    if (inCab && this.visual.cockpit) {
+      if (this.input.isOrbiting) this.orbitIdleTimer = 1.2;
+      else if (this.orbitIdleTimer > 0) this.orbitIdleTimer -= dt;
+      else if (Math.abs(this.physics.forwardSpeedMs) > 0.8) {
+        const back = Math.exp(-dt * 3.2);
+        this.lookYaw *= back;
+        this.lookPitch *= back;
+      }
+      look.yaw = this.lookYaw;
+      look.pitch = this.lookPitch;
+      const st = this.input.settings;
+      const steer = 0.5 * (this.interpSteer[0] + this.interpSteer[1]);
+      this.camRig.cockpit(this.camera, this.visual.cockpit.eye, p, q, this.physics, look, steer, st.headMotion, st.cockpitFov, dt * SLOWMO_STEPS[this.slowMoIdx]);
+      return;
+    }
+    if (mode !== 'chase') this.camRig.lens(this.camera, fitFov(44, this.camera.aspect, mode === 'hood' ? 50 : 34), 0);
+
+    // Vehicle-anchored close-up cameras: zero trailing lag even at 70+ km/h!
+    if (mode === 'front_wheel') {
+      const flHub = this.interpHubPos[0];
+      this._desiredPos
+        .copy(flHub)
+        .addScaledVector(this._left, 2.05)
+        .addScaledVector(this._fwd, 0.95)
+        .addScaledVector(this._up, 0.24);
+      const gAtCam = this.world.sampleGround(this._desiredPos.x, this._desiredPos.z).height;
+      if (this._desiredPos.y < gAtCam + 0.22) this._desiredPos.y = gAtCam + 0.22;
+      this._desiredLook.copy(flHub).addScaledVector(this._up, -0.06);
+      this.camera.position.copy(this._desiredPos);
+      this.camera.lookAt(this._desiredLook);
+      return;
+    }
+
+    if (mode === 'rear_axle') {
+      const rl = this.interpHubPos[2];
+      const rr = this.interpHubPos[3];
+      this._desiredLook.addVectors(rl, rr).multiplyScalar(0.5);
+      this._desiredPos
+        .copy(this._desiredLook)
+        .addScaledVector(this._fwd, -2.85)
+        .addScaledVector(this._left, 1.35)
+        .addScaledVector(this._up, 0.42);
+      const gAtCam = this.world.sampleGround(this._desiredPos.x, this._desiredPos.z).height;
+      if (this._desiredPos.y < gAtCam + 0.24) this._desiredPos.y = gAtCam + 0.24;
+      this.camera.position.copy(this._desiredPos);
+      this.camera.lookAt(this._desiredLook);
+      return;
+    }
+
+    if (mode === 'hood') {
+      this._desiredPos
+        .copy(p)
+        .addScaledVector(this._up, 0.92)
+        .addScaledVector(this._fwd, 0.35)
+        .addScaledVector(this._left, 0.32);
+      this._desiredLook.copy(p).addScaledVector(this._fwd, 10).addScaledVector(this._up, -0.1);
+      this.camera.position.copy(this._desiredPos);
+      this.camera.lookAt(this._desiredLook);
+      return;
+    }
+
+    if (mode === 'chase') {
+      if (this.input.isOrbiting) this.orbitIdleTimer = 1.5;
+      else if (this.orbitIdleTimer > 0) this.orbitIdleTimer = Math.max(0, this.orbitIdleTimer - dt);
+      else if (Math.abs(this.physics.forwardSpeedMs) > 1.4) {
+        const back = Math.exp(-dt * 1.6);
+        this.orbitYaw *= back;
+        this.orbitPitch = CHASE_PITCH + (this.orbitPitch - CHASE_PITCH) * back;
+      }
+      look.yaw = this.orbitYaw;
+      look.pitch = this.orbitPitch;
+      this.camRig.chase(this.camera, p, q, this.physics, this.world, look, dt);
+      return;
+    }
+
+    // Vehicle-anchored Free Orbit camera (ZERO world-space longitudinal lag!)
+    const horizFwd = Math.hypot(this._fwd.x, this._fwd.z);
+    if (horizFwd > 0.15) {
+      const targetHeading = Math.atan2(this._fwd.x, this._fwd.z);
+      const headingDiff = wrapAnglePi(targetHeading - this.chaseHeadingSmooth);
+      const yawRate = this.physics.forwardSpeedMs > 0.5 ? 7.5 : 4.5;
+      const kYaw = dt > 0 ? 1 - Math.exp(-yawRate * dt) : 1;
+      this.chaseHeadingSmooth = wrapAnglePi(this.chaseHeadingSmooth + headingDiff * kYaw);
+    }
+
+    // Subtle vertical suspension-bounce cushioning only (never lags XZ!)
+    const kVert = dt > 0 ? 1 - Math.exp(-12 * dt) : 1;
+    this.camVertOffsetSmooth += (p.y - this.camVertOffsetSmooth) * kVert;
+    const vertDelta = this.camVertOffsetSmooth - p.y;
+    if (vertDelta > 0.28) this.camVertOffsetSmooth = p.y + 0.28;
+    else if (vertDelta < -0.28) this.camVertOffsetSmooth = p.y - 0.28;
+
+    if (this.input.isOrbiting) {
+      this.orbitIdleTimer = 1.5;
+    } else if (this.orbitIdleTimer > 0) {
+      this.orbitIdleTimer = Math.max(0, this.orbitIdleTimer - dt);
+    }
+
+    const camYaw = this.orbitYaw;
+    const dist = this.orbitDist;
+    const horiz = Math.cos(this.orbitPitch) * dist;
+    const vert = Math.sin(this.orbitPitch) * dist + 0.45;
+    const anchorY = this.camVertOffsetSmooth;
+
+    this._desiredPos.set(
+      p.x + Math.sin(camYaw) * horiz,
+      anchorY + vert,
+      p.z + Math.cos(camYaw) * horiz
+    );
+    // Clamp camera Y above ground strictly AFTER computing final camera position!
+    const groundAtCam = this.world.sampleGround(this._desiredPos.x, this._desiredPos.z).height;
+    if (this._desiredPos.y < groundAtCam + 0.28) {
+      this._desiredPos.y = groundAtCam + 0.28;
+    }
+
+    this._desiredLook.set(p.x, anchorY + 0.22, p.z);
+    this.camera.position.copy(this._desiredPos);
+    this.camera.lookAt(this._desiredLook);
+  }
+
+  private animate = (): void => {
+    requestAnimationFrame(this.animate);
+    const now = performance.now();
+    const rawDt = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
+    this.governor.frame((now - this.lastTime) / 1000);
+    this.lastTime = now;
+    this.elapsed += rawDt;
+
+    const modalOpen = this.isUiModalOpen();
+    const timeScale = this.garageOpen ? 1.0 : SLOWMO_STEPS[this.slowMoIdx];
+    const simDt = rawDt * timeScale;
+
+    const ctrl = modalOpen
+      ? // Holding the brake at a standstill selects reverse, so the parking brake alone holds the truck.
+        { throttle: 0, brake: this.physics.forwardSpeedMs > 0.5 ? 1 : 0, steer: 0, handbrake: true }
+      : this.input.sample();
+    if (modalOpen) this.input.pads.poll(true); // the menu button still works
+
+    // Update remote multiplayer players & stamp their mud tracks BEFORE physics & GPU flush!
+    this.remotePlayers.update(rawDt, this.camera, this.interpPos);
+
+    // Sync live peer target velocity for outgoing winch link
+    if (this.physics.winch.active && this.physics.winch.isPeerTarget && this.physics.winch.anchor) {
+      const aid = this.physics.winch.anchor.id;
+      if (aid.startsWith('player:')) {
+        const lastColon = aid.lastIndexOf(':');
+        if (lastColon > 7) {
+          const pid = aid.slice(7, lastColon);
+          const pHook: HookEnd = aid.slice(lastColon + 1) === 'rear' ? 'rear' : 'front';
+          if (this.remotePlayers.getPeerHookPosAndVel(pid, pHook, this._winchHookB, this._winchVelTmp)) {
+            this.physics.winch.peerTargetVelocity.copy(this._winchVelTmp);
+            this.physics.winch.anchor.position.copy(this._winchHookB);
+          }
+        }
+      }
+    }
+
+    // Build incoming peer-to-local external winch constraints
+    this._externalWinchConstraints.length = 0;
+    const localId = this.mp.localId;
+    if (this.mp.isConnected() && localId && this.roomWinchLinks.size > 0) {
+      let extIdx = 0;
+      for (const lnk of this.roomWinchLinks.values()) {
+        if (lnk.targetKind !== 'peer' || lnk.targetId !== localId) continue;
+        if (extIdx >= this._extConstraintPool.length) break;
+        const slot = this._extConstraintPool[extIdx];
+        if (!this.remotePlayers.getPeerHookPosAndVel(
+          lnk.ownerId,
+          lnk.ownerHook,
+          slot.remotePoint,
+          slot.remoteVelocity
+        )) {
+          continue;
+        }
+        slot.linkId = lnk.linkId;
+        slot.localHook = lnk.targetHook ?? 'rear';
+        slot.mode = lnk.mode;
+        slot.restLength = lnk.restLength;
+        slot.isPeerLink = true;
+        this._externalWinchConstraints.push(slot);
+        extIdx++;
+      }
+    }
+
+    // Fixed 120Hz multi-ray tire + suspension + 6-DOF physics with true render-state interpolation
+    const fixedDt = 1 / 120;
+    const remoteColliders = this.remotePlayers.getColliders();
+    this.accumulator += simDt;
+    let steps = 0;
+    while (this.accumulator >= fixedDt && steps < 6) {
+      this.snapshotPrevState();
+      this.physics.step(fixedDt, ctrl, this.world, remoteColliders, this._externalWinchConstraints);
+      const physExt = this.physics as ExtendedVehiclePhysics;
+      if (typeof physExt.driveshaftAngle !== 'number') {
+        const w2 = this.physics.wheels[2];
+        const w3 = this.physics.wheels[3];
+        if (w2 && w3) {
+          this.fallbackDriveshaftAngle += 0.5 * (w2.omega + w3.omega) * this.physics.spec.finalDriveRatio * fixedDt;
+        }
+      }
+      this.accumulator -= fixedDt;
+      steps++;
+    }
+    if (steps === 6) {
+      this.accumulator = Math.min(this.accumulator, fixedDt * 0.999);
+    }
+
+    this.crashCooldown -= rawDt;
+    if (this.physics.impactSpeed > 1.2 && this.crashCooldown <= 0) {
+      const hit = this.physics.position;
+      this.audio.playImpact(this.physics.impactSpeed, this.world.obstaclesNear?.(hit.x, hit.z), hit.x, hit.z);
+      this.crashCooldown = 0.25;
+    }
+    this.impactFelt = Math.max(this.impactFelt * Math.exp(-rawDt * 14), this.physics.impactSpeed);
+    this.physics.impactSpeed = 0;
+    this.input.pads.rumble(this.physics, this.impactFelt, !modalOpen);
+
+    // Handle auto-break (> 44 m) and throttled winch state sync
+    if (this.physics.winch.autoBroken) {
+      this.physics.winch.autoBroken = false;
+      this.audio.playWinchClank(false);
+      if (this.activeLocalLinkId) {
+        const brokenId = this.activeLocalLinkId;
+        this.activeLocalLinkId = null;
+        this.roomWinchLinks.delete(brokenId);
+        if (this.mp.isConnected()) {
+          this.mp.sendWinchDetach(brokenId);
+        }
+      }
+      this.hud.syncDrivetrainButtons(this.physics);
+      this.syncWinchStripHud();
+      this.hud.showAlert('⚠️ Vinç halatı koptu (44 m aşıldı)!', 'danger', 2800);
+    } else if (this.physics.winch.active && this.activeLocalLinkId && this.mp.isConnected()) {
+      const lnk = this.roomWinchLinks.get(this.activeLocalLinkId);
+      if (lnk) {
+        lnk.mode = this.physics.winch.mode;
+        lnk.restLength = this.physics.winch.restLength;
+      }
+      this.mp.sendWinchUpdate(
+        this.activeLocalLinkId,
+        this.physics.winch.mode,
+        this.physics.winch.restLength
+      );
+    }
+
+    const alpha = Math.max(0, Math.min(1, this.accumulator / fixedDt));
+    this.computeInterpolatedPose(alpha);
+
+    // Update active chunk streaming for large real-world maps (no-op on Test Parkuru!)
+    this.world.updateStreaming?.(this.interpPos);
+
+    // Flush any carved mud/sand ruts (local + remote friends!)
+    this.world.flushRutUpdates();
+
+    // Sync GPU-deforming tires, articulated IFS/solid axle, driveshaft & contact shadow at exact alpha!
+    const physExt = this.physics as ExtendedVehiclePhysics;
+    const brakingVisual =
+      physExt.isBraking ?? ((ctrl.brake > 0.1 && this.physics.gear > 0) || ctrl.handbrake);
+    const reverseVisual = this.physics.gear === -1;
+    const centerGroundY = this.world.sampleGround(this.interpPos.x, this.interpPos.z).height;
+    this.syncVisualWithPose(brakingVisual, reverseVisual, centerGroundY);
+
+    // Broadcast local vehicle pose at throttled 20 Hz when online
+    if (this.mp.isConnected()) {
+      const ns = this._netState;
+      ns.p[0] = this.interpPos.x;
+      ns.p[1] = this.interpPos.y;
+      ns.p[2] = this.interpPos.z;
+      ns.q[0] = this.interpQuat.x;
+      ns.q[1] = this.interpQuat.y;
+      ns.q[2] = this.interpQuat.z;
+      ns.q[3] = this.interpQuat.w;
+      ns.v[0] = this.physics.velocity.x;
+      ns.v[1] = this.physics.velocity.y;
+      ns.v[2] = this.physics.velocity.z;
+      this._netInvQuat.copy(this.interpQuat).invert();
+      for (let i = 0; i < 4; i++) {
+        this._netLocalHub.copy(this.interpHubPos[i]).sub(this.interpPos).applyQuaternion(this._netInvQuat);
+        ns.h[i] = this._netLocalHub.y;
+        ns.sp[i] = this.interpSpin[i];
+        ns.mc[i] = this.physics.wheels[i].mudCoat;
+        ns.df[i] = this.physics.wheels[i].deformation.maxDeflectionM;
+      }
+      ns.st = 0.5 * (this.interpSteer[0] + this.interpSteer[1]);
+      ns.psi = this.physics.tirePsi;
+      let flags = 0;
+      if (brakingVisual) flags |= FLAG_BRAKE;
+      if (reverseVisual) flags |= FLAG_REVERSE;
+      if (this.lightsOn) flags |= FLAG_LIGHTS;
+      if (this.physics.winch.active && this.physics.winch.anchor) {
+        flags |= FLAG_WINCH;
+        const ap = this.physics.winch.anchor.position;
+        ns.wa = [ap.x, ap.y, ap.z];
+      } else {
+        delete ns.wa;
+      }
+      ns.fl = flags;
+      if (this.activeMapId === 'orman_parkuru' && this.trailRun) ns.tr = this.trailRun.report();
+      else delete ns.tr;
+      this.mp.sendState(ns);
+
+      if (this.hud.isMpDrawerOpen()) {
+        this.mpUiTimer += rawDt;
+        if (this.mpUiTimer >= 0.5) {
+          this.mpUiTimer = 0;
+          this.refreshMpPlayersUi();
+        }
+      }
+    }
+
+    // Tight texel-snapped vehicle shadow + animated water + 3D catenary winch cables + soft particles + audio (using interpPos!)
+    this.env.updateSunFollow(this.interpPos);
+    this.env.updateVisuals(this.elapsed, null, null);
+    this.world.updateWater?.(this.elapsed, this.env.sunDir);
+    this.updateWinchCables();
+    this.particles.update(simDt, this.physics);
+    const view = CAMERA_MODES[this.camModeIdx];
+    // The sound engine knows the cabin mix by the name of the bonnet view
+    const st = this.input.settings;
+    if (this.input.pads.radio !== this.padTalk) {
+      this.padTalk = this.input.pads.radio;
+      if (this.padTalk) this.radio.press();
+      else this.radio.release();
+    }
+    this.radio.setLevel(this.audio.enabled ? st.soundLevel * st.radioLevel : 0);
+    this.radio.update();
+    if (this.garageOpen) this.radio.release();
+    this.radioPanel.update();
+    // The truck steps back during a call, for the ear and for the open microphone
+    const master = st.soundLevel * (this.radio.transmitting || this.radio.receiving ? 0.55 : 1);
+    if (Math.abs(this.audio.masterLevel - master) > 1e-6 || this.audio.engineLevel !== st.engineLevel) this.audio.setLevels(master, st.engineLevel);
+    this.audio.setScene(view === 'cockpit' ? 'hood' : view, this.garageOpen, this.activeMapId, ctrl.throttle, this.camera);
+    this.audio.update(this.physics, timeScale);
+    const reelingDir: -1 | 0 | 1 =
+      this.physics.winch.active && this.physics.winch.mode === 'reel_in'
+        ? 1
+        : this.physics.winch.active && this.physics.winch.mode === 'spool_out'
+          ? -1
+          : 0;
+    const audioTension = Math.max(
+      this.physics.winch.active ? this.physics.winch.tensionRatio : 0,
+      Math.min(1, this.physics.incomingWinchTensionN / 44000)
+    );
+    this.audio.updateWinchAudio(reelingDir, audioTension, timeScale);
+    this.updateCamera(rawDt);
+    if (view === 'cockpit' && !this.garageOpen) {
+      this.visual.cockpit?.update(this.physics, ctrl, 0.5 * (this.interpSteer[0] + this.interpSteer[1]), this.lightsOn, rawDt);
+    }
+    this.updateWinchPickerProjection();
+
+    // Live FPS & draw-call readout
+    this.fpsFrames++;
+    this.fpsAccum += rawDt;
+    if (this.fpsAccum >= 0.4) {
+      const fps = this.fpsFrames / this.fpsAccum;
+      const calls = this.renderer.info.render.calls;
+      const triangles = this.renderer.info.render.triangles;
+      this.hud.setFps(fps, calls);
+      (window as unknown as { __perfStats?: { fps: number; calls: number; triangles: number } }).__perfStats = {
+        fps: Math.round(fps),
+        calls,
+        triangles
+      };
+      this.fpsFrames = 0;
+      this.fpsAccum = 0;
+    }
+
+    if (!this.garageOpen) {
+      this.hudTimer += rawDt;
+      if (this.hudTimer >= 0.08) {
+        this.hudTimer = 0;
+        this.hud.update(this.physics, ctrl.handbrake, this.lightsOn);
+        this.syncWinchStripHud();
+      }
+      if (this.activeMapId === 'orman_parkuru') this.trailRun?.update(simDt, this.interpPos.x, this.interpPos.z, this.activeVehicleId, () => (this.mp.isConnected() ? this.remotePlayers.getTrailRivals() : []));
+      if (this.activeMapId !== 'proving_ground') {
+        this.gpsTimer += rawDt;
+        if (this.gpsTimer >= 0.10) {
+          this.gpsTimer = 0;
+          this._gpsFriends.length = 0;
+          const peers = this.remotePlayers.getPeerSummaries(this.interpPos);
+          for (let i = 0; i < peers.length; i++) {
+            const pr = peers[i];
+            const pos = this.remotePlayers.getPeerPosition(pr.id);
+            if (pos) {
+              this._gpsFriends.push({ x: pos.x, z: pos.z, color: pr.color, name: pr.name });
+            }
+          }
+          this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
+          const heading = Math.atan2(this._fwd.x, this._fwd.z);
+          const stats = this.gpsMiniMap.update(
+            this.interpPos.x,
+            this.interpPos.y,
+            this.interpPos.z,
+            heading,
+            this._gpsFriends
+          );
+          this.hud.updateGpsStats(stats);
+        }
+      }
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  };
+}
+
+/** Without WebGL the menu shows but nothing can start, so say why and what to do. */
+function showStartupError(err: unknown): void {
+  console.error(err);
+  const probe = document.createElement('canvas');
+  const noWebGl = !probe.getContext('webgl2');
+  const box = document.createElement('div');
+  box.id = 'startup-error';
+  box.setAttribute('role', 'alert');
+  box.style.cssText =
+    'position:fixed;left:50%;top:20px;transform:translateX(-50%);z-index:9999;box-sizing:border-box;width:min(620px,94vw);' +
+    'padding:16px 20px;border-radius:12px;background:#7f1d1d;border:1px solid #f87171;color:#fff;font:15px/1.5 system-ui,sans-serif';
+  const title = document.createElement('b');
+  title.textContent = noWebGl ? 'Tarayıcıda 3B grafik (WebGL) kapalı, oyun başlayamıyor.' : 'Oyun başlatılamadı.';
+  const text = document.createElement('div');
+  text.textContent = noWebGl
+    ? 'Tarayıcıyı tamamen kapatıp yeniden aç. Düzelmezse tarayıcı ayarlarında "Grafik hızlandırmayı kullan" seçeneğini aç.'
+    : `Sayfayı yenile. Hata: ${err instanceof Error ? err.message : String(err)}`;
+  box.append(title, text);
+  document.body.appendChild(box);
+  for (const id of ['btn-start-drive', 'btn-start-online']) {
+    const btn = document.getElementById(id) as HTMLButtonElement | null;
+    if (btn) {
+      btn.disabled = true;
+      btn.style.opacity = '0.45';
+    }
+  }
+}
+
+installLightCulling();
+void loadGameTextures().then((textures) => {
+  const app = new OffroadProvingGroundApp(textures);
+  if (new URLSearchParams(window.location.search).has('debug')) {
+    (window as unknown as { __app?: unknown }).__app = app;
+  }
+}).catch(showStartupError);

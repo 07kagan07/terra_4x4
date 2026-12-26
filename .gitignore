@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.log
+.env*
+# Private key of this computer
+server/.cert/
+# Reference recordings and photos, not part of the game
+/*.mp4
+/*.jpeg

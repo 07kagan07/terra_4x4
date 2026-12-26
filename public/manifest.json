@@ -1,0 +1,11 @@
+{
+  "name": "TERRA 4x4 — Off-Road Simülasyonu",
+  "short_name": "TERRA 4x4",
+  "description": "Ford Ranger & VW Amarok gerçekçi arazi ve zemin fiziği off-road simülasyonu",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0d1117",
+  "theme_color": "#0d1117",
+  "icons": []
+}

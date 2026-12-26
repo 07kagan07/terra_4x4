@@ -1,0 +1,81 @@
+import type { VehicleId } from '../vehicles/specs';
+
+export type MpConnectionStatus = 'offline' | 'connecting' | 'connected';
+
+export const FLAG_BRAKE = 1;
+export const FLAG_REVERSE = 2;
+export const FLAG_LIGHTS = 4;
+export const FLAG_WINCH = 8;
+
+export interface PeerProfile {
+  id: string;
+  name: string;
+  vehicleId: VehicleId;
+  color: string;
+  slot: number;
+  /** radio channel */
+  radio?: number;
+}
+
+export interface VehicleNetState {
+  /** World position [x, y, z] */
+  p: [number, number, number];
+  /** Quaternion [x, y, z, w] */
+  q: [number, number, number, number];
+  /** Linear velocity [vx, vy, vz] */
+  v: [number, number, number];
+  /** Chassis-local wheel hub Y offsets [FL, FR, RL, RR] */
+  h: [number, number, number, number];
+  /** Front steering angle (rad) */
+  st: number;
+  /** Wheel spin angles [FL, FR, RL, RR] (rad) */
+  sp: [number, number, number, number];
+  /** Tire mud coating [FL, FR, RL, RR] (0..1) */
+  mc: [number, number, number, number];
+  /** Tire radial deflection [FL, FR, RL, RR] (m) */
+  df: [number, number, number, number];
+  /** Tire pressure (PSI) */
+  psi: number;
+  /** Bitmask: FLAG_BRAKE | FLAG_REVERSE | FLAG_LIGHTS | FLAG_WINCH */
+  fl: number;
+  /** Optional active winch anchor world coords [x, y, z] */
+  wa?: [number, number, number];
+  /** Forest course: metres done, seconds, 1 when finished */
+  tr?: [number, number, number];
+}
+
+export interface PeerWithState extends PeerProfile {
+  state?: VehicleNetState;
+}
+
+export interface RoomSummary {
+  code: string;
+  count: number;
+  max: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  name: string;
+  text: string;
+  ts: number;
+  system?: boolean;
+}
+
+export type HookEnd = 'front' | 'rear';
+export type WinchMode = 'reel_in' | 'tether' | 'spool_out';
+export type WinchTargetKind = 'world' | 'peer';
+
+export interface RoomWinchLink {
+  linkId: string;
+  ownerId: string;
+  ownerName: string;
+  ownerHook: HookEnd;
+  targetKind: WinchTargetKind;
+  targetId: string;
+  targetName?: string;
+  targetHook?: HookEnd;
+  targetPos?: [number, number, number];
+  mode: WinchMode;
+  restLength: number;
+}
