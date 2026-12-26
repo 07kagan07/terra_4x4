@@ -169,22 +169,6 @@
         </div>
 
         <div class="hud-top-right">
-          <span id="hud-fps" class="hud-chip fps-chip">60 FPS</span>
-          <select id="select-quality" class="hud-select" title="Grafik Kalitesi">
-            <option value="low">Düşük</option>
-            <option value="medium" selected>Orta</option>
-            <option value="high">Yüksek</option>
-          </select>
-          <select id="select-teleport" class="hud-select" title="Test İstasyonu">
-            <option value="bog">🌊 Çok Cıvık Bataklık</option>
-            <option value="mud">🟤 Yapışkan Çamur</option>
-            <option value="sand">🏜️ Derin Kum</option>
-            <option value="rocks">🪨 Kaya Parkuru</option>
-            <option value="pad">📐 Düz Zemin & PSI</option>
-            <option value="logs">🪵 Kütük & Basamak</option>
-            <option value="moguls">〰️ Çapraz Artikülasyon</option>
-            <option value="ramp">📐 22° RTI Rampası</option>
-          </select>
           <button id="btn-camera" class="hud-icon-btn" title="Kamera değiştir (C)"><svg class="ic"><use href="#i-cam"/></svg><span id="cam-label">Takip</span></button>
           <button id="btn-audio" class="hud-icon-btn" title="Sesi aç / kapat"><svg class="ic"><use href="#i-sound"/></svg></button>
           <button id="btn-settings" class="hud-icon-btn" title="Ayarlar: görüntü, ses, kokpit, kontroller (O)"><svg class="ic"><use href="#i-gear"/></svg><span class="lbl">Ayarlar</span></button>
@@ -195,11 +179,30 @@
 
       <!-- Rarely used tools, opened from the top bar -->
       <div id="more-menu" class="more-menu hidden">
+        <label class="menu-go"><span>Şuraya git</span>
+          <select id="select-teleport" class="hud-select" title="Test İstasyonu">
+            <option value="bog">🌊 Çok Cıvık Bataklık</option>
+            <option value="mud">🟤 Yapışkan Çamur</option>
+            <option value="sand">🏜️ Derin Kum</option>
+            <option value="rocks">🪨 Kaya Parkuru</option>
+            <option value="pad">📐 Düz Zemin & PSI</option>
+            <option value="logs">🪵 Kütük & Basamak</option>
+            <option value="moguls">〰️ Çapraz Artikülasyon</option>
+            <option value="ramp">📐 22° RTI Rampası</option>
+          </select>
+        </label>
+          <select id="select-quality" class="hud-select" hidden title="Grafik Kalitesi">
+            <option value="low">Düşük</option>
+            <option value="medium" selected>Orta</option>
+            <option value="high">Yüksek</option>
+          </select>
+        <button id="btn-tele"><svg class="ic"><use href="#i-hud"/></svg><span>Süspansiyon verileri</span></button>
         <button id="btn-xray"><svg class="ic"><use href="#i-xray"/></svg><span>Şeffaf gövde</span><kbd>X</kbd></button>
         <button id="btn-slowmo"><svg class="ic"><use href="#i-slow"/></svg><span>Ağır çekim <em id="slowmo-label">1x</em></span><kbd>T</kbd></button>
         <button id="btn-reset-soil"><svg class="ic"><use href="#i-erase"/></svg><span>Lastik izlerini sil</span></button>
         <button id="btn-touch-toggle"><svg class="ic"><use href="#i-touch"/></svg><span>Dokunmatik kontroller</span></button>
         <button id="btn-help"><svg class="ic"><use href="#i-help"/></svg><span>Tuşlar ve rehber</span></button>
+        <span id="hud-fps" class="menu-fps">60 FPS</span>
       </div>
 
       <!-- Alert Banner -->
@@ -297,7 +300,7 @@
       <div class="hud-telemetry" id="hud-telemetry">
         <div class="tele-header">
           <span>LASTİK & SÜSPANSİYON</span>
-          <button id="btn-collapse-tele" class="mini-btn">−</button>
+          <button id="btn-collapse-tele" class="mini-btn" title="Gizle">✕</button>
         </div>
         <div class="tele-body" id="tele-body">
           <div class="inclinometers">
@@ -364,10 +367,10 @@
         <div class="dt-group">
           <span class="dt-label">ÇEKİŞ</span>
           <div class="dt-seg" id="drive-mode-seg">
-            <button data-mode="2H"><kbd>1</kbd><b>2H</b><small>Arkadan</small></button>
-            <button data-mode="4A"><kbd>2</kbd><b>4A</b><small>Otomatik</small></button>
-            <button data-mode="4H"><kbd>3</kbd><b>4H</b><small>4 çeker</small></button>
-            <button data-mode="4L" class="active"><kbd>4</kbd><b>4L</b><small>Ağır</small></button>
+            <button data-tip="Asfalt ve düz yol · tuş 1" data-mode="2H"><kbd>1</kbd><b>2H</b><small>Arkadan</small></button>
+            <button data-tip="Karışık zemin · tuş 2" data-mode="4A"><kbd>2</kbd><b>4A</b><small>Otomatik</small></button>
+            <button data-tip="Çamur, kar, gevşek zemin · tuş 3" data-mode="4H"><kbd>3</kbd><b>4H</b><small>4 çeker</small></button>
+            <button data-tip="Dik yokuş, kaya, derin çamur · tuş 4" data-mode="4L" class="active"><kbd>4</kbd><b>4L</b><small>Ağır</small></button>
           </div>
           <div class="dt-hint" id="mode-hint"></div>
         </div>
@@ -381,6 +384,7 @@
             <strong id="val-psi">22 PSI</strong>
             <button id="btn-psi-up" class="psi-step" title="Basıncı artır (Ü veya ])">+<kbd>Ü</kbd></button>
           </div>
+          <div class="psi-pop">
           <input id="slider-psi" type="range" min="8" max="40" step="1" value="22" aria-label="Lastik basıncı" />
           <div class="psi-presets" id="psi-presets">
             <button data-psi="12"><b>12</b><small>Çamur, kar</small></button>
@@ -389,17 +393,18 @@
             <button data-psi="32"><b>32</b><small>Asfalt</small></button>
           </div>
           <div class="dt-hint" id="psi-hint"></div>
+          </div>
         </div>
         <div class="dt-group">
           <span class="dt-label">ARAÇ</span>
           <div class="dt-toggles">
-            <button id="btn-rear-lock" class="ctl" title="Arka diferansiyel kilidi (R)"><svg class="ic"><use href="#i-lock"/></svg><span class="ctl-t"><b>Arka kilit</b><small>Serbest</small></span><kbd>R</kbd></button>
-            <button id="btn-front-lock" class="ctl" title="Ön diferansiyel kilidi (F)"><svg class="ic"><use href="#i-lock"/></svg><span class="ctl-t"><b>Ön kilit</b><small>Serbest</small></span><kbd>F</kbd></button>
-            <button id="btn-hdc" class="ctl" title="Yokuş iniş kontrolü, HDC (H)"><svg class="ic"><use href="#i-hill"/></svg><span class="ctl-t"><b>Yokuş iniş</b><small>Kapalı</small></span><kbd>H</kbd></button>
-            <button id="btn-lights" class="ctl light" title="Farları yak / söndür (L)"><svg class="ic"><use href="#i-light"/></svg><span class="ctl-t"><b>Farlar</b><small>Kapalı</small></span><kbd>L</kbd></button>
-            <button id="btn-horn" class="ctl" title="Korna (B)"><svg class="ic"><use href="#i-horn"/></svg><span class="ctl-t"><b>Korna</b><small>Bas</small></span><kbd>B</kbd></button>
-            <button id="btn-winch" class="ctl winch" title="Vinç bağla / çek (V)"><svg class="ic"><use href="#i-winch"/></svg><span class="ctl-t"><b>Vinç</b><small>Bağla</small></span><kbd>V</kbd></button>
-            <button id="btn-recover" class="ctl" title="Devrilen veya saplanan aracı düzelt (Backspace)"><svg class="ic"><use href="#i-recover"/></svg><span class="ctl-t"><b>Düzelt</b><small>Aracı çevir</small></span><kbd>⌫</kbd></button>
+            <button id="btn-rear-lock" class="ctl" aria-label="Arka diferansiyel kilidi (R)"><svg class="ic"><use href="#i-lock"/></svg><span class="ctl-t"><b>Arka kilit</b><small>Serbest</small></span><kbd>R</kbd></button>
+            <button id="btn-front-lock" class="ctl" aria-label="Ön diferansiyel kilidi (F)"><svg class="ic"><use href="#i-lock"/></svg><span class="ctl-t"><b>Ön kilit</b><small>Serbest</small></span><kbd>F</kbd></button>
+            <button id="btn-hdc" class="ctl" aria-label="Yokuş iniş kontrolü, HDC (H)"><svg class="ic"><use href="#i-hill"/></svg><span class="ctl-t"><b>Yokuş iniş</b><small>Kapalı</small></span><kbd>H</kbd></button>
+            <button id="btn-lights" class="ctl light" aria-label="Farları yak / söndür (L)"><svg class="ic"><use href="#i-light"/></svg><span class="ctl-t"><b>Farlar</b><small>Kapalı</small></span><kbd>L</kbd></button>
+            <button id="btn-horn" class="ctl" aria-label="Korna (B)"><svg class="ic"><use href="#i-horn"/></svg><span class="ctl-t"><b>Korna</b><small>Bas</small></span><kbd>B</kbd></button>
+            <button id="btn-winch" class="ctl winch" aria-label="Vinç bağla / çek (V)"><svg class="ic"><use href="#i-winch"/></svg><span class="ctl-t"><b>Vinç</b><small>Bağla</small></span><kbd>V</kbd></button>
+            <button id="btn-recover" class="ctl" aria-label="Devrilen veya saplanan aracı düzelt (Backspace)"><svg class="ic"><use href="#i-recover"/></svg><span class="ctl-t"><b>Düzelt</b><small>Aracı çevir</small></span><kbd>⌫</kbd></button>
           </div>
         </div>
       </div>

@@ -85,7 +85,10 @@ export class SettingsPanel {
     const q = <T extends HTMLElement>(s: string): T => this.root.querySelector<T>(s)!;
     // The picker keeps its own listeners; it only lives here instead of in the top bar
     const quality = document.getElementById('select-quality');
-    if (quality) q('.set-pick').appendChild(quality);
+    if (quality) {
+      quality.hidden = false;
+      q('.set-pick').appendChild(quality);
+    }
     this.device = q('.set-device');
     this.padBox = q('[data-box=pad]');
     this.note = q('.set-note');

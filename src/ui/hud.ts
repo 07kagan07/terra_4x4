@@ -66,6 +66,8 @@ export interface HudCallbacks {
   onMpRequestRooms: () => void;
 }
 
+const TELE_KEY = 'terra-hud-tele';
+
 const MODE_HINTS: Record<DriveMode, string> = {
   '2H': 'Asfalt ve düz yol',
   '4A': 'Karışık zemin: güç kendiliğinden dağılır',
@@ -504,8 +506,10 @@ export class OffroadHud {
     };
     btnMore?.addEventListener('click', () => showMore(Boolean(more?.classList.contains('hidden'))));
     more?.addEventListener('click', (e) => {
-      if (!(e.target as HTMLElement).closest('#btn-slowmo')) showMore(false);
+      const b = (e.target as HTMLElement).closest('button');
+      if (b && b.id !== 'btn-slowmo') showMore(false);
     });
+    more?.addEventListener('change', () => showMore(false));
     window.addEventListener('pointerdown', (e) => {
       const t = e.target as HTMLElement;
       if (!t.closest?.('#more-menu, #btn-more')) showMore(false);
@@ -518,12 +522,28 @@ export class OffroadHud {
     document.getElementById('btn-reset-soil')?.addEventListener('click', () => this.cb.onResetSoil());
     document.getElementById('btn-recover')?.addEventListener('click', () => this.cb.onRecover());
 
-    document.getElementById('btn-collapse-tele')?.addEventListener('click', (e) => {
-      const body = document.getElementById('tele-body');
-      if (!body) return;
-      const collapsed = body.classList.toggle('hidden');
-      (e.currentTarget as HTMLButtonElement).textContent = collapsed ? '+' : '−';
-    });
+    // A clicked button must not keep the focus: the driving keys would draw a ring around it
+    this.elHud.addEventListener('click', (e) => (e.target as HTMLElement).closest('button')?.blur());
+
+    // Suspension readings stay out of the way until asked for
+    const showTele = (on: boolean): void => {
+      this.elHud.classList.toggle('show-tele', on);
+      document.getElementById('btn-tele')?.classList.toggle('active', on);
+      try {
+        window.localStorage.setItem(TELE_KEY, on ? '1' : '0');
+      } catch {
+        // Lasts for the session only
+      }
+    };
+    let tele = false;
+    try {
+      tele = window.localStorage.getItem(TELE_KEY) === '1';
+    } catch {
+      // Hidden, then
+    }
+    showTele(tele);
+    document.getElementById('btn-tele')?.addEventListener('click', () => showTele(!this.elHud.classList.contains('show-tele')));
+    document.getElementById('btn-collapse-tele')?.addEventListener('click', () => showTele(false));
 
     document.getElementById('btn-help')?.addEventListener('click', () => {
       document.getElementById('help-modal')?.classList.remove('hidden');

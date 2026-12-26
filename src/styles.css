@@ -778,7 +778,7 @@ body:has(#touch-controls:not(.hidden)) #val-drive { display: none; }
 
 @media (max-width: 1240px) { .hud-icon-btn .lbl { display: none; } }
 /* The weather panel opens beside the driving panel, not over it */
-@media (min-width: 900px) { body:has(.hud[data-level='full']) .wx-panel { right: 294px; } }
+@media (min-width: 900px) { body:has(#touch-controls:not(.hidden)):has(.hud[data-level='full']) .wx-panel { right: 294px; } }
 
 /* Bottom Instrument Cluster */
 .hud-cluster {
@@ -2025,4 +2025,123 @@ input[type="text"]:focus {
 @media (min-width: 821px) and (min-height: 521px) {
   body:has(#touch-controls:not(.hidden)) .gps-panel { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 172px); }
   body:has(#touch-controls:not(.hidden)) .trail-panel { left: 178px; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 172px); }
+}
+
+.hud:not(.show-tele) .hud-telemetry { display: none; }
+.menu-go { display: flex; align-items: center; gap: 8px; padding: 5px 4px 7px 9px; font-size: 12px; color: #b6c2d1; }
+.menu-go span { flex: none; }
+.menu-go select { flex: 1; min-width: 0; }
+.menu-fps { display: block; padding: 5px 9px 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { #btn-tele { display: none; } }
+
+/* === PC: one slim bar at the bottom, gauges in the middle, everything else on hover === */
+@media (min-width: 1000px) and (min-height: 521px) {
+  body:not(:has(#touch-controls:not(.hidden))) .hud {
+    & .hud-drivetrain {
+      top: auto;
+      right: auto;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 836px;
+      height: 64px;
+      padding: 0 14px;
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      align-items: center;
+      gap: 16px;
+      border: 0;
+      border-radius: 16px;
+      background: rgba(13, 15, 18, 0.72);
+    }
+    &[data-level='min'] .hud-drivetrain, &[data-level='off'] .hud-drivetrain { display: none; }
+    & .dt-label, & #mode-hint, & .psi-head, & .psi-step kbd, & .dt-seg kbd, & .dt-seg small { display: none; }
+    & .hud-drivetrain > .dt-group:last-child { grid-column: 3; }
+
+    & .dt-seg { grid-auto-columns: 37px; gap: 0; padding: 3px; border-radius: 10px; background: rgba(255, 255, 255, 0.07); }
+    & .dt-seg button { padding: 0; height: 32px; justify-content: center; border: 0; border-radius: 8px; background: none; }
+    & .dt-seg button:hover { background: rgba(255, 255, 255, 0.12); }
+    & .dt-seg button.active { background: var(--accent); }
+    & .dt-seg b { font-size: 13px; }
+
+    & .psi-group { position: relative; justify-self: start; }
+    & .psi-row { grid-template-columns: 26px 62px 26px; }
+    & .psi-row strong { font-size: 14px; white-space: nowrap; }
+    & .psi-group:has(.dt-hint.tip) strong { color: #fcd34d; }
+    & .psi-step { height: 32px; border: 0; background: none; color: #b6c2d1; }
+    & .psi-step:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+    /* The padding under the card keeps the pointer inside on its way up */
+    & .psi-pop {
+      position: absolute;
+      bottom: 100%;
+      left: 50%;
+      width: 252px;
+      margin-left: -126px;
+      padding: 10px 12px 34px;
+      visibility: hidden;
+      opacity: 0;
+      transition: opacity 0.12s, visibility 0.12s;
+    }
+    & .psi-pop::before { content: ''; position: absolute; z-index: -1; inset: 0 0 24px; border-radius: 12px; background: rgba(13, 15, 18, 0.92); }
+    & .psi-group:hover .psi-pop { visibility: visible; opacity: 1; }
+
+    & .dt-toggles { display: flex; gap: 2px; }
+    & .ctl { width: 40px; min-height: 40px; padding: 0; justify-content: center; border: 0; border-radius: 10px; background: none; }
+    & .ctl:hover { background: rgba(255, 255, 255, 0.12); }
+    & .ctl .ic { width: 20px; height: 20px; }
+    & .ctl kbd { position: absolute; right: 2px; bottom: 1px; min-width: 0; padding: 0; font-size: 9px; line-height: 11px; background: none; color: #94a3b8; }
+    & .ctl.active { background: rgba(245, 130, 31, 0.3); }
+    & .ctl.light.active { background: rgba(250, 204, 21, 0.24); }
+    & .ctl.winch.active { background: rgba(34, 197, 94, 0.28); }
+
+    & .ctl-t, & .dt-seg button::after {
+      position: absolute;
+      bottom: calc(100% + 20px);
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(13, 15, 18, 0.92);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      text-align: center;
+      white-space: nowrap;
+      pointer-events: none;
+      visibility: hidden;
+    }
+    & .dt-seg button::after { content: attr(data-tip); }
+    & .ctl:hover .ctl-t, & .dt-seg button:hover::after { visibility: visible; }
+
+    & .hud-cluster { min-width: 0; width: 196px; height: 64px; padding: 9px 12px 0; border: 0; border-radius: 16px; z-index: 1; }
+    &[data-level='full'] .hud-cluster { background: none; }
+    & .cluster-rpm { display: contents; }
+    & .rpm-bar-track { height: 3px; margin-bottom: 7px; }
+    & .rpm-meta { position: absolute; right: 12px; bottom: 6px; margin: 0; }
+    & #val-rpm, & #val-temp, & .shift-mini { display: none; }
+    & .trans-pill { padding: 0; border: 0; background: none; color: #b6c2d1; font-size: 9.5px; }
+    &:not([data-level='full']) .trans-pill { display: none; }
+    & .winch-strip { bottom: 106px; }
+    & .cluster-main { align-items: flex-start; }
+    & .cluster-speed span { font-size: 32px; }
+    & .cluster-gear { min-width: 0; padding: 0; background: none; font-size: 19px; line-height: 22px; }
+    & .hud-lamps { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); margin: 0; }
+    & .hud-lamps span:not(.on) { display: none; }
+    /* The lit switches already say these */
+    &[data-level='full'] .hud-lamps span:is(:nth-child(-n + 3), :nth-child(5)) { display: none; }
+
+    & .hud-chip, & .hud-icon-btn { border-color: transparent; background: rgba(13, 15, 18, 0.6); }
+    & .hud-top-right { gap: 0; padding: 2px; border-radius: 11px; background: rgba(13, 15, 18, 0.6); }
+    & .hud-top-right .hud-icon-btn { background: none; }
+    & .hud-top-right .hud-icon-btn:hover { background: rgba(255, 255, 255, 0.12); }
+    & .hud-top-right .lbl { display: none; }
+  }
+}
+
+/* Not wide enough for the map, the bar and the radio side by side */
+@media (min-width: 1000px) and (max-width: 1290px) and (min-height: 521px) {
+  body:not(:has(#touch-controls:not(.hidden))) {
+    & .gps-panel, & .radio-set { bottom: 88px; }
+    & .trail-panel { bottom: 294px; }
+  }
 }
