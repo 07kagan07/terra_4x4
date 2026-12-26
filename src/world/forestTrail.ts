@@ -168,7 +168,7 @@ function layCourse(): { st: Station[]; length: number; sections: TrailSection[] 
     y[i] += fixed[i] ? 0 : amp[i] * Math.sin(phase);
   });
   // Uphill the ground decides what can still be driven; downhill may be steeper.
-  const upTo: Partial<Record<Kind, number>> = { mud: 0.095, ruts: 0.10, climb: 0.21, snow: 0.105, deepsnow: 0.075, twist: 0.07, hills: 0.30, side: 0.17, flow: 0.24, rocks: 0.14, whoops: 0.18 };
+  const upTo: Partial<Record<Kind, number>> = { mud: 0.07, ruts: 0.10, climb: 0.21, snow: 0.105, deepsnow: 0.075, twist: 0.07, hills: 0.30, side: 0.17, flow: 0.24, rocks: 0.14, whoops: 0.18 };
   for (let k = 0; k < 4000; k++) {
     let bad = 0;
     for (let i = 0; i + 1 < y.length; i++) {
@@ -406,6 +406,8 @@ export class ForestTrail implements WorldTheme {
     const f = this.fix(x, z);
     if (f && f.d < f.hw + 5) {
       const on = 1 - smooth(f.hw - 0.3, f.hw + 1.7, f.d);
+      // Bare soil on the bank beside the way
+      b.dirt += 0.45 * bell(f.d - f.hw - 0.75, 0.8);
       b.dirt += on * 1.3; b.grass *= 1 - on * 0.85; b.litter *= 1 - on * 0.75; b.mud *= 1 - on; b.wet *= 1 - on;
       const q = this.sectionAt(f.s), k = this.strength(q, f, 1.2);
       if (k > 0) {
@@ -435,6 +437,7 @@ export class ForestTrail implements WorldTheme {
     if (f && f.d < f.hw + 4) {
       const q = this.sectionAt(f.s), k = this.strength(q, f), v = f.s - q.from;
       if (k > 0) o.height += k * this.feature(q, f, v, x, z, o);
+      o.height += this.edge(q, f, x, z) * (1 - smooth(0.2, 0.7, o.snow));
       // Earlier wheels have packed the snow on the way; beside it the truck sinks to the axles.
       if (o.snow > 0.2) {
         const packed = 1 - smooth(f.hw + 0.3, f.hw + 1.5, f.d), P = this.packing;
@@ -453,6 +456,22 @@ export class ForestTrail implements WorldTheme {
       o.height += (Math.min(bed + 0.10 * (1 - smooth(0, 0.2, k)), o.height) - o.height) * t;
       if (k > -0.25) o.waterY = p.level;
     }
+  }
+
+  /** The way is worn down by wheels, and the digger that cut it left the soil in a bank along both sides. */
+  private edge(q: TrailSection, f: TrailFix, x: number, z: number): number {
+    // Water, logs and the two ends keep level ground
+    const flat = (k: Kind): boolean => k === 'ford' || k === 'swamp' || k === 'logs';
+    if (flat(q.kind)) return 0;
+    const i = this.sections.indexOf(q), on = smooth(50, 80, f.s) * (1 - smooth(this.length - 80, this.length - 50, f.s))
+      * (i > 0 && flat(this.sections[i - 1].kind) ? smooth(q.from, q.from + 12, f.s) : 1)
+      * (i + 1 < this.sections.length && flat(this.sections[i + 1].kind) ? 1 - smooth(q.to - 12, q.to, f.s) : 1);
+    if (on <= 0) return 0;
+    const worn = -0.13 * (1 - smooth(f.hw - 0.45, f.hw + 0.25, f.d));
+    // More soil on one side than on the other, with gaps where it has washed away
+    const side = f.lat > 0 ? 31.7 : 0, size = 0.17 + 0.23 * smooth(0.22, 0.72, valueNoise(f.s * 0.06 + side, 9.4 + side)) + 0.07 * (valueNoise(x * 0.8, z * 0.8) - 0.5);
+    const out = f.d - f.hw - 0.75;
+    return on * (worn + size * Math.exp(-((out / (out < 0 ? 0.55 : 1.0)) ** 2)));
   }
 
   private feature(q: TrailSection, f: TrailFix, v: number, x: number, z: number, o: NearBase): number {
