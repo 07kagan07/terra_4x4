@@ -11,7 +11,7 @@ import type { WinchAnchor } from './testBenchTerrain';
  * in code. Everything that makes a stretch easy or hard is part of the ground itself, so the tyres feel it.
  */
 
-type Kind = 'plain' | 'mud' | 'whoops' | 'ruts' | 'rocks' | 'flow' | 'climb' | 'snow' | 'deepsnow' | 'icedown' | 'twist' | 'ford' | 'logs' | 'swamp' | 'jumps';
+type Kind = 'plain' | 'mud' | 'whoops' | 'ruts' | 'rocks' | 'flow' | 'climb' | 'snow' | 'deepsnow' | 'icedown' | 'twist' | 'ford' | 'logs' | 'swamp' | 'jumps' | 'side' | 'hills';
 export interface TrailSection {
   id: string;
   name: string;
@@ -28,7 +28,20 @@ const smooth = (a: number, b: number, v: number): number => { const t = clamp((v
 const bell = (v: number, w: number): number => Math.exp(-((v / w) ** 2));
 const hash = (a: number, b: number): number => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-const HALF_W = 3.3;
+/** Half width of the way at the camp and at the finish. Everywhere else see `widthOf`. */
+const CAMP_W = 3.3;
+/** Half width of a place where two trucks can pass */
+const PASS_W = 2.8;
+/** Metres between two passing places */
+const PASS_EVERY = 165;
+/** Half width of the way per kind of stretch: mostly one truck wide */
+const widthOf: Record<Kind, number> = {
+  plain: 2.1, mud: 1.55, whoops: 1.5, ruts: 1.55, rocks: 1.9, flow: 1.85, climb: 1.6, snow: 1.65, deepsnow: 1.75, icedown: 1.7, twist: 1.7, ford: 2.2, logs: 1.65, swamp: 2.9, jumps: 2.3, side: 1.45, hills: 1.5
+};
+/** Waves along the way: height (m) and length (m) */
+const waveOf: Partial<Record<Kind, [number, number]>> = {
+  plain: [0.8, 70], mud: [0.8, 66], whoops: [0.7, 80], ruts: [0.6, 70], flow: [1.5, 82], climb: [0.7, 48], snow: [1.3, 72], deepsnow: [0.8, 84], side: [1.0, 74], hills: [3.0, 60], jumps: [0.5, 110]
+};
 /** Metres between two points of the course */
 const STEP = 6;
 /** Snow lies above this height */
@@ -45,22 +58,26 @@ const LOOP = [
 const PLAN: Array<[Kind, string, number, 1 | 2 | 3 | 4, string]> = [
   ['plain', 'Kamp Çıkışı', 380, 1, 'Isınma turu. 4H yeter.'],
   ['mud', 'Çamurlu Patika', 620, 2, 'Gazı kesme, düz çizgide kal.'],
-  ['whoops', 'Zıpzıp Orman', 480, 1, 'Dalgaların ritmini yakala.'],
-  ['ruts', 'Derin Tekerlek İzleri', 620, 3, 'İzlerin dışına ya da sırtına çık.'],
-  ['flow', 'Çam Virajları', 820, 1, 'Akıcı ve hızlı. Virajdan önce frenle.'],
+  ['whoops', 'Zıpzıp Orman', 440, 1, 'Dalgaların ritmini yakala.'],
+  ['ruts', 'Derin Tekerlek İzleri', 520, 3, 'İzlerin dışına ya da sırtına çık.'],
+  ['side', 'Yamaç Geçidi', 400, 3, 'Araç yana yatar. Yavaş git, direksiyonu yokuş yukarı tut.'],
+  ['flow', 'Çam Virajları', 560, 1, 'Akıcı ve hızlı. Virajdan önce frenle.'],
   ['rocks', 'Kaya Bahçesi', 300, 3, '4L, ağır ağır. Lastiği taşın üstüne koy.'],
   ['climb', 'Keçi Tırmanışı', 640, 3, 'Kaygan ve dik. 4L, düşük lastik havası, arka kilit.'],
   ['snow', 'Kar Sınırı', 760, 2, 'Kar başlıyor, yumuşak direksiyon.'],
   ['deepsnow', 'Zirve Geçidi', 1050, 4, 'Derin kar. Lastik havasını düşür, 4L tak, durma.'],
   ['icedown', 'Karlı İniş', 900, 3, 'Motor freni ve HDC. Fren kilitleme.'],
   ['twist', 'Çapraz Çukurlar', 320, 2, 'Kilitler açık, tekerler havada kalacak.'],
-  ['flow', 'Vadi Yolu', 700, 1, 'Nefes al, manzaranın tadını çıkar.'],
-  ['ford', 'Dere Geçidi', 260, 2, 'Sabit hızla gir, suyun içinde durma.'],
-  ['logs', 'Kütük Basamakları', 300, 2, 'Kütüklere dik gir.'],
-  ['swamp', 'Bataklık', 560, 4, 'En zor yer. Vinç ve arkadaş lazım olabilir.'],
-  ['jumps', 'Rampalar', 620, 1, 'Eğlence zamanı! Havada gazı kes.'],
-  ['mud', 'Son Çamur', 420, 2, 'Bitişten önce son sınav.'],
-  ['flow', 'Son Sürat', 520, 1, 'Finişe bas!']
+  ['hills', 'Deve Sırtı', 420, 2, 'Dik iniş çıkışlar. Tepede gazı kes, inişte motor freni.'],
+  ['flow', 'Vadi Yolu', 440, 1, 'Nefes al, manzaranın tadını çıkar.'],
+  ['ford', 'Dere Geçidi', 240, 2, 'Sabit hızla gir, suyun içinde durma.'],
+  ['side', 'Yan Yatan Patika', 340, 3, 'Tek araçlık ve eğik. Ağaçlara yaslanma.'],
+  ['logs', 'Kütük Basamakları', 240, 2, 'Kütüklere dik gir.'],
+  ['swamp', 'Bataklık', 480, 4, 'En zor yer. Vinç ve arkadaş lazım olabilir.'],
+  ['hills', 'Testere Tepeler', 320, 2, 'Çık, in, tekrar çık. Hızını koru.'],
+  ['jumps', 'Rampalar', 420, 1, 'Eğlence zamanı! Havada gazı kes.'],
+  ['mud', 'Son Çamur', 300, 2, 'Bitişten önce son sınav.'],
+  ['flow', 'Son Sürat', 380, 1, 'Finişe bas!']
 ];
 
 /** Starting points for the menu */
@@ -81,7 +98,8 @@ function land(x: number, z: number): number {
   return h;
 }
 
-interface Station { x: number; z: number; y: number; s: number; tx: number; tz: number }
+/** `hw` half width of the way, `cb` cross-slope: rise per metre towards positive `lat` */
+interface Station { x: number; z: number; y: number; s: number; tx: number; tz: number; hw: number; cb: number }
 
 function layCourse(): { st: Station[]; length: number; sections: TrailSection[] } {
   // Smooth curve through the corner points, then points at equal distances
@@ -101,7 +119,7 @@ function layCourse(): { st: Station[]; length: number; sections: TrailSection[] 
     const [ax, az] = P[i], [bx, bz] = P[i + 1], l = Math.hypot(bx - ax, bz - az);
     while (next <= run + l) {
       const t = (next - run) / l, w = Math.min(1, next / 120), tx = (bx - ax) / l, tz = (bz - az) / l, o = (valueNoise(next * 0.013, 5.5) - 0.5) * 26 * w;
-      st.push({ x: ax + (bx - ax) * t - tz * o, z: az + (bz - az) * t + tx * o, y: 0, s: next, tx, tz });
+      st.push({ x: ax + (bx - ax) * t - tz * o, z: az + (bz - az) * t + tx * o, y: 0, s: next, tx, tz, hw: CAMP_W, cb: 0 });
       next += STEP;
     }
     run += l;
@@ -133,14 +151,62 @@ function layCourse(): { st: Station[]; length: number; sections: TrailSection[] 
   for (let k = 0; k < 4000; k++) {
     let bad = 0;
     for (let i = 0; i + 1 < y.length; i++) {
-      const g = kinds[i] === 'climb' ? 0.21 : kinds[i] === 'icedown' ? 0.20 : kinds[i] === 'deepsnow' ? 0.10 : kinds[i] === 'snow' ? 0.12 : kinds[i] === 'mud' || kinds[i] === 'ruts' ? 0.11 : 0.19;
+      const g = kinds[i] === 'climb' ? 0.22 : kinds[i] === 'hills' ? 0.08 : kinds[i] === 'side' ? 0.10 : kinds[i] === 'icedown' ? 0.20 : kinds[i] === 'deepsnow' ? 0.10 : kinds[i] === 'snow' ? 0.12 : kinds[i] === 'mud' || kinds[i] === 'ruts' ? 0.11 : 0.19;
       const m = g * (st[i + 1].s - st[i].s), d = y[i + 1] - y[i], over = Math.abs(d) - m;
       if (over > 1e-3) { const e = over * Math.sign(d), a = fixed[i] ? 0 : fixed[i + 1] ? 1 : 0.5; y[i] += e * a; if (!fixed[i + 1]) y[i + 1] -= e * (1 - a); bad = Math.max(bad, over); }
     }
     if (bad < 0.01) break;
   }
   blur(3);
-  st.forEach((p, i) => { p.y = y[i] + (kinds[i] === 'flow' ? 1.1 * Math.sin(p.s * 0.075) * Math.min(1, p.s / 100) : 0); });
+  // Ups and downs on top of that. They die away before water, logs and both ends of the course.
+  const soft = (v: number[], passes: number): number[] => { for (let k = 0; k < passes; k++) v = v.map((c, i) => (v[Math.max(0, i - 1)] + 2 * c + v[Math.min(v.length - 1, i + 1)]) / 4); return v; };
+  const ends = (v: number, r: number): number => smooth(r, r + 60, v) * (1 - smooth(s - r - 60, s - r, v));
+  const amp = soft(st.map((p, i) => (waveOf[kinds[i]]?.[0] ?? 0) * (0.7 + 0.6 * valueNoise(p.s * 0.011, 6.2)) * ends(p.s, 60)), 6);
+  let phase = 0;
+  st.forEach((p, i) => {
+    if (i) phase += (6.2832 * (p.s - st[i - 1].s)) / ((waveOf[kinds[i]]?.[1] ?? 80) * (0.85 + 0.3 * valueNoise(p.s * 0.008, 2.4)));
+    y[i] += fixed[i] ? 0 : amp[i] * Math.sin(phase);
+  });
+  // Uphill the ground decides what can still be driven; downhill may be steeper.
+  const upTo: Partial<Record<Kind, number>> = { mud: 0.095, ruts: 0.10, climb: 0.21, snow: 0.105, deepsnow: 0.075, twist: 0.07, hills: 0.30, side: 0.17, flow: 0.24, rocks: 0.14, whoops: 0.18 };
+  for (let k = 0; k < 4000; k++) {
+    let bad = 0;
+    for (let i = 0; i + 1 < y.length; i++) {
+      const slick = smooth(SNOW_LINE - 60, SNOW_LINE + 10, y[i]), g = Math.min(upTo[kinds[i]] ?? 0.19, 0.30 - 0.19 * slick);
+      const over = y[i + 1] - y[i] - g * (st[i + 1].s - st[i].s);
+      if (over > 1e-3) { const a = fixed[i] ? 0 : fixed[i + 1] ? 1 : 0.5; y[i] += over * a; if (!fixed[i + 1]) y[i + 1] -= over * (1 - a); bad = Math.max(bad, over); }
+    }
+    if (bad < 0.01) break;
+  }
+  st.forEach((p, i) => { p.y = fixed[i] ? y[i] : (y[Math.max(0, i - 1)] + 2 * y[i] + y[Math.min(y.length - 1, i + 1)]) / 4; });
+
+  // Cross-slope: the hillside stretches lean the way the mountain does, bends are banked, the rest is never quite level.
+  const lean = (p: Station): number => land(p.x - p.tz * 14, p.z + p.tx * 14) - land(p.x + p.tz * 14, p.z - p.tx * 14);
+  const cross = st.map((p, i) => {
+    const k = kinds[i], q = sections.find((v) => p.s < v.to) ?? sections[sections.length - 1], a = st[Math.max(0, i - 2)], b = st[Math.min(st.length - 1, i + 2)];
+    if (k === 'ford' || k === 'swamp' || k === 'logs' || k === 'jumps' || k === 'twist') return 0;
+    if (k === 'side') {
+      // One direction for about 130 m, then the other side of the hill may come
+      const n = Math.max(1, Math.round((q.to - q.from) / 130)), w = (q.to - q.from) / n, block = q.from + Math.floor((p.s - q.from) / w) * w;
+      let sum = 0;
+      for (const o of st) if (o.s >= block && o.s < block + w) sum += lean(o);
+      return Math.sign(sum || 1) * (0.29 + 0.09 * valueNoise(p.s * 0.03, 4.4)) * smooth(q.from + 6, q.from + 34, p.s) * (1 - smooth(q.to - 34, q.to - 6, p.s));
+    }
+    if (k === 'flow') return clamp(-(((b.tx - a.tx) * -p.tz + (b.tz - a.tz) * p.tx) / (b.s - a.s || 1)) * 9, -0.15, 0.15);
+    return (valueNoise(p.s * 0.017, 7.9) - 0.5) * (k === 'snow' || k === 'deepsnow' || k === 'icedown' ? 0.16 : k === 'climb' ? 0.22 : 0.30);
+  });
+  // On snow spinning wheels slide down any slope, so the way is nearly level there.
+  const level = soft(cross, 3);
+  st.forEach((p, i) => { p.cb = fixed[i] ? 0 : level[i] * ends(p.s, 40) * (1 - 0.88 * smooth(SNOW_LINE - 60, SNOW_LINE + 5, p.y)); });
+
+  // Width: one truck wide, with a passing place at every start of a stretch and now and then in between
+  const wide = st.map((p, i) => {
+    if (p.s < 60 || p.s > s - 60) return CAMP_W;
+    const q = sections.find((v) => p.s < v.to) ?? sections[sections.length - 1], v = p.s - q.from, n = Math.max(1, Math.round((q.to - q.from) / PASS_EVERY)), gap = (q.to - q.from) / n, near = Math.abs(v - Math.round(v / gap) * gap);
+    const own = widthOf[kinds[i]] + (valueNoise(p.s * 0.035, 1.2) - 0.5) * 0.3;
+    return own + (Math.max(own, PASS_W) - own) * (1 - smooth(9, 21, near));
+  });
+  soft(wide, 1).forEach((w, i) => { st[i].hw = w; });
   return { st, length: s, sections };
 }
 
@@ -161,7 +227,8 @@ class Heights {
 
 // --- the course as a theme of the open world ------------------------------------------------------------------------------
 
-export interface TrailFix { s: number; lat: number; d: number }
+/** `d` distance to the middle of the way, `lat` the same with a sign, `hw` half width of the way there */
+export interface TrailFix { s: number; lat: number; d: number; hw: number }
 
 interface Pool { x: number; z: number; r: number; level: number; depth: number; tx: number; tz: number; long: number }
 
@@ -199,20 +266,22 @@ export class ForestTrail implements WorldTheme {
 
     this.outer = new Heights(-8000, -9300, 64, 251, land);
     // Fine heights around the course; the hillside leans gently towards it, wider where water has to lie level.
-    const n = 460, cell = 12, x0 = -2800, z0 = -4100, near = new Float32Array(n * n).fill(1e9), ny = new Float32Array(n * n), wide = new Float32Array(n * n);
-    for (const p of st) {
-      const k = this.sectionAt(p.s).kind, w = k === 'swamp' ? 62 : k === 'ford' ? 58 : p.s < 90 || p.s > length - 60 ? 70 : 0, R = 9;
+    const n = 460, cell = 12, x0 = -2800, z0 = -4100, near = new Float32Array(n * n).fill(1e9), ny = new Float32Array(n * n), wide = new Float32Array(n * n), who = new Int32Array(n * n);
+    for (const [si, p] of st.entries()) {
+      const k = this.sectionAt(p.s).kind, w = k === 'swamp' ? 62 : k === 'ford' ? 58 : p.s < 90 || p.s > length - 60 ? 70 : k === 'side' ? 20 : 0, R = 9;
       const ci = Math.round((p.x - x0) / cell), cj = Math.round((p.z - z0) / cell);
       for (let j = Math.max(0, cj - R); j <= Math.min(n - 1, cj + R); j++) for (let i = Math.max(0, ci - R); i <= Math.min(n - 1, ci + R); i++) {
         const d = Math.hypot(x0 + i * cell - p.x, z0 + j * cell - p.z), o = j * n + i;
-        if (d < near[o]) { near[o] = d; ny[o] = p.y; wide[o] = w; }
+        if (d < near[o]) { near[o] = d; ny[o] = p.y; wide[o] = w; who[o] = si; }
       }
     }
     this.inner = new Heights(x0, z0, cell, n, (x, z) => {
       const o = Math.round((z - z0) / cell) * n + Math.round((x - x0) / cell), h = land(x, z);
       if (near[o] > 108) return h;
-      const diff = Math.abs(h - ny[o]), flat = Math.max(HALF_W + 7, wide[o]);
-      return ny[o] + (h - ny[o]) * smooth(flat, Math.min(107, flat + 14 + diff * 2.2), near[o]);
+      // Beside a leaning way the hill goes on in the same direction, a little steeper.
+      const p = st[who[o]], lat = clamp((z - p.z) * p.tx - (x - p.x) * p.tz, -30, 30), own = ny[o] + p.cb * (lat + 0.35 * Math.sign(lat) * Math.max(0, Math.abs(lat) - p.hw - 2));
+      const diff = Math.abs(h - own), flat = Math.max(p.hw + 7, wide[o]);
+      return own + (h - own) * smooth(flat, Math.min(107, flat + 14 + diff * 2.2), near[o]);
     });
     this.dem = { minX: -8000, maxX: 8000, minZ: -9300, maxZ: 6700, nx: 251, nz: 251, heights: Array.from(this.outer.v) };
 
@@ -240,6 +309,14 @@ export class ForestTrail implements WorldTheme {
     return { x: p.x + (q.x - p.x) * t - p.tz * lat, z: p.z + (q.z - p.z) * t + p.tx * lat, y: p.y + (q.y - p.y) * t, heading: Math.atan2(p.tx, p.tz) };
   }
 
+  /** Half width of the way at `s` */
+  widthAt(s: number): number {
+    const S = this.st;
+    let a = 0, b = S.length - 1;
+    while (b - a > 1) { const m = (a + b) >> 1; if (S[m].s <= s) a = m; else b = m; }
+    return S[a].hw + (S[b].hw - S[a].hw) * clamp((s - S[a].s) / (S[b].s - S[a].s || 1), 0, 1);
+  }
+
   /** Where on the course a point lies; null further than about 20 m from it. */
   fix(x: number, z: number): TrailFix | null {
     const l = this.grid.get((Math.floor(x / 32) + 512) * 1024 + Math.floor(z / 32) + 512);
@@ -253,7 +330,7 @@ export class ForestTrail implements WorldTheme {
       const a = S[i], b = S[i + 1];
       if (!a || !b) continue;
       const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz, t = clamp(((x - a.x) * dx + (z - a.z) * dz) / L, 0, 1), ex = x - a.x - dx * t, ez = z - a.z - dz * t, d = Math.hypot(ex, ez);
-      if (!out || d < out.d) out = { s: a.s + (b.s - a.s) * t, d, lat: ((z - a.z) * dx - (x - a.x) * dz) / Math.sqrt(L) };
+      if (!out || d < out.d) out = { s: a.s + (b.s - a.s) * t, d, hw: a.hw + (b.hw - a.hw) * t, lat: ((z - a.z) * dx - (x - a.x) * dz) / Math.sqrt(L) };
     }
     return out;
   }
@@ -264,7 +341,7 @@ export class ForestTrail implements WorldTheme {
       if (q.kind === 'ford') {
         // A brook widened by the wheels, straight across the way
         const p = this.pointAt(mid), tx = Math.sin(p.heading), tz = Math.cos(p.heading);
-        this.pools.push({ x: p.x, z: p.z, r: 11, level: p.y - 0.12, depth: 0.62, tx: -tz, tz: tx, long: 5 });
+        this.pools.push({ x: p.x, z: p.z, r: 11, level: p.y - 0.12, depth: 0.48, tx: -tz, tz: tx, long: 5 });
       } else if (q.kind === 'swamp') {
         for (const [f, lat, r, depth] of [[0.14, 1.5, 11, 0.5], [0.34, -2.5, 14, 0.68], [0.55, 2, 13, 0.8], [0.78, -1, 16, 0.62]]) {
           const p = this.pointAt(q.from + len * f, lat);
@@ -279,7 +356,7 @@ export class ForestTrail implements WorldTheme {
   private layTrees(): void {
     const put = (s: number, lat: number, i: number) => {
       const p = this.pointAt(s, lat), f = this.fix(p.x, p.z);
-      if (f && f.d < HALF_W + 2.6) return;
+      if (f && f.d < f.hw + 1.9) return;
       if (this.pools.some((o) => this.inPool(o, p.x, p.z) > -0.1) || this.campGap(p.x, p.z) < 0) return;
       this.edgeTrees.push([p.x, p.z, hash(i, 5) * 6.28, 0.72 + hash(i, 6) * 0.6]);
     };
@@ -287,7 +364,8 @@ export class ForestTrail implements WorldTheme {
     for (let s = 30; s < this.length - 25; s += 5.5) for (const side of [-1, 1]) {
       i++;
       if (hash(i, 1) < 0.24) continue;
-      put(s + hash(i, 2) * 4, side * (HALF_W + 3 + hash(i, 3) ** 1.6 * 13), i);
+      const along = s + hash(i, 2) * 4;
+      put(along, side * (this.widthAt(along) + 2.1 + hash(i, 3) ** 1.6 * 13), i);
       const t = this.edgeTrees[this.edgeTrees.length - 1], k = this.sectionAt(s);
       // Trees a winch cable can reach, closer together where people get stuck
       if (t && s > anchor && k.level >= 2) {
@@ -310,7 +388,7 @@ export class ForestTrail implements WorldTheme {
 
   /** Strength of the current stretch here: fades in along the way and out beside the track */
   private strength(q: TrailSection, f: TrailFix, wide = 0.6): number {
-    return smooth(q.from, q.from + 14, f.s) * (1 - smooth(q.to - 14, q.to, f.s)) * (1 - smooth(HALF_W + wide, HALF_W + wide + 1.8, f.d));
+    return smooth(q.from, q.from + 14, f.s) * (1 - smooth(q.to - 14, q.to, f.s)) * (1 - smooth(f.hw + wide, f.hw + wide + 1.8, f.d));
   }
 
   private snowAt(x: number, z: number, y: number): number {
@@ -326,8 +404,8 @@ export class ForestTrail implements WorldTheme {
     const camp = 1 - smooth(-14, 4, this.campGap(x, z));
     b.dirt += camp * 1.2; b.mud *= 1 - camp; b.wet *= 1 - camp;
     const f = this.fix(x, z);
-    if (f && f.d < HALF_W + 5) {
-      const on = 1 - smooth(HALF_W - 0.5, HALF_W + 3.5, f.d);
+    if (f && f.d < f.hw + 5) {
+      const on = 1 - smooth(f.hw - 0.3, f.hw + 1.7, f.d);
       b.dirt += on * 1.3; b.grass *= 1 - on * 0.85; b.litter *= 1 - on * 0.75; b.mud *= 1 - on; b.wet *= 1 - on;
       const q = this.sectionAt(f.s), k = this.strength(q, f, 1.2);
       if (k > 0) {
@@ -354,13 +432,15 @@ export class ForestTrail implements WorldTheme {
     const f = this.fix(x, z);
     // Never quite zero on the way: a road without any dirt counts as tarmac.
     o.dirtRoad *= 0.06 + 0.94 * (1 - smooth(0.05, 0.5, o.snow)) * (1 - smooth(0.4, 1.2, o.mud));
-    if (f && f.d < HALF_W + 4) {
+    if (f && f.d < f.hw + 4) {
       const q = this.sectionAt(f.s), k = this.strength(q, f), v = f.s - q.from;
       if (k > 0) o.height += k * this.feature(q, f, v, x, z, o);
       // Earlier wheels have packed the snow on the way; beside it the truck sinks to the axles.
       if (o.snow > 0.2) {
-        const packed = 1 - smooth(HALF_W - 0.4, HALF_W + 1.4, f.d), P = this.packing;
+        const packed = 1 - smooth(f.hw + 0.3, f.hw + 1.5, f.d), P = this.packing;
         const share = q.kind === 'deepsnow' ? P.pass + (P.drift - P.pass) * smooth(0.55, 0.8, valueNoise(x * 0.055 + 2, z * 0.055)) * smooth(60, 160, v) : P.way;
+        // The trodden way lies lower than the snow around it, so its edges guide the wheels.
+        o.height += 0.2 * Math.min(1, o.snow) * smooth(f.hw - 0.15, f.hw + 0.7, f.d) * (1 - smooth(f.hw + 1.6, f.hw + 4, f.d));
         o.dirt = Math.max(o.dirt, (o.snow * (1 - share) * packed) / share);
       }
     }
@@ -385,15 +465,15 @@ export class ForestTrail implements WorldTheme {
         return top * smooth(12, 22, c) * (1 - smooth(27, 42, c));
       }
       case 'ruts': {
-        const w = Math.sin(v * 0.045) * 0.7;
+        const w = Math.sin(v * 0.045) * Math.max(0.2, f.hw - 1.2) * 0.9;
         return -0.20 * (bell(lat - 0.83 - w, 0.26) + bell(lat + 0.83 - w, 0.26)) * (0.6 + 0.4 * valueNoise(v * 0.08, 1.7)) + 0.07 * bell(lat - w, 0.4);
       }
       case 'mud': return -0.10 * smooth(0.35, 0.7, valueNoise(f.s * 0.045, 3.3)) - 0.10 * (bell(lat - 0.85, 0.3) + bell(lat + 0.85, 0.3)) * valueNoise(f.s * 0.06, 8.8);
       case 'swamp': return (valueNoise(x * 0.4, z * 0.4) - 0.6) * 0.42;
       case 'climb': {
         // Rain has cut gullies that wander across the way
-        const g = Math.sin(v * 0.06) * 1.9;
-        return -0.24 * bell(lat - g, 0.42) - 0.13 * bell(lat - Math.sin(v * 0.043 + 2) * 2.3, 0.35) + (valueNoise(x * 0.9, z * 0.9) - 0.5) * 0.12;
+        const g = Math.sin(v * 0.06) * (f.hw - 0.4);
+        return -0.24 * bell(lat - g, 0.42) - 0.13 * bell(lat - Math.sin(v * 0.043 + 2) * (f.hw - 0.1), 0.35) + (valueNoise(x * 0.9, z * 0.9) - 0.5) * 0.12;
       }
       case 'twist': {
         const i = Math.floor(v / 5.2), side = i & 1 ? 1 : -1;
@@ -436,14 +516,15 @@ export class ForestTrail implements WorldTheme {
 
   /** Map data in the form the open world reads */
   mapData(): KonyaaltiMapJson {
-    const route: number[] = [], w: number[] = [];
-    for (let i = 0; i < this.st.length; i += 2) { const p = this.st[i]; route.push(p.x, p.y, p.z); w.push(HALF_W); }
+    const route: number[] = [], w: number[] = [], c: number[] = [];
+    for (let i = 0; i < this.st.length; i += 2) { const p = this.st[i]; route.push(p.x, p.y, p.z); w.push(p.hw); c.push(p.cb); }
     const last = this.st[this.st.length - 1];
     route.push(last.x + last.tx * 3, last.y, last.z + last.tz * 3);
-    w.push(HALF_W);
+    w.push(last.hw);
+    c.push(0);
     return {
       meta: { title: 'Orman Parkuru', source: '', originLat: 0, originLon: 0, totalKm: this.length / 1000, roadCount: 1, routeVerts: w.length, generatedAt: '' },
-      dem: this.dem, route, routeW: w, roads: [],
+      dem: this.dem, route, routeW: w, routeC: c, roads: [],
       checkpoints: this.sections.map((q, i) => {
         const p = this.pointAt(i === 0 ? 4 : q.from + 3);
         return { id: i === 0 ? 'kamp' : q.id, nameTr: q.name, x: p.x, y: p.y, z: p.z, headingRad: p.heading, distKm: q.from / 1000, altM: Math.round(p.y) };
@@ -482,9 +563,9 @@ export class ForestTrail implements WorldTheme {
     // Marker poles, red and white, alternating sides; above the snow line they are the only sign of the way.
     const pole = mergeGeometries([0, 1, 2, 3].map((k) => tint(new THREE.CylinderGeometry(0.035, 0.035, 0.42, 6).translate(0, 0.21 + k * 0.42, 0), k & 1 ? 0xf2f2ee : 0xc8261d)), false)!, spots: THREE.Matrix4[] = [];
     for (let s = 24, i = 0; s < this.length; s += 26, i++) {
-      const p = this.pointAt(s, (i & 1 ? 1 : -1) * (HALF_W + 1.1));
+      const p = this.pointAt(s, (i & 1 ? 1 : -1) * (this.widthAt(s) + 0.8));
       const f = this.fix(p.x, p.z);
-      if (f && f.d < HALF_W + 0.8) continue;
+      if (f && f.d < f.hw + 0.5) continue;
       spots.push(new THREE.Matrix4().makeRotationY(i).setPosition(p.x, top(p.x, p.z) - 0.05, p.z));
     }
     const poles = new THREE.InstancedMesh(pole, paint, spots.length);
@@ -497,9 +578,9 @@ export class ForestTrail implements WorldTheme {
     // Logs across the way, half sunk into the ground
     const trunks: THREE.BufferGeometry[] = [];
     this.logs.forEach((s, i) => {
-      const p = this.pointAt(s), y = p.y, bark = new THREE.CylinderGeometry(0.24, 0.27, 8.4, 9).rotateZ(Math.PI / 2).rotateY(p.heading).translate(p.x, y - 0.055, p.z);
+      const p = this.pointAt(s), y = p.y, half = this.widthAt(s) + 1.3, bark = new THREE.CylinderGeometry(0.24, 0.27, half * 2, 9).rotateZ(Math.PI / 2).rotateY(p.heading).translate(p.x, y - 0.055, p.z);
       trunks.push(tint(bark, i & 1 ? 0x5b4533 : 0x6a523c));
-      for (const e of [-1, 1]) trunks.push(tint(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 9).rotateZ(Math.PI / 2).translate(e * 4.21, 0, 0).rotateY(p.heading).translate(p.x, y - 0.055, p.z), 0xb79a6c));
+      for (const e of [-1, 1]) trunks.push(tint(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 9).rotateZ(Math.PI / 2).translate(e * (half + 0.01), 0, 0).rotateY(p.heading).translate(p.x, y - 0.055, p.z), 0xb79a6c));
     });
     if (trunks.length) add(trunks, paint, 'TrailLogs');
 
@@ -515,7 +596,7 @@ export class ForestTrail implements WorldTheme {
     solid: (x: number, z: number, h: number, r: number, hx?: number, hz?: number, yaw?: number) => void, top: (x: number, z: number) => number, paint: THREE.Material, cloth: THREE.Material, textures: THREE.Texture[], mats: THREE.Material[]): void {
     const wood: THREE.BufferGeometry[] = [], cloths: THREE.BufferGeometry[] = [];
     const arch = (s: number, text: string, sub: string, color: string) => {
-      const p = this.pointAt(s), H = 5.2, W = HALF_W + 1.5, rx = -Math.cos(p.heading), rz = Math.sin(p.heading);
+      const p = this.pointAt(s), H = 5.2, W = this.widthAt(s) + 1.5, rx = -Math.cos(p.heading), rz = Math.sin(p.heading);
       for (const e of [-1, 1]) {
         const x = p.x + rx * W * e, z = p.z + rz * W * e;
         wood.push(tint(new THREE.CylinderGeometry(0.17, 0.2, H + 1, 9).translate(x, top(x, z) + H / 2 - 0.4, z), 0x6d5138));

@@ -20,7 +20,7 @@ export class TrailRun {
   private readonly root: HTMLDivElement;
   private readonly el: Record<'name' | 'level' | 'tip' | 'time' | 'best' | 'bar' | 'rivals', HTMLElement>;
 
-  constructor(private readonly trail: ForestTrail, private readonly say: (msg: string, level: 'warn' | 'danger' | 'success', ms: number) => void) {
+  constructor(readonly trail: ForestTrail, private readonly say: (msg: string, level: 'warn' | 'danger' | 'success', ms: number) => void) {
     this.gates = [...trail.sections.slice(1).map((q) => q.from), trail.length - 12];
     this.root = document.createElement('div');
     this.root.className = 'trail-panel hidden';
@@ -41,7 +41,7 @@ export class TrailRun {
     this.missed = 0;
   }
 
-  private key(vehicle: string): string { return `offroad.trail.v1.${vehicle}`; }
+  private key(vehicle: string): string { return `offroad.trail.v2.${vehicle}`; }
   private best(vehicle: string): { total: number; splits: number[] } | null {
     try { const b = JSON.parse(localStorage.getItem(this.key(vehicle)) ?? 'null'); return b && Number.isFinite(b.total) && Array.isArray(b.splits) ? b : null; } catch { return null; }
   }

@@ -41,6 +41,8 @@ export interface KonyaaltiMapJson {
   };
   route: number[];
   routeW?: number[];
+  /** Cross-slope per route vertex: rise per metre towards the right-hand normal (-tz, tx); 0 = level */
+  routeC?: number[];
   roads: Array<{ c: number; w: number; ow?: 1; name?: string; pts: number[] }>;
   buildings?: number[];
   waterways?: Array<{ w: number; pts: number[] }>;
@@ -79,6 +81,9 @@ interface RoadSegment {
   kb: number;
   hwA: number;
   hwB: number;
+  /** Cross-slope at both ends */
+  cbA: number;
+  cbB: number;
   /** Order of registration; a lower number is the more important road */
   road: number;
   /** Arc length at the start (m) */
@@ -101,6 +106,8 @@ interface PolyVertex {
   y: number;
   z: number;
   hw: number;
+  /** Cross-slope, see routeC */
+  cb?: number;
   v: number; // cumulative arc-length (m) for continuous UV
   under?: number; // 0..1, how far this point lies beneath a more important road
   /** Miter vectors towards the previous and the next piece (see setMiters); `sharp` = corner bevelled in two steps */
@@ -266,6 +273,7 @@ function lerpVert(a: PolyVertex, b: PolyVertex, t: number): PolyVertex {
     y: a.y + (b.y - a.y) * t,
     z: a.z + (b.z - a.z) * t,
     hw: a.hw + (b.hw - a.hw) * t,
+    cb: (a.cb ?? 0) + ((b.cb ?? 0) - (a.cb ?? 0)) * t,
     v: a.v + (b.v - a.v) * t,
     under: Math.max(a.under ?? 0, b.under ?? 0),
     ln: t < 0.5 ? a.ln : b.ln,
@@ -521,6 +529,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   private readonly demHeights: Float32Array;
   private readonly routePts: Float32Array;
   private readonly routeW: Float32Array;
+  private readonly routeC: number[] | undefined;
   private readonly navRoads: MapRoadPolyline[] = [];
   private readonly navCheckpoints: MapNavCheckpoint[] = [];
   private readonly coastline: number[][];
@@ -586,6 +595,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   private _roadSurf: SurfaceType = 'asphalt';
   private _roadTx = 0;
   private _roadTy = 0;
+  private _roadCb = 0;
   private _roadTz = 1;
   private _minRoadDist = Infinity;
   private _minRoadHalfW = 4.0;
@@ -600,6 +610,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.demHeights = Float32Array.from(data.dem.heights);
     this.routePts = Float32Array.from(data.route);
     const rvCount = Math.floor(this.routePts.length / 3);
+    this.routeC = data.routeC;
     this.routeW = new Float32Array(rvCount);
     for (let i = 0; i < rvCount; i++) {
       this.routeW[i] = data.routeW && Number.isFinite(data.routeW[i]) ? data.routeW[i] : 3.6;
@@ -1245,7 +1256,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
         const prev = raw[raw.length - 1];
         vDist += Math.hypot(x - prev.x, z - prev.z);
       }
-      raw.push({ x, y, z, hw, v: vDist, ln: this.routeLn[i] || 2 });
+      raw.push({ x, y, z, hw, cb: this.routeC?.[i] ?? 0, v: vDist, ln: this.routeLn[i] || 2 });
     }
     // The survey starts exactly at the first spawn point; add a run-up so the truck does not start on the edge.
     if (n > 1) {
@@ -1303,6 +1314,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
           y: a.y * h0 + b.y * h2 + (T[i].y * h1 + T[i + 1].y * h3) * m,
           z: a.z * h0 + b.z * h2 + (T[i].z * h1 + T[i + 1].z * h3) * m,
           hw: a.hw + (b.hw - a.hw) * t,
+          cb: (a.cb ?? 0) + ((b.cb ?? 0) - (a.cb ?? 0)) * t,
           ln: a.ln,
           v: 0
         });
@@ -1445,6 +1457,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
         kb: slant(b.inX, b.inZ),
         hwA: a.hw,
         hwB: b.hw,
+        cbA: a.cb ?? 0,
+        cbB: b.cb ?? 0,
         road,
         v: a.v
       });
@@ -1655,7 +1669,9 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       const px = s.ax + s.dx * t;
       const pz = s.az + s.dz * t;
       const d = Math.hypot(x - px, z - pz);
-      const py = s.ay + (s.by - s.ay) * t;
+      const lat = ((z - s.az) * s.dx - (x - s.ax) * s.dz) / s.len;
+      const bank = (s.cbA + (s.cbB - s.cbA) * t) * clamp(lat, -s.halfWidth - 9, s.halfWidth + 9);
+      const py = s.ay + (s.by - s.ay) * t + bank;
       const elevDiff = Math.abs(py - demY);
       // Cuttings and embankments get wider with their height instead of ending in a cliff at the kerb.
       const rShoulder = clamp(elevDiff * 1.35, Math.min(8.5, 1.65 * s.halfWidth), 13.5);
@@ -1675,11 +1691,11 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
 
       // Position on the drawn ribbon: `u` runs 0..1 from one slanted cross-section to the next. Only the piece that
       // really contains the point counts, so a road has one smooth height instead of an average of neighbouring pieces.
-      const along = tRaw * s.len, lat = ((z - s.az) * s.dx - (x - s.ax) * s.dz) / s.len, side = Math.abs(lat);
+      const along = tRaw * s.len, side = Math.abs(lat);
       const span = s.len + (s.ka - s.kb) * lat, u = (along + s.ka * lat) / span;
       const within = span > s.len * 0.05 && u >= -1e-6 && u <= 1.000001;
       const hw = within ? s.hwA + (s.hwB - s.hwA) * u : s.halfWidth;
-      const uy = within ? s.ay + (s.by - s.ay) * u : py;
+      const uy = within ? s.ay + (s.by - s.ay) * u + (s.cbA + (s.cbB - s.cbA) * u) * lat : py;
       if (within && side < edgeD) { edgeD = side; edgeY = uy; }
 
       if ((within ? side : d) <= hw && !pastEnd) {
@@ -1715,6 +1731,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       this._roadTx = bestOnSeg.dx * invL;
       this._roadTy = (bestOnSeg.by - bestOnSeg.ay) * invL;
       this._roadTz = bestOnSeg.dz * invL;
+      this._roadCb = (bestOnSeg.cbA + bestOnSeg.cbB) / 2;
       // Weighted over every deck covering this point, so crossing from one road to the next is continuous.
       const exactRoadY = deckY / deckW;
       this._blendedY = exactRoadY;
@@ -1910,8 +1927,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       const tx = this._roadTx;
       const ty = this._roadTy;
       const tz = this._roadTz;
-      const inv = 1 / Math.hypot(ty, 1);
-      targetNormal.set(-tx * ty * inv, inv, -tz * ty * inv);
+      const cb = this._roadCb, inv = 1 / Math.hypot(ty, 1, cb);
+      targetNormal.set((-tx * ty + tz * cb) * inv, inv, (-tz * ty - tx * cb) * inv);
     } else {
       // Smooth central finite differences for off-road & shoulder transitions
       const eps = 0.45;
@@ -2372,11 +2389,11 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
 
     const station = (p: PolyVertex, mx: number, mz: number, slope: number, tx: number, tz: number, join: boolean): void => {
       const base = pos.length / 3, l = Math.hypot(mx, mz) || 1, sx = (mx / l) * SKIRT_W, sz = (mz / l) * SKIRT_W;
-      const inv = 1 / Math.hypot(slope, 1);
+      const cb = p.cb ?? 0, inv = 1 / Math.hypot(slope, 1, cb);
       let lY = 0, rY = 0;
       const put = (x: number, y: number, z: number, lat: number, mark: number) => {
         pos.push(x, y, z);
-        nrm.push(-tx * slope * inv, inv, -tz * slope * inv);
+        nrm.push((-tx * slope + tz * cb) * inv, inv, (-tz * slope - tx * cb) * inv);
         // World-aligned stones; the offset keeps the numbers small without moving the pattern.
         uvs.push(x / ASPHALT_TILE, z / ASPHALT_TILE);
         b.lane.push(lat, p.hw, lanes, mark + kerbed);
@@ -2387,7 +2404,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       const inside = p.under && this.insideMajor(p.x, p.z, road) > 0 ? 0 : 1;
       const open = (s: number): number => (lanes !== 0 && this.otherDeck(p.x + mx * (p.hw + 0.9) * s, p.z + mz * (p.hw + 0.9) * s, road, p.v) ? 0 : inside);
       const deck = (k: number): number => {
-        if (!p.under) return p.y + yLift;
+        if (!p.under) return p.y + yLift + cb * p.hw * k;
         // On a junction the deck follows the shared surface, and ducks under the major road once it is inside of it.
         const x = p.x + mx * p.hw * k, z = p.z + mz * p.hw * k, depth = this.insideMajor(x, z, road);
         const y = this.evalHeightAndSurface(x, z).height + yLift;

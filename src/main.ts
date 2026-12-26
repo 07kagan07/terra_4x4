@@ -1182,7 +1182,7 @@ class OffroadProvingGroundApp {
         break;
       }
     }
-    if (!occupied) return;
+    if (!occupied || this.queueOnTrail(8 * Math.max(1, slot))) return;
     this._fwd.set(0, 0, 1).applyQuaternion(this.physics.quaternion);
     const heading = Math.atan2(this._fwd.x, this._fwd.z);
     const rightX = Math.cos(heading);
@@ -1197,6 +1197,18 @@ class OffroadProvingGroundApp {
     this.camVertOffsetSmooth = this.interpPos.y;
   }
 
+  /** The forest course is one truck wide: others line up along the way instead of beside it. False where there is room. */
+  private queueOnTrail(ahead: number, x = this.physics.position.x, z = this.physics.position.z): boolean {
+    const trail = this.activeMapId === 'orman_parkuru' ? this.trailRun?.trail : null, f = trail?.fix(x, z);
+    if (!trail || !f || f.d > 8 || f.s < 60) return false;
+    const p = trail.pointAt(Math.min(trail.length, Math.max(0, f.s + ahead)));
+    this.physics.resetAt(p.x, p.z, p.heading, this.world);
+    this.syncInterpToCurrent();
+    this.chaseHeadingSmooth = p.heading;
+    this.camVertOffsetSmooth = this.interpPos.y;
+    return true;
+  }
+
   private teleportToPeer(peerId: string): void {
     const info = this.remotePlayers.getPeerPosition(peerId);
     if (!info) {
@@ -1207,11 +1219,13 @@ class OffroadProvingGroundApp {
     const rightZ = -Math.sin(info.headingRad);
     const tx = info.x + rightX * 3.8;
     const tz = info.z + rightZ * 3.8;
-    this.physics.resetAt(tx, tz, info.headingRad, this.world);
+    if (!this.queueOnTrail(-7.5, info.x, info.z)) {
+      this.physics.resetAt(tx, tz, info.headingRad, this.world);
+      this.chaseHeadingSmooth = info.headingRad;
+    }
     this.syncInterpToCurrent();
-    const gY = this.world.sampleGround(tx, tz).height;
+    const gY = this.world.sampleGround(this.physics.position.x, this.physics.position.z).height;
     this.syncVisualWithPose(false, false, gY);
-    this.chaseHeadingSmooth = info.headingRad;
     this.camVertOffsetSmooth = this.interpPos.y;
     this.updateCamera(0);
     this.audio.playMechanicalClunk(210);
