@@ -136,6 +136,8 @@ export class VehiclePhysics {
   rearDiffLock = false;
   frontDiffLock = false;
   hdcEnabled = false;
+  /** Driver's switch; a change of vehicle or a reset leaves it as it was. */
+  tractionControl = true;
   manualTrans = false;
   tirePsi = 32; // 8..40 PSI
 
@@ -186,7 +188,7 @@ export class VehiclePhysics {
     omega: new Float64Array(4), react: new Float64Array(4), slope: new Float64Array(4), brake: new Float64Array(4)
   };
   private readonly request: DriveRequest = {
-    throttle: 0, brake: 0, handbrake: false, mode: '4H', manual: false, rearLock: false, frontLock: false, flooded: false,
+    throttle: 0, brake: 0, handbrake: false, mode: '4H', manual: false, rearLock: false, frontLock: false, traction: true, flooded: false,
     forwardSpeed: 0, effRadius: 0.4, steerAbs: 0, massKg: 2000
   };
   private readonly carcass: CarcassParams = {
@@ -1011,6 +1013,7 @@ export class VehiclePhysics {
     req.manual = this.manualTrans;
     req.rearLock = this.rearDiffLock;
     req.frontLock = this.frontDiffLock;
+    req.traction = this.tractionControl;
     req.flooded = this.engineFlooded;
     req.forwardSpeed = this.forwardSpeedMs;
     req.effRadius = sumEffR * 0.25;

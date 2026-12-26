@@ -658,6 +658,11 @@ body:has(#touch-controls:not(.hidden)) .hud kbd { display: none; }
 .ctl.winch.active { background: rgba(34, 197, 94, 0.28); border-color: var(--ok); }
 .ctl.winch.active .ic, .ctl.winch.active small { color: #bbf7d0; }
 
+#btn-tcs { --slash: none; }
+#btn-tcs.off { --slash: inline; background: rgba(239, 68, 68, 0.22); }
+#btn-tcs.off .ic, #btn-tcs.off small { color: #fca5a5; }
+.slash { display: var(--slash, none); }
+
 /* Plain buttons of the settings, room and chat panels */
 .dt-btn {
   background: rgba(255, 255, 255, 0.06);
@@ -1996,7 +2001,7 @@ input[type="text"]:focus {
   .hud .hud-drivetrain > .dt-group { grid-column: 1; }
   .hud .hud-drivetrain > .dt-group:last-child { grid-column: 2; grid-row: 1 / span 2; }
   .hud .hud-drivetrain .dt-toggles { grid-template-columns: 1fr; gap: 3px; }
-  .hud .hud-drivetrain .ctl { min-height: 38px; }
+  .hud .hud-drivetrain .ctl { min-height: 33px; padding-block: 1px; }
   .hud[data-level='min'] .hud-drivetrain, .hud[data-level='off'] .hud-drivetrain { display: none; }
   body:has(.radio-set:not(.hidden)) .hud-drivetrain { right: 192px; }
   .trail-panel { bottom: auto; top: 8px; left: 122px; }
@@ -2043,7 +2048,7 @@ input[type="text"]:focus {
       bottom: 12px;
       left: 50%;
       transform: translateX(-50%);
-      width: 836px;
+      width: 878px;
       height: 64px;
       padding: 0 14px;
       display: grid;
@@ -2129,6 +2134,7 @@ input[type="text"]:focus {
     & .hud-lamps span:not(.on) { display: none; }
     /* The lit switches already say these */
     &[data-level='full'] .hud-lamps span:is(:nth-child(-n + 3), :nth-child(5)) { display: none; }
+    &[data-level='full']:has(#btn-tcs.off) .hud-lamps span:nth-child(9) { display: none; }
 
     & .hud-chip, & .hud-icon-btn { border-color: transparent; background: rgba(13, 15, 18, 0.6); }
     & .hud-top-right { gap: 0; padding: 2px; border-radius: 11px; background: rgba(13, 15, 18, 0.6); }
@@ -2139,7 +2145,7 @@ input[type="text"]:focus {
 }
 
 /* Not wide enough for the map, the bar and the radio side by side */
-@media (min-width: 1000px) and (max-width: 1290px) and (min-height: 521px) {
+@media (min-width: 1000px) and (max-width: 1330px) and (min-height: 521px) {
   body:not(:has(#touch-controls:not(.hidden))) {
     & .gps-panel, & .radio-set { bottom: 88px; }
     & .trail-panel { bottom: 294px; }

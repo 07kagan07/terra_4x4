@@ -36,6 +36,7 @@ export interface HudCallbacks {
   onToggleRearLock: () => void;
   onToggleFrontLock: () => void;
   onToggleHdc: () => void;
+  onToggleTcs: () => void;
   onWinchClick: () => void;
   onWinchSelectHook: (hook: HookEnd) => void;
   onWinchSelectInitMode: (mode: WinchMode) => void;
@@ -449,6 +450,7 @@ export class OffroadHud {
 
     document.getElementById('btn-rear-lock')?.addEventListener('click', () => this.cb.onToggleRearLock());
     document.getElementById('btn-front-lock')?.addEventListener('click', () => this.cb.onToggleFrontLock());
+    document.getElementById('btn-tcs')?.addEventListener('click', () => this.cb.onToggleTcs());
     document.getElementById('btn-hdc')?.addEventListener('click', () => this.cb.onToggleHdc());
     document.getElementById('btn-winch')?.addEventListener('click', () => this.cb.onWinchClick());
 
@@ -957,6 +959,12 @@ export class OffroadHud {
     this.setCtl('btn-rear-lock', phys.rearDiffLock, phys.rearDiffLock ? 'Kilitli' : 'Serbest');
     this.setCtl('btn-front-lock', phys.frontDiffLock, phys.frontDiffLock ? 'Kilitli' : 'Serbest');
     this.setCtl('btn-hdc', phys.hdcEnabled, phys.hdcEnabled ? 'Devrede' : 'Kapalı');
+    // On is the normal state, so only its absence is marked
+    const tcs = document.getElementById('btn-tcs');
+    this.setCtl('btn-tcs', false, phys.tractionControl ? 'Açık' : 'Kapalı');
+    tcs?.classList.toggle('off', !phys.tractionControl);
+    tcs?.setAttribute('aria-pressed', String(phys.tractionControl));
+    this.elLamps[8].textContent = phys.tractionControl ? 'TCS' : 'TCS KAPALI';
     this.setCtl('btn-winch', phys.winch.active, phys.winch.active ? (phys.winch.pulling ? 'Çekiyor' : 'Bağlı') : 'Bağla');
     if (btnTrans) btnTrans.textContent = phys.manualTrans ? 'MANUEL' : 'AUTO';
   }
@@ -1145,7 +1153,7 @@ export class OffroadHud {
     this.setLamp(4, lightsOn);
     this.setLamp(5, phys.absActive);
     this.setLamp(6, phys.engineFlooded);
-    this.setLamp(8, phys.tractionControlActive);
+    this.setLamp(8, phys.tractionControlActive || !phys.tractionControl);
     this.setLamp(7, phys.coolantTempC > 112);
     const shown = Math.round(phys.coolantTempC);
     if (shown !== this.lastTemp) {

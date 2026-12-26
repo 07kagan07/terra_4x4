@@ -8,6 +8,7 @@ export interface InputCallbacks {
   onToggleRearLock: () => void;
   onToggleFrontLock: () => void;
   onToggleHdc: () => void;
+  onToggleTcs: () => void;
   onShiftUp: () => void;
   onShiftDown: () => void;
   onWinchAction: () => void;
@@ -162,6 +163,7 @@ export class InputManager {
           case 'KeyR': this.cb.onToggleRearLock(); break;
           case 'KeyF': this.cb.onToggleFrontLock(); break;
           case 'KeyH': this.cb.onToggleHdc(); break;
+          case 'KeyY': this.cb.onToggleTcs(); break;
           case 'KeyE': this.cb.onShiftUp(); break;
           case 'KeyQ': this.cb.onShiftDown(); break;
           case 'KeyV': this.cb.onWinchAction(); break;

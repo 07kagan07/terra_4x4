@@ -519,6 +519,7 @@ class OffroadProvingGroundApp {
       onToggleRearLock: () => this.handleRearLock(),
       onToggleFrontLock: () => this.handleFrontLock(),
       onToggleHdc: () => this.handleHdc(),
+      onToggleTcs: () => this.handleTcs(),
       onWinchClick: () => this.handleWinchAction(),
       onWinchSelectHook: (hook) => {
         this.winchSelectedHook = hook;
@@ -638,6 +639,10 @@ class OffroadProvingGroundApp {
       onToggleFrontLock: () => {
         if (this.isUiModalOpen()) return;
         this.handleFrontLock();
+      },
+      onToggleTcs: () => {
+        if (this.isUiModalOpen()) return;
+        this.handleTcs();
       },
       onToggleHdc: () => {
         if (this.isUiModalOpen()) return;
@@ -1104,6 +1109,13 @@ class OffroadProvingGroundApp {
     const on = this.physics.toggleFrontLock();
     this.hud.syncDrivetrainButtons(this.physics);
     this.hud.showAlert(on ? 'Ön Diferansiyel Kilitlendi' : 'Ön Diferansiyel Açıldı', on ? 'success' : 'warn', 1900);
+  }
+
+  private handleTcs(): void {
+    const on = (this.physics.tractionControl = !this.physics.tractionControl);
+    this.hud.syncDrivetrainButtons(this.physics);
+    this.audio.playMechanicalClunk(on ? 300 : 220);
+    this.hud.showAlert(on ? 'TCS açık: boşta dönen tekeri frenler' : 'TCS kapalı: tekerler serbest patinaj yapar', on ? 'success' : 'warn', 1900);
   }
 
   private handleHdc(): void {

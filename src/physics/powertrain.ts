@@ -21,6 +21,8 @@ export interface DriveRequest {
   manual: boolean;
   rearLock: boolean;
   frontLock: boolean;
+  /** The driver left the brake-based traction control on. */
+  traction: boolean;
   flooded: boolean;
   forwardSpeed: number;
   effRadius: number;
@@ -295,7 +297,7 @@ export class Powertrain {
     for (let a = 0; a < 4; a += 2) {
       const d = Math.abs(om[a]) - Math.abs(om[a + 1]);
       const thr = 1.8 + r.steerAbs * v * 0.5;
-      const on = s.hasEDL && f > 0 && r.throttle > 0.05 && !(a === 0 ? r.frontLock : r.rearLock);
+      const on = s.hasEDL && r.traction && f > 0 && r.throttle > 0.05 && !(a === 0 ? r.frontLock : r.rearLock);
       const t = on ? Math.min(850, Math.max(0, Math.abs(d) - thr) * 170) : 0;
       const ia = d > 0 ? a : a + 1, ib = d > 0 ? a + 1 : a;
       this.edl[ia] += (t - this.edl[ia]) * Math.min(1, dt * 4);
