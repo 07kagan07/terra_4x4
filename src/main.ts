@@ -11,6 +11,7 @@ import { KonyaaltiFeslikanWorld, KonyaaltiMapJson } from './world/konyaaltiMapWo
 import type { CityJson } from './world/cityPlan';
 import { ForestTrail } from './world/forestTrail';
 import { TrailRun } from './ui/trailRun';
+import { viewTarget } from './render/foliage';
 import type { GameWorld, MapId } from './world/worldTypes';
 import { GpsFriendMarker, GpsMiniMap } from './ui/gpsMiniMap';
 import { VEHICLE_SPECS, VehicleId, DriveMode } from './vehicles/specs';
@@ -2273,6 +2274,8 @@ class OffroadProvingGroundApp {
     );
     this.audio.updateWinchAudio(reelingDir, audioTension, timeScale);
     this.updateCamera(rawDt);
+    const camMode = CAMERA_MODES[this.camModeIdx];
+    viewTarget.value.set(this.interpPos.x, this.interpPos.y + 0.35, this.interpPos.z, this.garageOpen || (camMode !== 'cockpit' && camMode !== 'hood') ? 1 : 0);
     if (view === 'cockpit' && !this.garageOpen) {
       this.visual.cockpit?.update(this.physics, ctrl, 0.5 * (this.interpSteer[0] + this.interpSteer[1]), this.lightsOn, rawDt);
     }

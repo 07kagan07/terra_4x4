@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { weatherSurface } from '../render/atmosphere';
+import { seeThrough } from '../render/foliage';
 import { canvas, rnd } from './cityBuildings';
 
 /** Street furniture, trees and parked cars: small models drawn as instances, forward = +Z, standing on y = 0. */
@@ -212,6 +213,7 @@ export function createPropModels(): { models: Record<PropKind, PropModel>; time:
   leaf.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
   };
+  seeThrough(leaf);
   // Lamps: 1 red, 2 amber, 3 green, 4 street light. Both arms of a junction alternate by the direction they face.
   const lit = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 }));
   lit.customProgramCacheKey = () => 'city-lamps';

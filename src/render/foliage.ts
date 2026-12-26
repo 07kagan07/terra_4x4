@@ -100,6 +100,41 @@ function bakeImpostor(renderer: THREE.WebGLRenderer, trunk: THREE.BufferGeometry
   return rt.texture;
 }
 
+/** The truck as seen by the player: x, y, z and 1 while the camera is outside of it */
+export const viewTarget = { value: new THREE.Vector4(0, -1e5, 0, 0) };
+
+/** Branches and trunks between the camera and the truck dissolve, so nothing hides it. They still cast their shadow. */
+export function seeThrough<T extends THREE.Material>(mat: T): T {
+  const base = mat.onBeforeCompile, key = mat.customProgramCacheKey === THREE.Material.prototype.customProgramCacheKey ? 'plain' : mat.customProgramCacheKey();
+  mat.onBeforeCompile = (s, r) => {
+    base.call(mat, s, r);
+    s.uniforms.uViewTarget = viewTarget;
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSeeP;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        vSeeP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+        #else
+        vSeeP = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        #endif`);
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSeeP; uniform vec4 uViewTarget;')
+      .replace('#include <map_fragment>', `{
+          vec3 toP = vSeeP - cameraPosition, toT = uViewTarget.xyz - cameraPosition;
+          float seen = smoothstep(0.9, 1.5, length(toP));
+          float along = dot(toP, toT) / dot(toT, toT);
+          if (uViewTarget.w > 0.5 && along > 0.0 && along < 1.0) {
+            float wide = mix(1.3, 2.7, along);
+            seen = min(seen, max(smoothstep(wide * 0.7, wide, length(toP - toT * along)), smoothstep(0.85, 1.0, along)));
+          }
+          if (seen < 1.0 && seen <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+        }
+        #include <map_fragment>`);
+  };
+  mat.customProgramCacheKey = () => `see-${key}`;
+  return mat;
+}
+
 export function createPineAssets(renderer: THREE.WebGLRenderer, tex: FoliageTextures, slim = false, snowLine = 0): PineAssets {
   const { trunk, canopy } = buildPine(slim);
   const cards = [0, 1].map((k) => {
@@ -123,6 +158,8 @@ export function createPineAssets(renderer: THREE.WebGLRenderer, tex: FoliageText
     farMat: smoothFoliageNormals(new THREE.MeshStandardMaterial({ map: bakeImpostor(renderer, trunk, canopy, tex), alphaTest: 0.33, ...leafy }))
   };
   if (snowLine) for (const m of [pine.canopyMat, pine.farMat]) snowyFoliage(m, snowLine);
+  seeThrough(pine.trunkMat);
+  seeThrough(pine.canopyMat);
   return pine;
 }
 

@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { ProvingGroundSpawn, WinchAnchor } from './testBenchTerrain';
 import type { GameTextures } from '../render/groundLayers';
 import { FAR_CUT, createGroundMaterial } from '../render/groundMaterial';
-import { createGrassField, createPineAssets, type PineAssets } from '../render/foliage';
+import { createGrassField, createPineAssets, seeThrough, type PineAssets } from '../render/foliage';
 import { litWindows, weatherSurface } from '../render/atmosphere';
 import { HORIZON_SRGB } from '../render/sky';
 import { MG_CELL, MG_N, MidGround } from './midGround';
@@ -702,6 +702,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     const guardMat = new THREE.MeshStandardMaterial({ color: 0x9aa4af, metalness: 0.72, roughness: 0.38 });
     this.ownedMats.push(aptMat, houseMat, ghMat, foliageMat, cragMat, guardMat, this.pine.trunkMat, this.pine.canopyMat, this.pine.farMat);
     for (const m of [aptMat, houseMat, ghMat, foliageMat, guardMat]) weatherSurface(m);
+    seeThrough(foliageMat);
 
     const makePool = (geo: THREE.BufferGeometry, mat: THREE.Material, max: number, name: string) => {
       const im = new THREE.InstancedMesh(geo, mat, max);
