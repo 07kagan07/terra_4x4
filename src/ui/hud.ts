@@ -202,7 +202,7 @@ export class OffroadHud {
   private readonly elGpsLandmark = document.getElementById('gps-landmark');
   private readonly elGpsAlt = document.getElementById('gps-alt');
   private readonly elGpsRem = document.getElementById('gps-rem');
-  private readonly elSpawnPills = document.getElementById('spawn-pills');
+  private readonly elSpawnSelect = document.getElementById('spawn-select') as HTMLSelectElement | null;
   private readonly elSpawnPickLabel = document.getElementById('spawn-pick-label');
   private readonly elSelectTeleport = document.getElementById('select-teleport') as HTMLSelectElement | null;
   private readonly elBtnResetSoil = document.getElementById('btn-reset-soil');
@@ -343,6 +343,7 @@ export class OffroadHud {
       });
     });
 
+    this.elSpawnSelect?.addEventListener('change', () => { this.selectedSpawn = this.elSpawnSelect!.value; });
     this.renderSpawnOptionsForMap(this.selectedMap);
 
     document.getElementById('btn-start-drive')?.addEventListener('click', () => {
@@ -548,7 +549,7 @@ export class OffroadHud {
     document.getElementById('btn-tele')?.addEventListener('click', () => showTele(!this.elHud.classList.contains('show-tele')));
     document.getElementById('btn-collapse-tele')?.addEventListener('click', () => showTele(false));
 
-    document.getElementById('btn-help')?.addEventListener('click', () => {
+    for (const id of ['btn-help', 'btn-garage-help']) document.getElementById(id)?.addEventListener('click', () => {
       document.getElementById('help-modal')?.classList.remove('hidden');
     });
     document.getElementById('btn-close-help')?.addEventListener('click', () => {
@@ -562,25 +563,10 @@ export class OffroadHud {
     this.selectedSpawn = items[0][0];
     if (this.elSpawnPickLabel) {
       this.elSpawnPickLabel.textContent =
-        mapId === 'konyaalti_feslikan' ? 'Başlangıç Noktası (37 km Rota):' : mapId === 'orman_parkuru' ? 'Başlangıç (🟢 eğlence 🟡 orta 🟠 zor 🔴 çok zor):' : 'Test İstasyonu Seç:';
+        mapId === 'orman_parkuru' ? 'Başlangıç (🟢 kolay → 🔴 çok zor)' : mapId === 'proving_ground' ? 'Test istasyonu' : 'Başlangıç';
     }
 
-    if (this.elSpawnPills) {
-      this.elSpawnPills.textContent = '';
-      for (let i = 0; i < items.length; i++) {
-        const [id, label] = items[i];
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = i === 0 ? 'pill active' : 'pill';
-        btn.dataset.spawn = id;
-        btn.textContent = label;
-        btn.addEventListener('click', () => {
-          this.selectedSpawn = id;
-          this.elSpawnPills?.querySelectorAll('.pill').forEach((p) => p.classList.toggle('active', p === btn));
-        });
-        this.elSpawnPills.appendChild(btn);
-      }
-    }
+    this.elSpawnSelect?.replaceChildren(...items.map(([id, label]) => new Option(label, id)));
 
     this.syncTeleportDropdown(mapId, items, this.selectedSpawn);
   }

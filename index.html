@@ -20,24 +20,16 @@
     <div id="garage-overlay" class="overlay visible">
       <div class="garage-card">
         <div class="brand-header">
-          <div class="brand-badge">TERRA 4×4 • TEST PARKURU</div>
-          <h1>ARAÇ, LASTİK & SÜSPANSİYON SİMÜLASYONU</h1>
-          <p class="subtitle">GPU Deforme Olan Lastik • 8–40 PSI Çökme & Yanak Şişmesi • 13 Açılı Kaya Teması • Canlı IFS + Sabit Aks</p>
+          <h1>TERRA <b>4×4</b></h1>
+          <button id="btn-garage-help" type="button" class="pill">Tuşlar ve rehber</button>
         </div>
 
         <div class="vehicle-selector">
           <button class="vehicle-card active" data-vehicle="ranger">
-            <div class="vc-top">
-              <span class="vc-make">FORD • 2017</span>
-              <span class="vc-tag">6-İleri 6R80 • 4L 2.48:1</span>
-            </div>
-            <div class="vc-name">Ranger XLT 2.2 TDCi 4×4</div>
-            <div class="vc-specs">
-              <div><span>Motor</span><strong>2.2L TDCi Dizel • 160 BG / 405 Nm</strong></div>
-              <div><span>Donanım</span><strong>Raptor Panjur • 33" M/T • Negatif Ofset</strong></div>
-              <div><span>Çekiş</span><strong>2H / 4H / 4L • Arka Kilit + EDL</strong></div>
-              <div><span>Geometri</span><strong>2140 kg • 3220 mm Aks • 270 mm (2" Lift)</strong></div>
-            </div>
+            <span class="vc-make">FORD</span>
+            <span class="vc-name">Ranger 2.2 TDCi</span>
+            <span class="vc-spec">160 BG • 405 Nm</span>
+            <span class="vc-spec vc-drive">2H / 4H / 4L • Arka kilit</span>
             <div class="color-dots" data-vehicle="ranger">
               <span class="cdot active" data-color="#c6ccd2" style="background:#c6ccd2" title="Gümüş Gri (07 MYU 77)"></span>
               <span class="cdot" data-color="#47515a" style="background:#47515a" title="Meteor Grey"></span>
@@ -48,17 +40,10 @@
           </button>
 
           <button class="vehicle-card" data-vehicle="amarok">
-            <div class="vc-top">
-              <span class="vc-make">VOLKSWAGEN</span>
-              <span class="vc-tag">ZF 8-İleri • Torsen 4MOTION</span>
-            </div>
-            <div class="vc-name">Amarok V6 3.0 TDI 4MOTION</div>
-            <div class="vc-specs">
-              <div><span>Motor</span><strong>3.0L V6 TDI • 258 BG / 580 Nm</strong></div>
-              <div><span>Ön / Arka</span><strong>Çift Salıncak IFS / Sabit Aks + Makas</strong></div>
-              <div><span>Çekiş</span><strong>Torsen 40:60 / 4H / 4L • Arka Kilit + EDL</strong></div>
-              <div><span>Geometri</span><strong>2180 kg • 3097 mm Kısa Aks • 217 mm</strong></div>
-            </div>
+            <span class="vc-make">VOLKSWAGEN</span>
+            <span class="vc-name">Amarok V6 3.0 TDI</span>
+            <span class="vc-spec">258 BG • 580 Nm</span>
+            <span class="vc-spec vc-drive">Torsen / 4H / 4L • Arka kilit</span>
             <div class="color-dots" data-vehicle="amarok">
               <span class="cdot active" data-color="#1d4d85" style="background:#1d4d85" title="Ravenna Blue"></span>
               <span class="cdot" data-color="#2c3238" style="background:#2c3238" title="Indium Grey"></span>
@@ -68,17 +53,10 @@
           </button>
 
           <button class="vehicle-card" data-vehicle="l200">
-            <div class="vc-top">
-              <span class="vc-make">MITSUBISHI • 2019</span>
-              <span class="vc-tag">6-İleri Oto • Super Select</span>
-            </div>
-            <div class="vc-name">L200 2.2 DI-D Super Select 4×4</div>
-            <div class="vc-specs">
-              <div><span>Motor</span><strong>2.2L DI-D Dizel • 150 BG / 400 Nm</strong></div>
-              <div><span>Donanım</span><strong>Dynamic Shield • 18" A/T • Kapaklı Kasa</strong></div>
-              <div><span>Çekiş</span><strong>2H / 4A Torsen / 4H / 4L • Arka Kilit</strong></div>
-              <div><span>Geometri</span><strong>1995 kg • 3000 mm Aks • 205 mm</strong></div>
-            </div>
+            <span class="vc-make">MITSUBISHI</span>
+            <span class="vc-name">L200 2.2 DI-D</span>
+            <span class="vc-spec">150 BG • 400 Nm</span>
+            <span class="vc-spec vc-drive">2H / 4A / 4H / 4L • Arka kilit</span>
             <div class="color-dots" data-vehicle="l200">
               <span class="cdot active" data-color="#c4581c" style="background:#c4581c" title="Sunflare Orange"></span>
               <span class="cdot" data-color="#c6cacd" style="background:#c6cacd" title="Sterling Silver"></span>
@@ -89,64 +67,36 @@
           </button>
         </div>
 
-        <div class="start-options">
-          <div class="map-mode-picks">
-            <label>Harita Modu:</label>
-            <div class="map-mode-row">
-              <button type="button" class="map-card active" data-map="konyaalti_feslikan">
-                <span class="mc-title">🗺️ Antalya: Konyaaltı → Feslikan (1:1)</span>
-                <span class="mc-sub">37 km Gerçek OSM Yollar • 15 m → 1854 m</span>
-              </button>
-              <button type="button" class="map-card" data-map="orman_parkuru">
-                <span class="mc-title">🌲 Orman Parkuru: Çamur &amp; Kar</span>
-                <span class="mc-sub">Arkadaşlarla süreli tur • Tek araçlık patika, yan eğim, kar</span>
-              </button>
-              <button type="button" class="map-card" data-map="proving_ground">
-                <span class="mc-title">🧪 Test Parkuru</span>
-                <span class="mc-sub">Çamur / Bataklık / Kum / Kaya / RTI</span>
-              </button>
-            </div>
-            <a class="map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
-          </div>
+        <div class="map-mode-row">
+          <button type="button" class="map-card active" data-map="konyaalti_feslikan">
+            <span class="mc-title">🗺️ Konyaaltı → Feslikan</span>
+            <span class="mc-sub">Antalya, 37 km gerçek yol</span>
+          </button>
+          <button type="button" class="map-card" data-map="orman_parkuru">
+            <span class="mc-title">🌲 Orman Parkuru</span>
+            <span class="mc-sub">Arkadaşlarla süreli tur, çamur ve kar</span>
+          </button>
+          <button type="button" class="map-card" data-map="proving_ground">
+            <span class="mc-title">🧪 Test Parkuru</span>
+            <span class="mc-sub">Çamur, kum, kaya, kütük</span>
+          </button>
+        </div>
 
-          <div class="biome-picks">
-            <label id="spawn-pick-label">Başlangıç Noktası:</label>
-            <div class="biome-pills" id="spawn-pills">
-              <button class="pill active" data-spawn="konyaalti">🏖️ Konyaaltı Atatürk Blv (0 km)</button>
-              <button class="pill" data-spawn="bogacay">🌉 Boğaçay Köprüsü / Hurma</button>
-              <button class="pill" data-spawn="cakirlar">🌳 Çakırlar Merkez</button>
-              <button class="pill" data-spawn="geyikbayiri">🧗 Geyikbayırı</button>
-              <button class="pill" data-spawn="caglarca">↪️ Çağlarca</button>
-              <button class="pill" data-spawn="orman_gecidi">🌲 Karçukuru / Sedir Geçidi</button>
-              <button class="pill" data-spawn="feslikan">⛰️ Feslikan Yaylası</button>
-            </div>
-          </div>
-
-          <div class="mp-garage-bar">
-            <div class="mp-garage-field">
-              <label for="mp-name-input">Sürücü Adı</label>
-              <input id="mp-name-input" type="text" maxlength="18" placeholder="Adın (ör. Ali)" />
-            </div>
-            <div class="mp-garage-field">
-              <label for="mp-room-input">Oda Kodu</label>
-              <input id="mp-room-input" type="text" maxlength="12" value="GENEL" placeholder="GENEL" />
-            </div>
-            <div class="mp-garage-quick">
-              <button id="btn-mp-genel" type="button" class="pill">Genel Oda</button>
-              <button id="btn-mp-create" type="button" class="pill">🎲 Yeni Oda</button>
-            </div>
-          </div>
-
-          <div class="start-actions">
-            <button id="btn-start-drive" class="btn-primary">TEK KİŞİLİK BAŞLA</button>
-            <button id="btn-start-online" class="btn-primary btn-online">👥 ONLINE ODAYA KATIL</button>
+        <div class="start-fields">
+          <label class="sf-spawn"><span id="spawn-pick-label">Başlangıç</span><select id="spawn-select"></select></label>
+          <label><span>Sürücü adı</span><input id="mp-name-input" type="text" maxlength="18" placeholder="Adın (ör. Ali)" /></label>
+          <div class="sf-room">
+            <label><span>Oda kodu</span><input id="mp-room-input" type="text" maxlength="12" value="GENEL" placeholder="GENEL" /></label>
+            <button id="btn-mp-genel" type="button" class="pill">Genel</button>
+            <button id="btn-mp-create" type="button" class="pill">Yeni</button>
           </div>
         </div>
 
-        <div class="controls-hint">
-          <span><b>PC:</b> WASD/Oklar • B: Korna • C: Kamera • X: X-Ray • T: Ağır Çekim • 1-4: 2H/4A/4H/4L • R: Dif. Kilit • L: Far • Ğ/Ü: Lastik basıncı</span>
-          <span><b>Mobil & Online:</b> Arkadaşlarınla aynı odada sür, çamur izlerini paylaş, birbirini vinçle çek!</span>
+        <div class="start-actions">
+          <button id="btn-start-drive" class="btn-primary">TEK KİŞİLİK</button>
+          <button id="btn-start-online" class="btn-primary btn-online">ONLINE KATIL</button>
         </div>
+        <a class="map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
       </div>
     </div>
 
