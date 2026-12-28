@@ -210,6 +210,8 @@ export interface WorldTheme {
   readonly dem: KonyaaltiMapJson['dem'];
   readonly pines: number;
   readonly snowLine: number;
+  /** Fresh green grass instead of dry */
+  readonly lush?: boolean;
   readonly winchAnchors: WinchAnchor[];
   readonly obstacles: Obstacle[];
   readonly edgeTrees: Array<[number, number, number, number]>;
@@ -226,6 +228,10 @@ export interface WorldTheme {
   shape(x: number, z: number, out: NearBase): void;
   /** Share of tree places with a tree; below 0 no crag stands there either */
   cover(x: number, z: number, y: number): number;
+  /** False where no crag may stand */
+  crag?(x: number, z: number): boolean;
+  /** Sharp shapes under the wheels on the 19 cm grid; `h` is the ground so far, `wayDist` the distance to the way */
+  detail?(x: number, z: number, h: number, wayDist: number): number;
   decorate(group: THREE.Group, top: (x: number, z: number) => number, water: THREE.Material): { geos: THREE.BufferGeometry[]; mats: THREE.Material[]; textures: THREE.Texture[] };
 }
 
@@ -647,19 +653,21 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     );
 
     this.near = new NearGround((x, z, out) => this.evalNear(x, z, out), 1, true, theme !== null);
+    if (theme?.detail) this.near.detail = (x, z, h, d) => theme.detail!(x, z, h, d);
     this.mid = new MidGround(this.near.describeMid, this.near.uniforms.uNRect);
     // Chunks and dirt tracks are replaced by the ring wherever that lies
     const cut = { ...this.near.uniforms, uNRect: { value: this.mid.rect } };
     const look = theme?.look;
-    const midMat = createGroundMaterial('mid', tex.ground, { mid: this.mid.uniforms, look });
+    const midMat = createGroundMaterial('mid', tex.ground, { mid: this.mid.uniforms, look, lush: theme?.lush });
     this.mid.material = midMat;
-    const nearMat = createGroundMaterial('near', tex.ground, { near: this.near.uniforms, look });
+    const nearMat = createGroundMaterial('near', tex.ground, { near: this.near.uniforms, look, lush: theme?.lush });
     this.near.material = nearMat;
-    this.terrainMat = createGroundMaterial('chunk', tex.ground, { near: cut, look });
+    this.terrainMat = createGroundMaterial('chunk', tex.ground, { near: cut, look, lush: theme?.lush });
     this.grass = createGrassField(tex.foliage, this.near.uniforms, GRASS_TUFTS);
     this.near.mesh.add(this.grass);
     this.grassFar = createGrassField(tex.foliage, this.mid.uniforms, GRASS_FAR_TUFTS, { cell: MG_CELL, size: 136, n: MG_N });
     this.mid.mesh.add(this.grassFar);
+    if (theme?.lush) for (const g of [this.grass, this.grassFar]) (g.material as THREE.MeshStandardMaterial).color.setRGB(0.62, 1.02, 0.60);
     this.group.add(this.near.mesh, this.mid.mesh);
     this.ownedMats.push(this.terrainMat, nearMat, midMat, this.grassFar.material as THREE.Material, this.grass.material as THREE.Material);
 
@@ -674,7 +682,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       primary: makeRoadMat(-6),
       oneway: makeRoadMat(-4),
       village: makeRoadMat(-3, true),
-      dirt: createGroundMaterial('chunk', tex.ground, { near: cut, farCut: this.backdropCut, look })
+      dirt: createGroundMaterial('chunk', tex.ground, { near: cut, farCut: this.backdropCut, look, lush: theme?.lush })
     };
 
     this.ownedMats.push(this.roadMats.dirt);
@@ -2102,7 +2110,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     geo.computeVertexNormals();
 
     // Cut out where every streamed chunk is present, so coarse triangles never slice through the real ground.
-    const mat = createGroundMaterial('chunk', ground, { near: { ...this.near.uniforms, uNRect: { value: this.backdropCut } }, look: this.theme?.look });
+    const mat = createGroundMaterial('chunk', ground, { near: { ...this.near.uniforms, uNRect: { value: this.backdropCut } }, look: this.theme?.look, lush: this.theme?.lush });
     const backdrop = new THREE.Mesh(geo, mat);
     backdrop.name = 'DistantBackdrop';
     backdrop.renderOrder = 4;
@@ -2632,7 +2640,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
 
       if (h > 420 && slope > 0.34 && r(8.7) > 0.72) {
         const sc = 1.6 + r(9.3) ** 2 * 7;
-        if (roadGap < sc * 1.3 || (this.theme && this.theme.cover(wx, wz, h) < 0)) continue;
+        if (roadGap < sc * 1.3 || (this.theme && this.theme.cover(wx, wz, h) < 0) || this.theme?.crag?.(wx, wz) === false) continue;
         put(p.crags, wx, h - sc * 0.22, wz, r(6.1) * 6.283, sc * (0.9 + r(2.1) * 0.5), sc * (0.65 + r(3.7) * 0.55), sc * (0.9 + r(5.1) * 0.4));
         p.obstacles.push({ x: wx, z: wz, yMin: h - 1, yMax: h + sc * 0.5, radius: sc * 0.85, hx: 0, hz: 0, cos: 1, sin: 0 });
         continue;

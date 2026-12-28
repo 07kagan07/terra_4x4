@@ -48,6 +48,8 @@ export interface GroundMaterialOptions {
   look?: string;
   /** Full-resolution patch around the vehicle instead of the coarse grid ('near' and 'soil') */
   fine?: boolean;
+  /** Fresh green grass of a rainy country instead of dry mountain grass */
+  lush?: boolean;
 }
 
 /** Grid-based grounds ('near', 'soil'): heights, biomes and ruts come from textures, the mesh only carries cell indices. */
@@ -236,6 +238,10 @@ const FRAG_MAIN = `
   float m2 = textureLod(uGNrm, vec3(p.yx * 0.003125, 3.0), 3.0).z;
   col *= 0.86 + 0.20 * m1 * (1.0 - gVast * 0.7) + 0.14 * m2;
 
+  #ifdef G_LUSH
+    col *= mix(vec3(1.0), vec3(0.50, 0.90, 0.50), clamp(wA.z * 1.3 + wB.w * 0.6, 0.0, 1.0));
+  #endif
+
   float wet = clamp(vGX.x, 0.0, 1.0), carved = clamp(-dig * 6.0, 0.0, 1.0), berm = clamp(dig * 11.0, 0.0, 1.0), bog = clamp(vGX.w, 0.0, 1.0);
   float snowW = clamp(wB.z, 0.0, 1.0);
   // Rain soaks everything but snow; tarmac darkens less than soil.
@@ -358,6 +364,7 @@ export function createGroundMaterial(
   if (mid || grid) { const n = mid ? 512 : 256; defines.GN = String(n); defines.GH = ((n - 1) / 2).toFixed(1); }
   if (mid || (!grid && opts.near)) defines.G_CUT = '';
   if (opts.region) defines.G_REGION = '';
+  if (opts.lush) defines.G_LUSH = '';
   if (grid) { defines.G_GRID = ''; defines.NCELL = kind === 'near' ? '0.1875' : (1 / 6).toFixed(9); }
   if (opts.fine) { defines.G_FINE = ''; defines.FINE_N = '160'; }
   mat.defines = { ...mat.defines, ...defines };
