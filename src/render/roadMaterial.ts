@@ -1,65 +1,16 @@
 import * as THREE from 'three';
 import { weatherSurface } from './atmosphere';
+import { roadStones } from './groundLayers';
 import { FAR_CUT } from './groundMaterial';
 
 /**
- * Tarmac for every road of the open world. The texture only carries the stone mix; lanes, lines, worn wheel tracks,
+ * Tarmac for every road of the open world. The texture only carries the stones; lanes, lines, worn wheel tracks,
  * patches, cracks and crumbling edges are drawn from the position on the road, so they fit any width and lane count.
  *
  * Vertex attribute aLane: metres from the centre line (right positive), half width, lanes (negative = one-way, 0 = no
  * lines), 1 where lines may be drawn, plus 2 where kerbs hold the edge. aAlong: metres along the road.
  */
 export const ASPHALT_TILE = 2.5;
-
-let asphalt: { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } | null = null;
-
-function asphaltTextures(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
-  if (asphalt) return asphalt;
-  const S = 512, h = new Float32Array(S * S), hash = (i: number, k: number): number => {
-    let v = Math.imul(i, 374761393) ^ Math.imul(k, 668265263);
-    v = Math.imul(v ^ (v >>> 13), 1274126177);
-    return ((v ^ (v >>> 16)) >>> 0) / 4294967296;
-  };
-  // Broken stones of three sizes pressed into bitumen; everything wraps around the tile.
-  const tone = new Float32Array(S * S).fill(0);
-  const stones = (n: number, r0: number, r1: number, seed: number) => {
-    for (let i = 0; i < n; i++) {
-      const cx = hash(i, seed) * S, cy = hash(i, seed + 1) * S, r = r0 + (r1 - r0) * hash(i, seed + 2), e = 0.65 + hash(i, seed + 3) * 0.35, a = hash(i, seed + 4) * 3.14, c = Math.cos(a), s = Math.sin(a), t = hash(i, seed + 5) - 0.5, R = Math.ceil(r);
-      for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
-        const u = (x * c + y * s) / r, v = (-x * s + y * c) / (r * e), d = u * u + v * v;
-        if (d > 1) continue;
-        const o = (((Math.floor(cy) + y) & (S - 1)) * S) + ((Math.floor(cx) + x) & (S - 1)), k = Math.sqrt(1 - d);
-        if (k > h[o]) { h[o] = k; tone[o] = t; }
-      }
-    }
-  };
-  stones(9000, 1.2, 2.4, 11);
-  stones(5200, 2, 3.8, 41);
-  stones(900, 3, 5.4, 71);
-  const make = (f: (o: number, x: number, y: number, out: Uint8ClampedArray, i: number) => void): THREE.CanvasTexture => {
-    const c = document.createElement('canvas');
-    c.width = c.height = S;
-    const g = c.getContext('2d')!, img = g.createImageData(S, S);
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const o = y * S + x; f(o, x, y, img.data, o * 4); img.data[o * 4 + 3] = 255; }
-    g.putImageData(img, 0, 0);
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 8;
-    return t;
-  };
-  const map = make((o, _x, _y, d, i) => {
-    const v = 66 + h[o] * 26 + tone[o] * 34;
-    d[i] = v + 1; d[i + 1] = v; d[i + 2] = v - 1;
-  });
-  map.colorSpace = THREE.SRGBColorSpace;
-  const normalMap = make((_o, x, y, d, i) => {
-    const at = (a: number, b: number) => h[((b + S) & (S - 1)) * S + ((a + S) & (S - 1))];
-    d[i] = 128 + (at(x - 1, y) - at(x + 1, y)) * 55;
-    d[i + 1] = 128 + (at(x, y - 1) - at(x, y + 1)) * 55;
-    d[i + 2] = 235;
-  });
-  return (asphalt = { map, normalMap });
-}
 
 export interface RoadMaterialOptions {
   /** depth offset; more negative wins where ribbons overlap */
@@ -73,7 +24,8 @@ export interface RoadMaterialOptions {
 
 export function createRoadMaterial(o: RoadMaterialOptions): THREE.MeshStandardMaterial {
   const m = weatherSurface(new THREE.MeshStandardMaterial({
-    ...asphaltTextures(), normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.9, metalness: 0,
+    // One texture for both: RG = normal, B = root of the brightness of the stones
+    map: roadStones(), normalMap: roadStones(), normalScale: new THREE.Vector2(0.75, 0.75), roughness: 0.9, metalness: 0,
     // No slope factor: at grazing angles it dragged the buried skirts through the ground.
     polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: o.units
   }), 'road');
@@ -89,16 +41,18 @@ export function createRoadMaterial(o: RoadMaterialOptions): THREE.MeshStandardMa
       .replace('#include <common>', `#include <common>
         varying vec4 vLane; varying float vAlong; varying vec2 vRoadXZ;
         uniform sampler2D uTread; uniform vec3 uNRect; uniform vec3 uFarCut;
-        float rdRough; float rdFlat;
+        float rdRough; float rdFlat; vec3 rdStone;
         float band(float x, float w, float aa) { return 1.0 - smoothstep(w - aa, w + aa, abs(x)); }`)
       .replace('#include <map_fragment>', `
         // Beyond the streamed chunks only the lower backdrop is left; roads would hang in the air there.
         if (distance(vRoadXZ, uFarCut.xy) > ${FAR_CUT.toFixed(1)}) discard;
         float rdD = length(vViewPosition), rdNear = 1.0 - smoothstep(25.0, 90.0, rdD);
         float lat = vLane.x, hw = vLane.y, al = abs(lat), lanes = abs(vLane.z), aaL = max(fwidth(lat) * 0.8, 0.004), aaV = max(fwidth(vAlong) * 0.8, 0.01);
-        vec3 stone = texture2D(map, vMapUv).rgb;
+        rdStone = texture2D(map, vMapUv).rgb;
+        vec3 stone = vec3(rdStone.b * rdStone.b * 0.6);
         // The same stones once more, larger and turned, so that the tile does not repeat visibly.
-        stone = mix(stone, texture2D(map, vMapUv.yx * 0.37 + 0.31).rgb, 0.4);
+        float big = texture2D(map, vMapUv.yx * 0.37 + 0.31).b;
+        stone = mix(stone, vec3(big * big * 0.6), 0.3);
         float broad = wxNoise(vRoadXZ * 0.045), mid = wxNoise(vRoadXZ * 0.31), fine = wxNoise(vRoadXZ * 2.3);
         vec3 c = stone * (${o.old ? '1.02' : '0.80'} + 0.22 * (broad - 0.5) + 0.12 * (mid - 0.5) + 0.10 * (fine - 0.5) * rdNear);
         c = mix(c, c * vec3(1.07, 1.0, 0.90), broad * 0.5);
@@ -162,13 +116,13 @@ export function createRoadMaterial(o: RoadMaterialOptions): THREE.MeshStandardMa
           diffuseColor.rgb *= 1.0 - tr.r * 0.72;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.085, 0.056, 0.032), tr.g * 0.9);
         }`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rdRough;');
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rdRough;')
+      .replace('#include <normal_fragment_maps>', 'normal = normalize(tbn * vec3((rdStone.xy * 2.0 - 1.0) * normalScale, 1.0));');
   };
   return m;
 }
 
+/** Frees the video memory; the next map with roads uploads the picture again. */
 export function disposeRoadTextures(): void {
-  asphalt?.map.dispose();
-  asphalt?.normalMap.dispose();
-  asphalt = null;
+  roadStones().dispose();
 }

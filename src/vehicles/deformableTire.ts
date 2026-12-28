@@ -621,7 +621,7 @@ function createDeformableTireMaterial(
     metalness: 0.04
   });
 
-  mat.customProgramCacheKey = () => 'terra-gpu-deformable-tire-v4';
+  mat.customProgramCacheKey = () => 'terra-gpu-deformable-tire-v5';
 
   mat.onBeforeCompile = (shader) => {
     bindTireDeformUniforms(shader, uniforms);
@@ -722,8 +722,10 @@ float mudPeriodicNoise(vec2 uv) {
           * smoothstep(0.25, 0.85, mudAmt) * 0.42;
         diffuseColor.rgb *= (1.0 - dampFringe * 0.24);
 
-        // Drop roughness from matte rubber (~0.86) down to glossy wet mud (~0.18..0.22) so mud glistens in sunlight
-        float wetRough = mix(0.24, 0.18, smoothstep(0.32, 0.95, mudAmt) * (0.65 + 0.35 * mottle));
+        // A thin smear dries pale; only the thick wet places glisten, not the whole tyre like lacquer
+        float damp = smoothstep(0.30, 0.90, mudAmt) * smoothstep(0.30, 0.70, mottle);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.75, 1.72, 1.65), mudMask * (1.0 - damp) * (1.0 - valleyMask * 0.7));
+        float wetRough = mix(0.72, 0.26, damp);
         roughnessFactor = mix(roughnessFactor, 0.52, dampFringe * (1.0 - mudMask));
         roughnessFactor = mix(roughnessFactor, wetRough, mudMask);
       }
