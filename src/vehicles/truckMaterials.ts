@@ -67,14 +67,18 @@ const ENV_MAPS = /* glsl */ `
  */
 const DIRT_GLSL = /* glsl */ `
 vec2 truckUv(vec3 p) { return vec2(p.z + 0.37 * p.x, p.y + 0.91 * p.x); }
-float truckDirt(vec3 p, float hold) {
+float truckDirt(vec3 p, float hold, float spot) {
   float n = texture2D(uNoise, truckUv(p) * 1.3).r;
   float h = p.y - uSill;
   float wheel = min(abs(p.z - uWheels.x), abs(p.z - uWheels.y));
   float reach = 0.10 + uMud * (0.42 + 0.34 * exp(-wheel * wheel * 2.2));
   float d = smoothstep(reach, reach * 0.15 - 0.12, h + (n - 0.5) * (0.12 + 0.42 * uMud));
-  return min(d * (0.16 + 0.80 * uMud) * hold, 0.94);
+  d *= (0.16 + 0.80 * uMud) * hold;
+  // Mud sits in splashes: solid low down, single drops where the cover ends. Plain dust stays a veil.
+  return min(mix(d, smoothstep(0.26, 0.76, d + (spot - 0.5) * 1.1), smoothstep(0.10, 0.45, uMud) * 0.7 * step(0.004, d)), 0.94);
 }
+// Thin dirt dries pale, thick dirt stays dark and damp.
+vec3 dirtTone(float d, float spot) { return mix(vec3(0.215, 0.166, 0.113), vec3(0.098, 0.070, 0.044), d * smoothstep(0.15, 0.7, uMud)) * (0.72 + 0.56 * spot); }
 `;
 
 let noiseTex: THREE.DataTexture | null = null;
@@ -210,8 +214,9 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, u: TruckUniforms & Recor
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= 0.45 + 1.6 * vColor.rgb;')
         .replace(
           '#include <roughnessmap_fragment>',
-          `gDirt = vPrm.z > 0.01 ? truckDirt(vObj, vPrm.z) : 0.0;
-           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.150, 0.112, 0.074), gDirt);
+          `float spot = dot(texture2D(uNoise, truckUv(vObj) * 7.3).rg, vec2(0.6, 0.4));
+           gDirt = vPrm.z > 0.01 ? truckDirt(vObj, vPrm.z, spot) : 0.0;
+           diffuseColor.rgb = mix(diffuseColor.rgb, dirtTone(gDirt, spot), gDirt);
            float roughnessFactor = mix(roughness * vPrm.x, 0.95, gDirt);`
         )
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * vPrm.y * (1.0 - gDirt);');
@@ -220,15 +225,16 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, u: TruckUniforms & Recor
       f = f
         .replace(
           '#include <roughnessmap_fragment>',
-          `gDirt = truckDirt(vObj, 1.0);
-           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.165, 0.124, 0.082), gDirt);
+          `vec4 flake = texture2D(uNoise, truckUv(vObj) * 7.3);
+           gDirt = truckDirt(vObj, 1.0, flake.r * 0.6 + flake.g * 0.4);
+           diffuseColor.rgb = mix(diffuseColor.rgb, dirtTone(gDirt, flake.r), gDirt);
            float roughnessFactor = mix(roughness, 0.95, gDirt);`
         )
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * (1.0 - gDirt);')
         // Metallic flake: tiny facets tilt the base-coat normal, fading out before they alias. Clearcoat stays smooth.
         .replace(
           '#include <normal_fragment_maps>',
-          `vec2 facet = texture2D(uNoise, truckUv(vObj) * 7.3).ba - 0.5;
+          `vec2 facet = flake.ba - 0.5;
            normal = normalize(normal + vec3(facet, 0.0) * (0.11 * (1.0 - gDirt)));`
         )
         .replace(
