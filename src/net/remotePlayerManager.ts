@@ -38,6 +38,8 @@ export interface RemotePeerSummary {
   color: string;
   slot: number;
   distanceM: number;
+  /** On the map already, not still choosing a vehicle */
+  driving: boolean;
   /** bit i = half shaft of wheel i is broken */
   axles: number;
 }
@@ -462,6 +464,7 @@ export class RemotePlayerManager {
         color: entry.profile.color,
         slot: entry.profile.slot,
         distanceM: Math.round(dist),
+        driving: entry.hasPose,
         axles: entry.axles
       });
     }

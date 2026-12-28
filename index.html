@@ -17,111 +17,121 @@
     <div class="cinematic-vignette"></div>
 
     <!-- Start / Garage Overlay -->
-    <div id="garage-overlay" class="overlay visible">
+    <div id="garage-overlay" class="overlay visible" data-step="room">
       <div class="garage-card">
         <div class="brand-header">
           <h1>TERRA <b>4×4</b></h1>
           <button id="btn-garage-help" type="button" class="pill">Tuşlar ve rehber</button>
         </div>
 
-        <div class="vehicle-selector">
-          <button class="vehicle-card active" data-vehicle="ranger">
-            <span class="vc-make">FORD</span>
-            <span class="vc-name">Ranger 2.2 TDCi</span>
-            <span class="vc-spec">160 BG • 405 Nm</span>
-            <span class="vc-spec vc-drive">2H / 4H / 4L • Arka kilit</span>
-            <div class="color-dots" data-vehicle="ranger">
-              <span class="cdot active" data-color="#c6ccd2" style="background:#c6ccd2" title="Gümüş Gri (07 MYU 77)"></span>
-              <span class="cdot" data-color="#47515a" style="background:#47515a" title="Meteor Grey"></span>
-              <span class="cdot" data-color="#eef2f6" style="background:#eef2f6" title="Arctic White"></span>
-              <span class="cdot" data-color="#14181f" style="background:#14181f" title="Panther Black"></span>
-              <span class="cdot" data-color="#d96a1c" style="background:#d96a1c" title="Pride Orange"></span>
-            </div>
-          </button>
-
-          <button class="vehicle-card" data-vehicle="amarok">
-            <span class="vc-make">VOLKSWAGEN</span>
-            <span class="vc-name">Amarok V6 3.0 TDI</span>
-            <span class="vc-spec">258 BG • 580 Nm</span>
-            <span class="vc-spec vc-drive">4A / 4H / 4L • Arka kilit</span>
-            <div class="color-dots" data-vehicle="amarok">
-              <span class="cdot active" data-color="#1d4d85" style="background:#1d4d85" title="Ravenna Blue"></span>
-              <span class="cdot" data-color="#2c3238" style="background:#2c3238" title="Indium Grey"></span>
-              <span class="cdot" data-color="#7c1d24" style="background:#7c1d24" title="Tornado Red"></span>
-              <span class="cdot" data-color="#d8d4c8" style="background:#d8d4c8" title="Mojave Sand"></span>
-            </div>
-          </button>
-
-          <button class="vehicle-card" data-vehicle="l200">
-            <span class="vc-make">MITSUBISHI</span>
-            <span class="vc-name">L200 2.2 DI-D</span>
-            <span class="vc-spec">150 BG • 400 Nm</span>
-            <span class="vc-spec vc-drive">2H / 4A / 4H / 4L • Arka kilit</span>
-            <div class="color-dots" data-vehicle="l200">
-              <span class="cdot active" data-color="#c4581c" style="background:#c4581c" title="Sunflare Orange"></span>
-              <span class="cdot" data-color="#c6cacd" style="background:#c6cacd" title="Sterling Silver"></span>
-              <span class="cdot" data-color="#eef0f1" style="background:#eef0f1" title="White Diamond"></span>
-              <span class="cdot" data-color="#1b2a44" style="background:#1b2a44" title="Impulse Blue"></span>
-              <span class="cdot" data-color="#15171a" style="background:#15171a" title="Jet Black"></span>
-            </div>
-          </button>
-
-          <button class="vehicle-card" data-vehicle="jimny">
-            <span class="vc-make">SUZUKI</span>
-            <span class="vc-name">Jimny 1.5</span>
-            <span class="vc-spec">102 BG • 1.195 kg • Şnorkel</span>
-            <span class="vc-spec vc-drive">2H / 4H / 4L • Arka kilit</span>
-            <div class="color-dots" data-vehicle="jimny">
-              <span class="cdot active" data-color="#c9cf3a" style="background:#c9cf3a" title="Kinetic Yellow"></span>
-              <span class="cdot" data-color="#4d5a45" style="background:#4d5a45" title="Jungle Green"></span>
-              <span class="cdot" data-color="#d5cdb9" style="background:#d5cdb9" title="Chiffon Ivory"></span>
-              <span class="cdot" data-color="#2f6fb0" style="background:#2f6fb0" title="Brisk Blue"></span>
-              <span class="cdot" data-color="#eef0f1" style="background:#eef0f1" title="Superior White"></span>
-            </div>
-          </button>
-        </div>
-
-        <div class="map-mode-row">
-          <button type="button" class="map-card active" data-map="konyaalti_feslikan">
-            <span class="mc-title">🗺️ Konyaaltı → Feslikan</span>
-            <span class="mc-sub">Antalya, 37 km gerçek yol</span>
-          </button>
-          <button type="button" class="map-card" data-map="orman_parkuru">
-            <span class="mc-title">🌲 Orman Parkuru</span>
-            <span class="mc-sub">Arkadaşlarla süreli tur, çamur ve kar</span>
-          </button>
-          <button type="button" class="map-card" data-map="kanyon_parkuru">
-            <span class="mc-title">🏜️ Kızıl Kanyon</span>
-            <span class="mc-sub">Kum, kaya ve dar boğazlar</span>
-          </button>
-          <button type="button" class="map-card" data-map="buzul_parkuru">
-            <span class="mc-title">🏔️ Buzul Yaylası</span>
-            <span class="mc-sub">Donmuş göller, derin kar, buz</span>
-          </button>
-          <button type="button" class="map-card" data-map="nehir_parkuru">
-            <span class="mc-title">🌧️ Yağmur Vadisi</span>
-            <span class="mc-sub">Nehir geçişleri ve balçık</span>
-          </button>
-          <button type="button" class="map-card" data-map="proving_ground">
-            <span class="mc-title">🧪 Test Parkuru</span>
-            <span class="mc-sub">Çamur, kum, kaya, kütük</span>
-          </button>
-        </div>
-
-        <div class="start-fields">
-          <label class="sf-spawn"><span id="spawn-pick-label">Başlangıç</span><select id="spawn-select"></select></label>
+        <!-- First step: who and where -->
+        <form id="step-room" class="step-room" autocomplete="off">
           <label><span>Sürücü adı</span><input id="mp-name-input" type="text" maxlength="18" placeholder="Adın (ör. Ali)" /></label>
-          <div class="sf-room">
-            <label><span>Oda kodu</span><input id="mp-room-input" type="text" maxlength="12" value="GENEL" placeholder="GENEL" /></label>
-            <button id="btn-mp-genel" type="button" class="pill">Genel</button>
-            <button id="btn-mp-create" type="button" class="pill">Yeni</button>
+          <label><span>Oda kodu (herkese açık oda: GENEL)</span><input id="mp-room-input" type="text" maxlength="12" value="GENEL" placeholder="GENEL" /></label>
+          <button id="btn-enter-room" type="submit" class="btn-primary btn-online">ODAYA GİR</button>
+          <button id="btn-new-room" type="button" class="btn-primary">YENİ ODA KUR</button>
+          <button id="btn-solo" type="button" class="pill">Tek kişilik oyna</button>
+        </form>
+
+        <!-- Second step: the room, its map and the own vehicle -->
+        <div id="step-garage" class="step-garage">
+          <div class="lobby-bar">
+            <button id="btn-lobby-back" type="button" class="pill">‹ <span>Geri</span></button>
+            <b id="lobby-room"></b>
+            <div id="lobby-players" class="lobby-players"></div>
+            <button id="btn-lobby-invite" type="button" class="pill">Arkadaş çağır</button>
+          </div>
+          <div class="lobby-label"><b>Harita</b><span id="lobby-map-note"></span></div>
+          <div class="map-mode-row">
+            <button type="button" class="map-card active" data-map="konyaalti_feslikan">
+              <span class="mc-title">🗺️ Konyaaltı → Feslikan</span>
+              <span class="mc-sub">Antalya, 37 km gerçek yol</span>
+            </button>
+            <button type="button" class="map-card" data-map="orman_parkuru">
+              <span class="mc-title">🌲 Orman Parkuru</span>
+              <span class="mc-sub">Arkadaşlarla süreli tur, çamur ve kar</span>
+            </button>
+            <button type="button" class="map-card" data-map="kanyon_parkuru">
+              <span class="mc-title">🏜️ Kızıl Kanyon</span>
+              <span class="mc-sub">Kum, kaya ve dar boğazlar</span>
+            </button>
+            <button type="button" class="map-card" data-map="buzul_parkuru">
+              <span class="mc-title">🏔️ Buzul Yaylası</span>
+              <span class="mc-sub">Donmuş göller, derin kar, buz</span>
+            </button>
+            <button type="button" class="map-card" data-map="nehir_parkuru">
+              <span class="mc-title">🌧️ Yağmur Vadisi</span>
+              <span class="mc-sub">Nehir geçişleri ve balçık</span>
+            </button>
+            <button type="button" class="map-card" data-map="proving_ground">
+              <span class="mc-title">🧪 Test Parkuru</span>
+              <span class="mc-sub">Çamur, kum, kaya, kütük</span>
+            </button>
+          </div>
+          <div class="lobby-label"><b>Aracın</b></div>
+          <div class="vehicle-selector">
+            <button class="vehicle-card active" data-vehicle="ranger">
+              <span class="vc-make">FORD</span>
+              <span class="vc-name">Ranger 2.2 TDCi</span>
+              <span class="vc-spec">160 BG • 405 Nm</span>
+              <span class="vc-spec vc-drive">2H / 4H / 4L • Arka kilit</span>
+              <div class="color-dots" data-vehicle="ranger">
+                <span class="cdot active" data-color="#c6ccd2" style="background:#c6ccd2" title="Gümüş Gri (07 MYU 77)"></span>
+                <span class="cdot" data-color="#47515a" style="background:#47515a" title="Meteor Grey"></span>
+                <span class="cdot" data-color="#eef2f6" style="background:#eef2f6" title="Arctic White"></span>
+                <span class="cdot" data-color="#14181f" style="background:#14181f" title="Panther Black"></span>
+                <span class="cdot" data-color="#d96a1c" style="background:#d96a1c" title="Pride Orange"></span>
+              </div>
+            </button>
+
+            <button class="vehicle-card" data-vehicle="amarok">
+              <span class="vc-make">VOLKSWAGEN</span>
+              <span class="vc-name">Amarok V6 3.0 TDI</span>
+              <span class="vc-spec">258 BG • 580 Nm</span>
+              <span class="vc-spec vc-drive">4A / 4H / 4L • Arka kilit</span>
+              <div class="color-dots" data-vehicle="amarok">
+                <span class="cdot active" data-color="#1d4d85" style="background:#1d4d85" title="Ravenna Blue"></span>
+                <span class="cdot" data-color="#2c3238" style="background:#2c3238" title="Indium Grey"></span>
+                <span class="cdot" data-color="#7c1d24" style="background:#7c1d24" title="Tornado Red"></span>
+                <span class="cdot" data-color="#d8d4c8" style="background:#d8d4c8" title="Mojave Sand"></span>
+              </div>
+            </button>
+
+            <button class="vehicle-card" data-vehicle="l200">
+              <span class="vc-make">MITSUBISHI</span>
+              <span class="vc-name">L200 2.2 DI-D</span>
+              <span class="vc-spec">150 BG • 400 Nm</span>
+              <span class="vc-spec vc-drive">2H / 4A / 4H / 4L • Arka kilit</span>
+              <div class="color-dots" data-vehicle="l200">
+                <span class="cdot active" data-color="#c4581c" style="background:#c4581c" title="Sunflare Orange"></span>
+                <span class="cdot" data-color="#c6cacd" style="background:#c6cacd" title="Sterling Silver"></span>
+                <span class="cdot" data-color="#eef0f1" style="background:#eef0f1" title="White Diamond"></span>
+                <span class="cdot" data-color="#1b2a44" style="background:#1b2a44" title="Impulse Blue"></span>
+                <span class="cdot" data-color="#15171a" style="background:#15171a" title="Jet Black"></span>
+              </div>
+            </button>
+
+            <button class="vehicle-card" data-vehicle="jimny">
+              <span class="vc-make">SUZUKI</span>
+              <span class="vc-name">Jimny 1.5</span>
+              <span class="vc-spec">102 BG • 1.195 kg • Şnorkel</span>
+              <span class="vc-spec vc-drive">2H / 4H / 4L • Arka kilit</span>
+              <div class="color-dots" data-vehicle="jimny">
+                <span class="cdot active" data-color="#c9cf3a" style="background:#c9cf3a" title="Kinetic Yellow"></span>
+                <span class="cdot" data-color="#4d5a45" style="background:#4d5a45" title="Jungle Green"></span>
+                <span class="cdot" data-color="#d5cdb9" style="background:#d5cdb9" title="Chiffon Ivory"></span>
+                <span class="cdot" data-color="#2f6fb0" style="background:#2f6fb0" title="Brisk Blue"></span>
+                <span class="cdot" data-color="#eef0f1" style="background:#eef0f1" title="Superior White"></span>
+              </div>
+            </button>
+          </div>
+          <div class="start-fields">
+            <label class="sf-spawn"><span id="spawn-pick-label">Başlangıç</span><select id="spawn-select"></select></label>
+            <button id="btn-start-drive" type="button" class="btn-primary">BAŞLA</button>
           </div>
         </div>
 
-        <div class="start-actions">
-          <button id="btn-start-drive" class="btn-primary">TEK KİŞİLİK</button>
-          <button id="btn-start-online" class="btn-primary btn-online">ONLINE KATIL</button>
-        </div>
+        <p id="lobby-note" class="lobby-note" role="status"></p>
         <a class="map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
       </div>
     </div>

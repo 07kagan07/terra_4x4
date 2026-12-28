@@ -4,6 +4,7 @@ import { DriveMode, VehicleId, VEHICLE_SPECS } from '../vehicles/specs';
 import { SOIL_PROFILES, type SurfaceType } from '../physics/terramechanics';
 import { GraphicsQuality } from '../world/testBenchTerrain';
 import type { MapId } from '../world/worldTypes';
+import { Lobby } from './lobby';
 import type { ChatMessage, HookEnd, MpConnectionStatus, RoomSummary, WinchMode } from '../net/multiplayerTypes';
 import type { RemotePeerSummary } from '../net/remotePlayerManager';
 import type { GpsHudStats } from './gpsMiniMap';
@@ -28,7 +29,11 @@ export interface WinchIncomingView {
 export interface HudCallbacks {
   onPreviewVehicle: (vehicleId: VehicleId, colorHex: string) => void;
   onStartDrive: (vehicleId: VehicleId, colorHex: string, spawnId: string, mapId: MapId) => void;
-  onStartOnline: (vehicleId: VehicleId, colorHex: string, spawnId: string, name: string, roomCode: string, mapId: MapId) => void;
+  /** null = play alone */
+  onEnterRoom: (name: string, roomCode: string | null) => void;
+  onLobbyBack: () => void;
+  /** False when the map may not be chosen */
+  onPickMap: (mapId: MapId) => Promise<boolean>;
   onOpenGarage: () => void;
   onSelectTeleport: (spawnId: string) => void;
   onQualityChange: (q: GraphicsQuality) => void;
@@ -136,7 +141,8 @@ export class OffroadHud {
     jimny: VEHICLE_SPECS.jimny.defaultColor
   };
   private selectedSpawn = 'konyaalti';
-  private selectedMap: MapId = 'konyaalti_feslikan';
+  selectedMap: MapId = 'konyaalti_feslikan';
+  readonly lobby = new Lobby();
   private alertTimeout: number | null = null;
 
   private pitchCtx: CanvasRenderingContext2D;
@@ -274,7 +280,8 @@ export class OffroadHud {
     if (this.elMpRoomDrawer) this.elMpRoomDrawer.value = cleanRoom;
 
     if (urlRoom) {
-      document.getElementById('btn-start-online')?.classList.add('highlight');
+      this.elMpNameGarage?.focus();
+      this.lobby.note(`${cleanRoom} odasına davet edildin. Adını yaz, odaya gir.`);
     }
   }
 
@@ -339,9 +346,7 @@ export class OffroadHud {
     document.querySelectorAll<HTMLButtonElement>('.map-card').forEach((card) => {
       card.addEventListener('click', () => {
         const mapId = (card.dataset.map as MapId) || 'konyaalti_feslikan';
-        this.selectedMap = mapId;
-        document.querySelectorAll('.map-card').forEach((c) => c.classList.toggle('active', c === card));
-        this.renderSpawnOptionsForMap(mapId);
+        void this.cb.onPickMap(mapId).then((ok) => { if (ok) this.selectMap(mapId); });
       });
     });
 
@@ -358,30 +363,17 @@ export class OffroadHud {
       );
     });
 
-    document.getElementById('btn-mp-genel')?.addEventListener('click', () => {
-      if (this.elMpRoomGarage) this.elMpRoomGarage.value = 'GENEL';
-      if (this.elMpRoomDrawer) this.elMpRoomDrawer.value = 'GENEL';
+    document.getElementById('step-room')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.cb.onEnterRoom(this.readAndPersistName('garage'), this.readRoomCode('garage'));
     });
-
-    document.getElementById('btn-mp-create')?.addEventListener('click', () => {
-      const code = this.generateRoomCode();
-      if (this.elMpRoomGarage) this.elMpRoomGarage.value = code;
-      if (this.elMpRoomDrawer) this.elMpRoomDrawer.value = code;
+    document.getElementById('btn-new-room')?.addEventListener('click', () => {
+      if (this.elMpRoomGarage) this.elMpRoomGarage.value = this.generateRoomCode();
+      this.cb.onEnterRoom(this.readAndPersistName('garage'), this.readRoomCode('garage'));
     });
-
-    document.getElementById('btn-start-online')?.addEventListener('click', () => {
-      const name = this.readAndPersistName('garage');
-      const room = this.readRoomCode('garage');
-      this.closeGarage();
-      this.cb.onStartOnline(
-        this.selectedVehicle,
-        this.selectedColors[this.selectedVehicle],
-        this.selectedSpawn,
-        name,
-        room,
-        this.selectedMap
-      );
-    });
+    document.getElementById('btn-solo')?.addEventListener('click', () => this.cb.onEnterRoom(this.readAndPersistName('garage'), null));
+    document.getElementById('btn-lobby-back')?.addEventListener('click', () => this.cb.onLobbyBack());
+    document.getElementById('btn-lobby-invite')?.addEventListener('click', () => this.cb.onMpCopyLink());
 
     document.getElementById('btn-mp-panel')?.addEventListener('click', () => {
       const opening = this.elMpDrawer?.classList.toggle('hidden') === false;
@@ -557,6 +549,14 @@ export class OffroadHud {
     document.getElementById('btn-close-help')?.addEventListener('click', () => {
       document.getElementById('help-modal')?.classList.add('hidden');
     });
+  }
+
+  /** Marks the map in the start screen, also when somebody else has chosen it */
+  selectMap(mapId: MapId): void {
+    if (mapId === this.selectedMap) return;
+    this.selectedMap = mapId;
+    document.querySelectorAll<HTMLElement>('.map-card').forEach((c) => c.classList.toggle('active', c.dataset.map === mapId));
+    this.renderSpawnOptionsForMap(mapId);
   }
 
   private renderSpawnOptionsForMap(mapId: MapId): void {

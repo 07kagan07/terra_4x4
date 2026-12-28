@@ -1031,7 +1031,7 @@ input[type="text"]:focus {
   box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22);
 }
 
-.start-fields { display: grid; grid-template-columns: 1.15fr 0.85fr 1.2fr; gap: 10px; align-items: end; }
+.start-fields { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; align-items: end; }
 .start-fields label { display: grid; gap: 4px; min-width: 0; flex: 1; }
 .start-fields label span { font-size: 11px; color: #b6c2d1; white-space: nowrap; }
 .start-fields input, .start-fields select { width: 100%; height: 36px; box-sizing: border-box; font-size: 13px; }
@@ -1044,19 +1044,12 @@ input[type="text"]:focus {
   font-family: var(--font);
 }
 .start-fields option { background: #0f172a; }
-.sf-room { display: flex; gap: 6px; align-items: end; min-width: 0; }
-.sf-room .pill { height: 36px; }
 
 .btn-online {
   background: linear-gradient(135deg, #0284c7, #2563eb) !important;
   box-shadow: 0 6px 20px rgba(37, 99, 235, 0.35);
 }
 
-.btn-online.highlight {
-  box-shadow: 0 0 0 2px #fde047, 0 8px 26px rgba(37, 99, 235, 0.55);
-}
-
-.start-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 .mp-chip {
   display: inline-flex;
@@ -2001,8 +1994,8 @@ input[type="text"]:focus {
   .mc-title { font-size: 13px; }
   .color-dots { margin-top: 5px; }
   .garage-card .cdot { width: 18px; height: 18px; }
-  .start-fields input, .start-fields select, .sf-room .pill { height: 32px; }
-  .start-actions .btn-primary { padding: 9px 12px; }
+  .start-fields select { height: 32px; }
+  .start-fields .btn-primary { padding: 8px 12px; }
 }
 @media (max-width: 640px) and (min-height: 521px) {
   .garage-card { gap: 10px; padding: 12px 12px 8px; }
@@ -2014,9 +2007,6 @@ input[type="text"]:focus {
   .vehicle-card .color-dots { margin-top: 5px; gap: 6px; }
   .map-card { padding: 9px 10px; }
   .map-card .mc-title { font-size: 13px; }
-  .start-fields { grid-template-columns: 1fr 1fr; }
-  .sf-room { grid-column: 1 / -1; }
-  .start-actions .btn-primary { padding: 12px 8px; font-size: 14px; }
 }
 
 /* Job, condition and half shafts share one column under the alerts */
@@ -2153,3 +2143,51 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 .lock-card input { height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(0, 0, 0, 0.35); color: var(--text); font-size: 20px; letter-spacing: 0.18em; text-align: center; }
 .lock-card div { display: flex; justify-content: flex-end; gap: 8px; }
 .lock-card .dt-btn { min-height: 40px; padding: 0 18px; font-size: 14px; }
+
+/* Start screen in two steps: the room, then its map and the own vehicle */
+#garage-overlay[data-step='room'] .step-garage, #garage-overlay[data-step='garage'] .step-room { display: none; }
+#garage-overlay[data-step='room'] .garage-card { width: min(460px, 100%); }
+.step-room { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.step-room label { display: grid; gap: 5px; grid-column: 1 / -1; }
+.step-room label span { color: #b6c2d1; font-size: 12.5px; }
+.step-room input { width: 100%; height: 42px; box-sizing: border-box; font-size: 16px; }
+.step-room .btn-primary { padding: 13px 8px; font-size: 14.5px; }
+#btn-solo { grid-column: 1 / -1; min-height: 38px; font-size: 13.5px; }
+.step-garage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.lobby-bar { display: flex; align-items: center; gap: 10px; }
+.lobby-bar > b { white-space: nowrap; font-size: 15px; }
+.lobby-bar .pill { white-space: nowrap; }
+.solo #btn-lobby-invite { display: none; }
+.lobby-players { display: flex; flex: 1; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.lobby-player { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); font-size: 12px; white-space: nowrap; }
+.lobby-player.me { background: rgba(56, 189, 248, 0.18); }
+.lobby-player i { width: 10px; height: 10px; border: 1px solid rgba(255, 255, 255, 0.5); border-radius: 50%; }
+.lobby-player small { color: #b6c2d1; }
+.lobby-label { display: flex; align-items: baseline; gap: 10px; margin-bottom: -5px; }
+.lobby-label b { font-size: 13px; }
+.lobby-label span { color: #ffcf7a; font-size: 12.5px; }
+/* Guests see the one map the room is on */
+.guest .map-card:not(.active) { display: none; }
+.guest .map-mode-row { grid-template-columns: 1fr; }
+.guest .map-card { cursor: default; }
+.lobby-note { margin: 0; text-align: center; color: #ffcf7a; font-size: 13px; }
+.lobby-note:empty { display: none; }
+.lobby-note.bad { color: #fca5a5; }
+@media (max-height: 520px), (max-width: 640px) {
+  .lobby-players { flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; }
+  .lobby-player small, #btn-lobby-back span { display: none; }
+  .step-garage { gap: 7px; }
+  .lobby-label { margin-bottom: -3px; }
+}
+@media (max-height: 520px) {
+  .step-room { gap: 7px; }
+  .step-room input { height: 34px; }
+  .step-room .btn-primary { padding: 9px 8px; }
+  #btn-solo { min-height: 30px; }
+  #garage-overlay[data-step='garage'] .map-credit, #garage-overlay[data-step='garage'] .brand-header { display: none; }
+}
+@media (max-width: 640px) {
+  .lobby-bar { flex-wrap: wrap; gap: 6px 10px; }
+  .lobby-bar > b { flex: 1; }
+  .lobby-players { flex: 1 0 100%; order: 1; }
+}

@@ -190,6 +190,8 @@ class OffroadProvingGroundApp {
   private fpsFrames = 0;
   private fpsAccum = 0;
   private garageOpen = true;
+  /** On the map, also while the start screen is open again; false while still choosing for the first time */
+  private driving = false;
 
   // Pre-allocated zero-GC fixed-timestep interpolation snapshot & output
   private readonly prevPos = new THREE.Vector3();
@@ -419,6 +421,7 @@ class OffroadProvingGroundApp {
         this.hud.setMpStatus(status, room, this.remotePlayers.getCount());
         if (status !== 'connected' && this.radio.online) this.radio.setOnline(false);
         this.syncRoomControl();
+        this.syncLobby();
       },
       onWelcome: (_id, slot, room, peers, winchLinks) => {
         this.remotePlayers.replaceAllPeers(peers);
@@ -434,7 +437,8 @@ class OffroadProvingGroundApp {
           }
         }
         this.updateRoomQueryParam(room);
-        this.applySafeSpawnOffsetIfOccupied(slot);
+        if (this.driving) this.applySafeSpawnOffsetIfOccupied(slot);
+        if (this.garageOpen) this.hud.lobby.show('garage');
         this.hud.setMpStatus('connected', room, this.remotePlayers.getCount());
         this.hud.clearChatLog();
         this.hud.appendChatMessage({
@@ -592,6 +596,9 @@ class OffroadProvingGroundApp {
       onError: (code, msg) => {
         if (code === 'MAP_LOCKED') { void this.enterLockedRoom(); return; }
         this.hud.showAlert(`⚠️ ${msg}`, 'danger', 3200);
+        if (this.garageOpen) this.hud.lobby.note(msg, true);
+        // Turned away at the door: no waiting for a room that never comes
+        if (code === 'ROOM_FULL' && !this.mp.isConnected()) this.mp.disconnect();
       }
     });
 
@@ -621,11 +628,22 @@ class OffroadProvingGroundApp {
       onPreviewVehicle: (vid, colorHex) => this.previewVehicleInGarage(vid, colorHex),
       onStartDrive: (vid, colorHex, spawnId, mapId) => {
         if (this.audio.enabled) this.audio.unlock();
-        void this.startSession(vid, colorHex, spawnId, mapId, null);
+        void this.startSession(vid, colorHex, spawnId, mapId);
       },
-      onStartOnline: (vid, colorHex, spawnId, name, roomCode, mapId) => {
-        if (this.audio.enabled) this.audio.unlock();
-        void this.startSession(vid, colorHex, spawnId, mapId, { name, roomCode });
+      onEnterRoom: (name, roomCode) => this.enterRoom(name, roomCode),
+      onLobbyBack: () => {
+        this.driving = false;
+        if (this.mp.getStatus() !== 'offline') this.leaveRoom();
+        this.hud.lobby.show('room');
+      },
+      onPickMap: async (map) => {
+        if (!this.mp.mayControlRoom() || !(await this.mapLock.ask(map))) return false;
+        // Everybody waiting in the room sees it at once. In the middle of a drive it counts from the start button on.
+        if (!this.driving && this.mp.isConnected()) {
+          this.mp.map = map;
+          this.mp.sendMap(map);
+        }
+        return true;
       },
       onOpenGarage: () => {
         this.garageOpen = true;
@@ -731,21 +749,7 @@ class OffroadProvingGroundApp {
         });
       },
       onMpLeave: () => {
-        this.roomWinchLinks.clear();
-        this.activeLocalLinkId = null;
-        this.winchPickerOpen = false;
-        this.hud.updateWinchPickerMarkers([]);
-        if (this.physics.winch.active && this.physics.winch.isPeerTarget) {
-          this.physics.releaseWinch();
-          this.audio.playWinchClank(false);
-          this.hud.syncDrivetrainButtons(this.physics);
-        }
-        this.mp.disconnect();
-        this.remotePlayers.clearAll();
-        this.updateRoomQueryParam(null);
-        this.hud.setMpStatus('offline', null, 0);
-        this.hud.clearChatLog();
-        this.syncWinchStripHud();
+        this.leaveRoom();
         this.hud.showAlert('Odadan çıkıldı (Solo mod).', 'warn', 1800);
       },
       onMpCopyLink: () => this.copyInviteLink(),
@@ -1083,11 +1087,10 @@ class OffroadProvingGroundApp {
     vid: VehicleId,
     colorHex: string,
     spawnId: string,
-    mapId: MapId,
-    online: { name: string; roomCode: string } | null
+    mapId: MapId
   ): Promise<void> {
     // A guest drives on the map of the room, whatever card was picked in the garage.
-    const roomMap = !online && !this.mp.mayControlRoom() ? this.mp.roomMap : null, moved = roomMap !== null && roomMap !== mapId;
+    const roomMap = !this.mp.mayControlRoom() ? this.mp.roomMap : null, moved = roomMap !== null && roomMap !== mapId;
     if (moved) mapId = roomMap;
     if (!(await this.mapLock.ask(mapId))) {
       this.hud.openGarage();
@@ -1101,13 +1104,58 @@ class OffroadProvingGroundApp {
     }
     this.mp.map = mapId;
     this.garageOpen = false;
+    this.driving = true;
     this.spawnVehicle(vid, colorHex, spawnId);
-    if (online) {
-      this.mp.connectAndJoin(online.roomCode, { name: online.name, vehicleId: vid, color: colorHex });
-    } else if (this.mp.isConnected()) {
+    if (this.mp.isConnected()) {
+      this.applySafeSpawnOffsetIfOccupied(this.mp.localSlot);
       this.mp.sendProfile(this.hud.getLocalPlayerName(), vid, colorHex);
       this.mp.sendMap(mapId);
     }
+  }
+
+  /** First step of the start screen; the second one opens as soon as the room has answered. */
+  private enterRoom(name: string, roomCode: string | null): void {
+    if (this.audio.enabled) this.audio.unlock();
+    if (roomCode === null) {
+      if (this.mp.getStatus() !== 'offline') this.leaveRoom();
+      this.syncLobby();
+      this.hud.lobby.show('garage');
+      return;
+    }
+    this.hud.lobby.note('Odaya bağlanılıyor…');
+    window.setTimeout(() => {
+      if (this.garageOpen && this.mp.getStatus() === 'connecting') this.hud.lobby.note('Sunucu uyanıyor, bu bir dakika sürebilir…');
+    }, 5000);
+    // A new room starts with a map that is open to everybody or that this player may enter
+    if (this.mapLock.isLocked(this.hud.selectedMap)) this.hud.selectMap('konyaalti_feslikan');
+    this.mp.map = this.hud.selectedMap;
+    this.mp.connectAndJoin(roomCode, { name, vehicleId: this.activeVehicleId, color: this.activeColorHex });
+  }
+
+  private leaveRoom(): void {
+    this.roomWinchLinks.clear();
+    this.activeLocalLinkId = null;
+    this.winchPickerOpen = false;
+    this.hud.updateWinchPickerMarkers([]);
+    if (this.physics.winch.active && this.physics.winch.isPeerTarget) {
+      this.physics.releaseWinch();
+      this.audio.playWinchClank(false);
+      this.hud.syncDrivetrainButtons(this.physics);
+    }
+    this.mp.disconnect();
+    this.remotePlayers.clearAll();
+    this.updateRoomQueryParam(null);
+    this.hud.setMpStatus('offline', null, 0);
+    this.hud.clearChatLog();
+    this.syncWinchStripHud();
+  }
+
+  private syncLobby(): void {
+    const status = this.mp.getStatus();
+    this.hud.lobby.update({
+      room: status === 'offline' ? null : this.mp.roomCode ?? '', connected: status === 'connected', leads: this.mp.mayControlRoom(), hostId: this.mp.hostId, hostName: this.peerName(this.mp.hostId),
+      me: { name: this.hud.getLocalPlayerName(), vehicleId: this.activeVehicleId, color: this.activeColorHex, driving: this.driving }, peers: this.remotePlayers.getPeerSummaries(this.interpPos)
+    });
   }
 
   /** The room is on a map that needs the code: ask, then try again or stay alone */
@@ -1116,12 +1164,18 @@ class OffroadProvingGroundApp {
     this.mapLock.forget();
     // Any locked map will do, they share one code
     if (await this.mapLock.ask('kanyon_parkuru')) { this.mp.rejoin(); return; }
-    this.mp.disconnect();
-    this.hud.showAlert('Odanın haritası şifreli, tek kişilik devam ediyorsun', 'warn', 4500);
+    this.leaveRoom();
+    if (this.garageOpen) {
+      this.hud.lobby.show('room');
+      this.hud.lobby.note('Bu odanın haritası şifreli.', true);
+    } else this.hud.showAlert('Odanın haritası şifreli, tek kişilik devam ediyorsun', 'warn', 4500);
   }
 
   /** Everybody in a room drives on the same map; whoever comes later is brought there. */
   private async followRoomMap(map: MapId): Promise<void> {
+    // The host in the middle of a drive may be about to choose another one
+    if (!this.driving || !this.mp.isHost()) this.hud.selectMap(map);
+    if (!this.driving) this.mp.map = map;
     if (map === this.activeMapId || this.garageOpen) return;
     while (this.isLoadingMap) await new Promise((r) => setTimeout(r, 100));
     if (map === this.activeMapId || !(await this.ensureMapLoaded(map))) return;
@@ -1213,7 +1267,7 @@ class OffroadProvingGroundApp {
       this.physics.setDriveMode(spec.defaultMode);
       this.visual = createVehicleVisual(spec, colorHex);
       this.addVehicleToScene();
-      const sp = this.world.spawns.pad;
+      const here = this.physics.position, sp = this.world.spawns.pad ?? { x: here.x, z: here.z, headingRad: this.chaseHeadingSmooth };
       this.physics.resetAt(sp.x, sp.z, sp.headingRad, this.world);
       this.syncInterpToCurrent();
       this.chaseHeadingSmooth = sp.headingRad;
@@ -1372,17 +1426,18 @@ class OffroadProvingGroundApp {
   private copyInviteLink(): void {
     const room = this.mp.roomCode;
     if (!room) return;
+    const say = (t: string): void => { if (this.garageOpen) this.hud.lobby.note(t, false, 4000); else this.hud.showAlert(t, 'success', 2800); };
     // `localhost` means a different computer for everybody who gets the link
     const url = new URL(this.mp.lanUrl ?? window.location.href);
     url.searchParams.set('room', room);
     const inviteStr = url.toString();
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(inviteStr).then(
-        () => this.hud.showAlert(`🔗 Davet linki kopyalandı: ${room}`, 'success', 2400),
-        () => this.hud.showAlert(`Oda Kodu: ${room}`, 'success', 2800)
+        () => say(`🔗 Davet linki kopyalandı: ${room}`),
+        () => say(`Oda kodu: ${room}`)
       );
     } else {
-      this.hud.showAlert(`Oda Kodu: ${room}`, 'success', 2800);
+      say(`Oda kodu: ${room}`);
     }
   }
 
@@ -1390,7 +1445,8 @@ class OffroadProvingGroundApp {
     const summaries = this.remotePlayers.getPeerSummaries(this.physics.position);
     let occupied = false;
     for (const s of summaries) {
-      if (s.distanceM < 4) {
+      // Whoever is still choosing will stand here soon too; the first of the room keeps the place
+      if (s.driving ? s.distanceM < 4 : slot > 0) {
         occupied = true;
         break;
       }
@@ -1446,6 +1502,7 @@ class OffroadProvingGroundApp {
   }
 
   private refreshMpPlayersUi(): void {
+    this.syncLobby();
     this.hud.updateMpPlayersList(
       this.hud.getLocalPlayerName(),
       this.activeVehicleId,
@@ -2418,7 +2475,7 @@ class OffroadProvingGroundApp {
     this.syncVisualWithPose(brakingVisual, reverseVisual, centerGroundY);
 
     // Broadcast local vehicle pose at throttled 20 Hz when online
-    if (this.mp.isConnected()) {
+    if (this.mp.isConnected() && this.driving) {
       const ns = this._netState;
       ns.p[0] = this.interpPos.x;
       ns.p[1] = this.interpPos.y;
@@ -2460,7 +2517,9 @@ class OffroadProvingGroundApp {
       else delete ns.tr;
       this.mp.sendState(ns);
 
-      if (this.hud.isMpDrawerOpen()) {
+    }
+    if (this.mp.isConnected()) {
+      if (this.hud.isMpDrawerOpen() || this.garageOpen) {
         this.mpUiTimer += rawDt;
         if (this.mpUiTimer >= 0.5) {
           this.mpUiTimer = 0;
@@ -2594,7 +2653,7 @@ function showStartupError(err: unknown): void {
     : `Sayfayı yenile. Hata: ${err instanceof Error ? err.message : String(err)}`;
   box.append(title, text);
   document.body.appendChild(box);
-  for (const id of ['btn-start-drive', 'btn-start-online']) {
+  for (const id of ['btn-start-drive', 'btn-enter-room', 'btn-new-room', 'btn-solo']) {
     const btn = document.getElementById(id) as HTMLButtonElement | null;
     if (btn) {
       btn.disabled = true;
