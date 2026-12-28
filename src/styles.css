@@ -2217,3 +2217,4 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
   .open-rooms { gap: 4px; }
   .open-room { padding: 3px 10px; }
 }
+#btn-start-drive.waiting { background: rgba(34, 197, 94, 0.22); box-shadow: inset 0 0 0 1px #4ade80; color: #bbf7d0; font-size: 13px; }

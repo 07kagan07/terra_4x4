@@ -2,6 +2,7 @@ import { WebSocketServer } from 'ws';
 import { HTTPS_OFFSET } from './httpsTwin.mjs';
 import { codeFits, isLocked } from './mapLock.mjs';
 import { lanAddresses } from './selfSignedCert.mjs';
+import { newWork, onWork, workJoined, workLeft, workView } from './work.mjs';
 
 const MAX_ROOM_PLAYERS = 8;
 const HEARTBEAT_MS = 15000;
@@ -135,6 +136,7 @@ function peerSummary(peer, includeState = false) {
     vehicleId: peer.vehicleId,
     color: peer.color,
     slot: peer.slot,
+    ready: peer.ready,
     radio: peer.radio
   };
   if (includeState && peer.lastState) {
@@ -214,6 +216,13 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
     broadcastRoom(room, { t: 'host', id: client.id });
   }
 
+  /** Before the host has started the room nobody else gets on the map */
+  function setStarted(room, on) {
+    if (room.started === on) return;
+    room.started = on;
+    broadcastRoom(room, { t: 'started', on });
+  }
+
   /** Tries a map code for this player. 'wait' after too many wrong ones. */
   function tryCode(client, code) {
     if (client.mayAll) return 'ok';
@@ -256,9 +265,14 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
     });
     if (room.peers.size === 0) {
       rooms.delete(oldCode);
-    } else if (room.hostId === client.id) {
+      return;
+    }
+    workLeft(room, client, (m) => broadcastRoom(room, m));
+    if (room.hostId === client.id) {
       // The one who has been here longest takes over
       setHost(room, room.peers.values().next().value);
+      // Nobody has set out yet, so it is up to the new host
+      if (![...room.peers.values()].some((p) => p.lastState)) setStarted(room, false);
     }
   }
 
@@ -299,6 +313,10 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
       mayAll: false,
       address: String((isPublic && req.headers['x-forwarded-for']) || req.socket.remoteAddress || '').split(',')[0].trim(),
       lastState: null,
+      /** Waits in the room for the host to start */
+      ready: false,
+      /** Was on the road already when it came in */
+      driving: false,
       lastChatMs: 0,
       lastHornMs: 0,
       lastSoilResetMs: 0,
@@ -385,10 +403,12 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           client.color = sanitizeColor(msg.color, client.vehicleId);
           client.name = sanitizeName(msg.name, client.name);
           client.lastState = null;
+          client.ready = msg.ready === true;
 
           const key = sanitizeKey(msg.key), founder = room && key !== null && key === room.founderKey;
+          const fresh = !room;
           if (!room) {
-            room = { code: targetCode, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null, laps: new Map(), listed: targetCode === 'GENEL' || msg.listed === true };
+            room = { code: targetCode, started: false, work: newWork(), peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null, laps: new Map(), listed: targetCode === 'GENEL' || msg.listed === true };
             rooms.set(targetCode, room);
           }
 
@@ -401,6 +421,9 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           }
 
           room.peers.set(client.id, client);
+          // Somebody already on the road: opened the room from there, or comes back after a lost connection
+          if (msg.driving === true && (fresh || founder || msg.again === true)) setStarted(room, true);
+          client.driving = room.started && msg.driving === true;
 
           sendJson(ws, {
             t: 'welcome',
@@ -413,6 +436,8 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             slow: room.slow,
             dmg: room.dmg,
             listed: room.listed,
+            started: room.started,
+            work: workView(room),
             now: Date.now(),
             lanUrl,
             peers: existingPeers,
@@ -436,10 +461,32 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           const map = sanitizeMap(msg.map);
           if (room.hostId === client.id && map && map !== room.map && (client.mayAll || !isLocked(map))) {
             room.map = map;
+            room.work.job = null;
             // Whoever does not know the code cannot come along
             if (isLocked(map)) for (const p of [...room.peers.values()]) if (!p.mayAll) { removeClientFromRoom(p); refuseMap(p); }
             broadcastRoom(room, { t: 'room_map', map });
+            broadcastRoom(room, { t: 'work', w: workView(room) });
           } else sendJson(ws, { t: 'room_map', map: room.map });
+          break;
+        }
+
+        case 'start': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (room && room.hostId === client.id) setStarted(room, true);
+          break;
+        }
+
+        case 'work': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (room) onWork(room, client, msg, (m) => broadcastRoom(room, m));
+          break;
+        }
+
+        case 'ready': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (!room) return;
+          client.ready = msg.on === true;
+          broadcastRoom(room, { t: 'ready', id: client.id, on: client.ready }, client.id);
           break;
         }
 
@@ -515,8 +562,10 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
         case 'state': {
           if (!client.roomCode || !msg.s || typeof msg.s !== 'object') return;
           const room = rooms.get(client.roomCode);
-          if (!room) return;
+          if (!room || !room.started) return;
+          const first = !client.lastState;
           client.lastState = msg.s;
+          if (first) workJoined(room, (m) => broadcastRoom(room, m));
           broadcastRoom(
             room,
             {

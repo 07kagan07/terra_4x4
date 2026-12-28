@@ -11,7 +11,7 @@ import { WinchAnchor } from '../world/testBenchTerrain';
 import { cargoKind, TruckExtras } from '../game/cargo';
 import { hasBit } from '../game/upgrades';
 import type { GameWorld } from '../world/worldTypes';
-import { RemoteWreck } from './remoteWreck';
+import { RemoteWreck, type WreckNetState } from './remoteWreck';
 import { SOIL_PATCH_BOUNDS } from '../world/deformableSoil';
 import {
   FLAG_BRAKE,
@@ -424,6 +424,18 @@ export class RemotePlayerManager {
     outPos.copy(anchor.position);
     outVel.copy(entry.velocity);
     return true;
+  }
+
+  /** Newest report of the stranded truck this player looks after */
+  getWreck(peerId: string): WreckNetState | null {
+    const s = this.peers.get(peerId)?.snapshots;
+    return s?.length ? RemoteWreck.valid(s[s.length - 1].state.wr) : null;
+  }
+
+  getWreckHook(peerId: string, end: HookEnd, out: THREE.Vector3): boolean {
+    const w = this.peers.get(peerId)?.wreck;
+    if (w) w.hook(end, out);
+    return w !== undefined;
   }
 
   getPeerName(peerId: string): string | null {

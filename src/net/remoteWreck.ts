@@ -55,6 +55,13 @@ export class RemoteWreck {
     this.visual.syncFromRemotePose(p);
   }
 
+  /** Where the rope is tied */
+  hook(end: 'front' | 'rear', out: THREE.Vector3): THREE.Vector3 {
+    const s = VEHICLE_SPECS[this.vehicle as VehicleId], front = end === 'front';
+    return out.set(0, s.groundClearance - s.cgHeight + (front ? 0.28 : 0.25), front ? s.wheelbase * (1 - s.frontWeightBias) + s.frontOverhang : -s.wheelbase * s.frontWeightBias - s.rearOverhang)
+      .applyQuaternion(this.pose.quaternion).add(this.pose.position);
+  }
+
   dispose(): void {
     this.scene.remove(this.visual.root);
     this.visual.dispose();

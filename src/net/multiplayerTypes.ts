@@ -16,6 +16,8 @@ export interface PeerProfile {
   slot: number;
   /** radio channel */
   radio?: number;
+  /** Waits for the founder to start */
+  ready?: boolean;
 }
 
 export interface VehicleNetState {
@@ -63,6 +65,25 @@ export interface RoomSummary {
   map: string | null;
   /** Name of the founder */
   host: string;
+}
+
+/** The job of the room as the server keeps it */
+export interface RoomWork {
+  map: string | null;
+  day: string;
+  round: number;
+  job: {
+    id: string;
+    kind: 'haul' | 'rescue';
+    by: string;
+    /** Loads: all, delivered, and who has one on board */
+    need: number;
+    done: number;
+    carry: string[];
+    /** Whose game moves the stranded truck, and whether it is on the rope */
+    owner: string | null;
+    tow: boolean;
+  } | null;
 }
 
 export interface ChatMessage {

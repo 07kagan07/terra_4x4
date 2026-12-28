@@ -7,6 +7,7 @@ import {
   PeerProfile,
   PeerWithState,
   RoomSummary,
+  RoomWork,
   RoomWinchLink,
   VehicleNetState,
   WinchMode,
@@ -45,6 +46,11 @@ export interface MultiplayerClientEvents {
   onWinchLinkUpdate: (linkId: string, mode: WinchMode, restLength: number) => void;
   onWinchLinkRemove: (linkId: string, byName?: string) => void;
   onListed: () => void;
+  /** `joined`: told on arrival */
+  onWork: (work: RoomWork, joined: boolean) => void;
+  onWorkPaid: (quality: number, players: number) => void;
+  /** The founder has started the room, or a player is ready */
+  onStarted: () => void;
   onRoomsList: (rooms: RoomSummary[]) => void;
   onPing: (pingMs: number) => void;
   onError: (code: string, msg: string) => void;
@@ -92,6 +98,12 @@ export class MultiplayerClient {
   roomCode: string | null = null;
   /** The room stands in the list that everybody sees */
   listed = true;
+  /** The founder has opened the way to the map */
+  started = false;
+  ready = false;
+  readonly readyPeers = new Set<string>();
+  isDriving: () => boolean = () => false;
+  private joinedRoom: string | null = null;
   pingMs = 0;
   /** Address for other computers, when the game was opened as localhost */
   lanUrl: string | null = null;
@@ -257,6 +269,19 @@ export class MultiplayerClient {
     this.sendRaw({ t: 'map', map });
   }
 
+  mayStart(): boolean {
+    return this.status === 'offline' || this.isDriving() || (this.isConnected() && (this.isHost() || this.started));
+  }
+
+  sendWork(msg: Record<string, unknown>): void { this.sendRaw({ t: 'work', ...msg }); }
+
+  sendStart(): void { this.sendRaw({ t: 'start' }); }
+
+  sendReady(on: boolean): void {
+    this.ready = on;
+    this.sendRaw({ t: 'ready', on });
+  }
+
   sendListed(on: boolean): void { this.sendRaw({ t: 'listed', on }); }
 
   sendState(state: VehicleNetState): void {
@@ -387,6 +412,8 @@ export class MultiplayerClient {
     this.hostId = null;
     this.roomMap = null;
     this.listed = true;
+    this.started = this.ready = false;
+    this.joinedRoom = null;
     this.roomCode = null;
     this.setStatus('offline', null);
   }
@@ -395,11 +422,16 @@ export class MultiplayerClient {
   rejoin(): void { this.connectAndJoin(this.pendingRoom, this.pendingProfile); }
 
   private sendJoin(): void {
+    const again = this.joinedRoom === this.pendingRoom;
+    if (!again) this.ready = false;
     this.sendRaw({
       t: 'join',
       room: this.pendingRoom,
       map: this.map,
       listed: this.listed,
+      driving: this.isDriving(),
+      again,
+      ready: this.ready,
       key: founderKey(),
       code: this.mapCode() ?? undefined,
       name: this.pendingProfile.name,
@@ -449,11 +481,36 @@ export class MultiplayerClient {
         const winchLinks = Array.isArray(msg.winchLinks) ? (msg.winchLinks as RoomWinchLink[]) : [];
         this.hostId = typeof msg.host === 'string' ? msg.host : null;
         this.listed = msg.listed !== false;
+        this.started = msg.started === true;
+        this.joinedRoom = room;
+        this.readyPeers.clear();
+        for (const p of peers) if (p.ready) this.readyPeers.add(p.id);
         this.setStatus('connected', room);
         this.events.onWelcome(this.localId, this.localSlot, room, peers, winchLinks);
         this.events.onRoomSettings(msg.wx && typeof msg.wx === 'object' ? (msg.wx as Partial<WeatherState>) : null, Number(msg.slow) || 1, true, typeof msg.dmg === 'number' ? msg.dmg : null);
         this.takeRoomMap(msg.map);
+        this.events.onStarted();
+        if (msg.work) this.events.onWork(msg.work as RoomWork, true);
         this.sendRaw({ t: 'ping', ct: performance.now() });
+        break;
+      }
+      case 'work': {
+        this.events.onWork(msg.w as RoomWork, false);
+        break;
+      }
+      case 'work_paid': {
+        this.events.onWorkPaid(Number(msg.q) || 0, Number(msg.n) || 1);
+        break;
+      }
+      case 'started': {
+        this.started = msg.on === true;
+        this.events.onStarted();
+        break;
+      }
+      case 'ready': {
+        if (msg.on === true) this.readyPeers.add(String(msg.id));
+        else this.readyPeers.delete(String(msg.id));
+        this.events.onStarted();
         break;
       }
       case 'listed': {

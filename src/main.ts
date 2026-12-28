@@ -368,7 +368,11 @@ class OffroadProvingGroundApp {
     this.jobs = new Jobs(this.scene, document.getElementById('status-stack')!, this.career, {
       alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
       sound: (k) => (k === 'paid' ? this.audio.playAxle('repair', 0) : this.audio.playMechanicalClunk(k === 'drop' ? 120 : 160)),
-      friend: this.nearestFriend,
+      team: () => (this.mp.getStatus() === 'offline' ? null : { id: this.mp.localId ?? '', connected: this.mp.isConnected(), host: this.mp.isHost() }),
+      send: (msg) => this.mp.sendWork(msg),
+      nameOf: (id) => (id === this.mp.localId ? 'Sen' : this.remotePlayers.getPeerName(id) ?? 'Arkadaşın'),
+      where: (id) => this.remotePlayers.getPeerPosition(id),
+      wreckOf: (id) => this.remotePlayers.getWreck(id),
       others: () => this.remotePlayers.getColliders(),
       changed: () => { this.syncExtras(); this.workPanel?.refresh(); }
     });
@@ -419,6 +423,7 @@ class OffroadProvingGroundApp {
     this.mp = new MultiplayerClient({
       onStatusChange: (status, room) => {
         this.hud.setMpStatus(status, room, this.remotePlayers.getCount());
+        if (status === 'offline') this.jobs.sync(null, this.physics);
         if (status !== 'connected' && this.radio.online) this.radio.setOnline(false);
         this.syncRoomControl();
         this.syncLobby();
@@ -437,6 +442,12 @@ class OffroadProvingGroundApp {
           }
         }
         this.updateRoomQueryParam(room);
+        if (!this.mp.mayControlRoom() && !this.mp.started) {
+          // Came from the road into a room that has not set out yet
+          if (this.driving) this.hud.openGarage();
+          this.driving = false;
+          this.garageOpen = true;
+        }
         if (this.driving) this.applySafeSpawnOffsetIfOccupied(slot);
         if (this.garageOpen) this.hud.lobby.show('garage');
         this.hud.setMpStatus('connected', room, this.remotePlayers.getCount());
@@ -587,7 +598,13 @@ class OffroadProvingGroundApp {
         this.resetLocalSoilOnly();
         this.hud.showAlert(`🧹 ${name} çamur ve lastik izlerini sıfırladı.`, 'warn', 2200);
       },
+      onWork: (work, joined) => this.jobs.sync(work, this.physics, joined),
+      onWorkPaid: (q, n) => this.jobs.paid(this.physics, q, n),
       onListed: () => this.syncLobby(),
+      onStarted: () => {
+        this.syncLobby();
+        if (this.mp.started && this.mp.ready && !this.driving && this.garageOpen) this.hud.startDrive();
+      },
       onRoomsList: (rooms) => {
         this.hud.updateMpRoomsList(rooms);
         this.hud.lobby.setRooms(rooms);
@@ -604,6 +621,7 @@ class OffroadProvingGroundApp {
       }
     });
 
+    this.mp.isDriving = () => this.driving;
     this.mp.mapCode = () => this.mapLock.code;
     this.mapLock.onOpen = () => this.mp.sendMapCode();
 
@@ -757,6 +775,12 @@ class OffroadProvingGroundApp {
       onMpCopyLink: () => this.copyInviteLink(),
       onMpSendChat: (text) => this.mp.sendChat(text),
       onMpTeleportToPeer: (peerId) => this.teleportToPeer(peerId),
+      onStartPressed: () => {
+        if (this.mp.mayStart()) return true;
+        if (this.mp.isConnected()) this.mp.sendReady(!this.mp.ready);
+        this.syncLobby();
+        return false;
+      },
       onToggleListed: () => this.mp.sendListed(!this.mp.listed),
       onMpRequestRooms: () => this.mp.requestRoomsList()
     });
@@ -1108,11 +1132,13 @@ class OffroadProvingGroundApp {
     this.mp.map = mapId;
     this.garageOpen = false;
     this.driving = true;
+    this.mp.ready = false;
     this.spawnVehicle(vid, colorHex, spawnId);
     if (this.mp.isConnected()) {
       this.applySafeSpawnOffsetIfOccupied(this.mp.localSlot);
       this.mp.sendProfile(this.hud.getLocalPlayerName(), vid, colorHex);
       this.mp.sendMap(mapId);
+      if (this.mp.isHost()) this.mp.sendStart();
     }
   }
 
@@ -1156,7 +1182,7 @@ class OffroadProvingGroundApp {
   private syncLobby(): void {
     const status = this.mp.getStatus();
     this.hud.lobby.update({
-      room: status === 'offline' ? null : this.mp.roomCode ?? '', connected: status === 'connected', leads: this.mp.mayControlRoom(), listed: this.mp.listed, hostId: this.mp.hostId, hostName: this.peerName(this.mp.hostId),
+      room: status === 'offline' ? null : this.mp.roomCode ?? '', connected: status === 'connected', leads: this.mp.mayControlRoom(), listed: this.mp.listed, mayStart: this.mp.mayStart(), started: this.mp.started, ready: this.mp.ready, readyPeers: [...this.mp.readyPeers], hostId: this.mp.hostId, hostName: this.peerName(this.mp.hostId),
       me: { name: this.hud.getLocalPlayerName(), vehicleId: this.activeVehicleId, color: this.activeColorHex, driving: this.driving }, peers: this.remotePlayers.getPeerSummaries(this.interpPos)
     });
   }
@@ -1953,7 +1979,14 @@ class OffroadProvingGroundApp {
         if (!hasStart) continue;
 
         if (lnk.targetKind === 'world') {
-          if (lnk.targetPos) {
+          const own = lnk.ownerId === localId && this.physics.winch.active ? this.physics.winch.anchor : null;
+          if (own) {
+            // A stranded truck moves with the rope
+            req.endPos.copy(own.position);
+            hasEnd = true;
+          } else if (lnk.targetId.startsWith('wreck:')) {
+            hasEnd = this.remotePlayers.getWreckHook(lnk.ownerId, lnk.targetId === 'wreck:rear' ? 'rear' : 'front', req.endPos);
+          } else if (lnk.targetPos) {
             req.endPos.set(lnk.targetPos[0], lnk.targetPos[1], lnk.targetPos[2]);
             hasEnd = true;
           } else {
@@ -2445,6 +2478,13 @@ class OffroadProvingGroundApp {
       this.hud.syncDrivetrainButtons(this.physics);
       this.syncWinchStripHud();
       this.hud.showAlert('⚠️ Vinç halatı koptu (44 m aşıldı)!', 'danger', 2800);
+    } else if (!this.physics.winch.active && this.activeLocalLinkId) {
+      // Let go by the game itself, as at the end of a rescue
+      this.mp.sendWinchDetach(this.activeLocalLinkId);
+      this.roomWinchLinks.delete(this.activeLocalLinkId);
+      this.activeLocalLinkId = null;
+      this.hud.syncDrivetrainButtons(this.physics);
+      this.syncWinchStripHud();
     } else if (this.physics.winch.active && this.activeLocalLinkId && this.mp.isConnected()) {
       const lnk = this.roomWinchLinks.get(this.activeLocalLinkId);
       if (lnk) {

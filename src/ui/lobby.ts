@@ -10,6 +10,11 @@ export interface LobbyView {
   leads: boolean;
   /** Strangers find the room in the list */
   listed: boolean;
+  mayStart: boolean;
+  /** The founder has started */
+  started: boolean;
+  ready: boolean;
+  readyPeers: string[];
   hostId: string | null;
   hostName: string;
   me: { name: string; vehicleId: VehicleId; color: string; driving: boolean };
@@ -28,6 +33,7 @@ export class Lobby {
   private readonly list = document.getElementById('open-rooms')!;
   private readonly more = document.getElementById('btn-more-rooms')!;
   private readonly listed = document.getElementById('btn-lobby-listed')!;
+  private readonly start = document.getElementById('btn-start-drive') as HTMLButtonElement;
   private rooms: RoomSummary[] = [];
   private page = 0;
   private ask: () => void = () => {};
@@ -95,7 +101,7 @@ export class Lobby {
   }
 
   update(v: LobbyView): void {
-    const key = JSON.stringify([v.room, v.connected, v.leads, v.listed, v.hostId, v.hostName, v.me, v.peers.map((p) => [p.id, p.name, p.vehicleId, p.color, p.driving])]);
+    const key = JSON.stringify([v.room, v.connected, v.leads, v.listed, v.mayStart, v.started, v.ready, v.readyPeers, v.hostId, v.hostName, v.me, v.peers.map((p) => [p.id, p.name, p.vehicleId, p.color, p.driving])]);
     if (key === this.drawn) return;
     this.drawn = key;
     const online = v.room !== null;
@@ -106,19 +112,24 @@ export class Lobby {
     this.listed.textContent = v.listed ? 'Listede' : 'Gizli';
     this.listed.title = v.listed ? 'Oda herkesin gördüğü listede. Gizlemek için dokun.' : 'Odaya yalnızca kodu bilen girer. Listeye koymak için dokun.';
     this.listed.classList.toggle('on', v.listed);
+    const ready = v.peers.filter((p) => v.readyPeers.includes(p.id)).length;
+    this.start.disabled = online && !v.connected && !v.mayStart;
+    this.start.classList.toggle('waiting', !v.mayStart && v.ready);
+    this.start.textContent = !v.mayStart ? (v.ready ? 'HAZIRSIN ✓ KURUCU BEKLENİYOR' : 'HAZIRIM')
+      : online && v.leads && !v.started && v.peers.length ? `BAŞLAT (${ready}/${v.peers.length} hazır)` : 'BAŞLA';
     this.mapNote.textContent = !online ? '' : v.leads ? 'Odayı sen kurdun, haritayı sen seçiyorsun' : `${v.hostName} seçiyor`;
-    const chip = (name: string, vehicle: VehicleId, color: string, host: boolean, driving: boolean, me: boolean): HTMLElement => {
+    const chip = (name: string, vehicle: VehicleId, color: string, host: boolean, driving: boolean, me: boolean, isReady: boolean): HTMLElement => {
       const el = document.createElement('span'), dot = document.createElement('i'), b = document.createElement('b'), small = document.createElement('small');
       el.className = me ? 'lobby-player me' : 'lobby-player';
       dot.style.background = color;
-      b.textContent = `${host ? '👑 ' : ''}${name}${me ? ' (sen)' : ''}`;
+      b.textContent = `${host ? '👑 ' : ''}${name}${me ? ' (sen)' : ''}${isReady && !driving && !host ? ' ✓' : ''}`;
       small.textContent = `${VEHICLE_SPECS[vehicle].displayName.split(' ').slice(1, 2).join('')}${driving ? ' • sürüyor' : ''}`;
       el.append(dot, b, small);
       return el;
     };
     this.players.replaceChildren(...(online ? [
-      chip(v.me.name, v.me.vehicleId, v.me.color, v.leads, v.me.driving, true),
-      ...v.peers.map((p) => chip(p.name, p.vehicleId, p.color, p.id === v.hostId, p.driving, false))
+      chip(v.me.name, v.me.vehicleId, v.me.color, v.leads, v.me.driving, true, v.ready),
+      ...v.peers.map((p) => chip(p.name, p.vehicleId, p.color, p.id === v.hostId, p.driving, false, v.readyPeers.includes(p.id)))
     ] : []));
   }
 }

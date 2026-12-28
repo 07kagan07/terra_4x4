@@ -70,6 +70,8 @@ export interface HudCallbacks {
   onMpSendChat: (text: string) => void;
   onMpTeleportToPeer: (peerId: string) => void;
   onToggleListed: () => void;
+  /** True when the drive may begin; otherwise the player is marked as ready */
+  onStartPressed: () => boolean;
   onMpRequestRooms: () => void;
 }
 
@@ -355,13 +357,7 @@ export class OffroadHud {
     this.renderSpawnOptionsForMap(this.selectedMap);
 
     document.getElementById('btn-start-drive')?.addEventListener('click', () => {
-      this.closeGarage();
-      this.cb.onStartDrive(
-        this.selectedVehicle,
-        this.selectedColors[this.selectedVehicle],
-        this.selectedSpawn,
-        this.selectedMap
-      );
+      if (this.cb.onStartPressed()) this.startDrive();
     });
 
     document.getElementById('step-room')?.addEventListener('submit', (e) => {
@@ -556,6 +552,11 @@ export class OffroadHud {
     document.getElementById('btn-close-help')?.addEventListener('click', () => {
       document.getElementById('help-modal')?.classList.add('hidden');
     });
+  }
+
+  startDrive(): void {
+    this.closeGarage();
+    this.cb.onStartDrive(this.selectedVehicle, this.selectedColors[this.selectedVehicle], this.selectedSpawn, this.selectedMap);
   }
 
   /** Marks the map in the start screen, also when somebody else has chosen it */
