@@ -287,6 +287,17 @@ export class Jobs {
     return [[`1/2 ${icon} Önce yükü al: ${name}`, near ? 'Yükleniyor, bekle…' : d < 45 ? `${stop}, yük kasaya konur` : this.guide.left > 1500 ? `${where} ya da İşler (J) menüsünden yanına git` : `${where}: ${j.fromName}`], 'Yükü buradan al'];
   }
 
+  /** Places of the current job for the large map */
+  stops(): Array<{ x: number; z: number; text: string; now: boolean }> {
+    const j = this.active, t = this.target;
+    if (!j || !t || !this.world) return [];
+    const last = this.phase === 'haul' || this.phase === 'tow', to = this.world.spawns[j.to];
+    const now = last ? (this.wreck ? `Buraya çek: ${j.toName}` : `Teslim et: ${j.toName}`) : this.wreck ? 'Mahsur araç' : this.phase === 'lost' ? 'Düşen yük' : `Yükü al: ${j.fromName}`;
+    const out = [{ x: t.x, z: t.z, text: now, now: true }];
+    if (!last && to) out.push({ x: to.x, z: to.z, text: `Sonra buraya: ${j.toName}`, now: false });
+    return out;
+  }
+
   /** Metres from here to where the job begins */
   away(j: Job, p: Spot): number {
     const s = this.world?.spawns[j.from];

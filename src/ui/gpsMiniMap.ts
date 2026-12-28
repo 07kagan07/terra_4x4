@@ -33,15 +33,15 @@ export class GpsMiniMap {
   private ensureHiDpi(): void {
     if (!this.canvas || !this.ctx) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const targetW = Math.round(this.cssW * dpr);
-    const targetH = Math.round(this.cssH * dpr);
+    // The style sheet decides how large it is shown; everything is drawn in units of the first size
+    const shown = this.canvas.clientWidth || this.cssW;
+    const targetW = Math.round(shown * dpr);
+    const targetH = Math.round(shown * dpr);
     if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
       this.canvas.height = targetH;
-      this.canvas.style.width = `${this.cssW}px`;
-      this.canvas.style.height = `${this.cssH}px`;
     }
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.ctx.setTransform(targetW / this.cssW, 0, 0, targetH / this.cssH, 0, 0);
   }
 
   setNavData(data: MapNavData | null): void {
@@ -332,7 +332,7 @@ export class GpsMiniMap {
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
+      ctx.arc(sx, sy, f.name === 'Hedef' ? 6.5 : 4.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }

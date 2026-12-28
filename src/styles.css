@@ -1556,7 +1556,8 @@ input[type="text"]:focus {
   background: rgba(11, 16, 23, 0.72);
   border: 1px solid rgba(56, 189, 248, 0.30);
   border-radius: 14px;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 .gps-panel canvas {
@@ -2101,3 +2102,32 @@ body.photo :is(#hud, #touch-controls, .radio-set, .cinematic-vignette) { visibil
 .photo-flash { position: fixed; inset: 0; z-index: 61; background: #fff; opacity: 0; pointer-events: none; }
 .photo-flash.go { animation: photo-flash 0.45s ease-out; }
 @keyframes photo-flash { from { opacity: 0.85; } to { opacity: 0; } }
+
+.gps-hint { color: #ffcf7a; }
+body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
+/* Large screens have room for a larger small map; the course times move up with it */
+@media (min-width: 1000px) and (min-height: 700px) {
+  body:not(:has(#touch-controls:not(.hidden))) {
+    & .gps-panel canvas { width: 210px; height: 210px; }
+    & .trail-panel { bottom: 296px; width: 224px; }
+  }
+}
+@media (min-width: 1000px) and (max-width: 1420px) and (min-height: 700px) {
+  body:not(:has(#touch-controls:not(.hidden))) {
+    & .gps-panel { bottom: 88px; }
+    & .trail-panel { bottom: 372px; }
+  }
+}
+
+/* Large map */
+.big-map { position: fixed; inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); margin: auto; max-width: 1280px; z-index: 40; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: rgba(20, 29, 38, 0.93); }
+.big-map.hidden { display: none; }
+.bm-head { display: flex; align-items: center; gap: 12px; padding: 9px 12px; }
+.bm-head b { color: #ffcf7a; font-size: 17px; }
+.bm-head span { flex: 1; color: var(--muted); font-size: 13px; }
+.big-map canvas { flex: 1; min-height: 0; width: 100%; display: block; cursor: grab; touch-action: none; }
+.big-map canvas:active { cursor: grabbing; }
+.bm-tools { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
+.bm-tools .dt-btn, .bm-head .dt-btn { min-width: 38px; min-height: 36px; padding: 0 12px; background: rgba(15, 23, 42, 0.92); font-size: 13px; }
+@media (max-width: 640px) { .bm-head span { display: none; } .bm-head b { flex: 1; font-size: 14px; } }
+.gps-meta strong { max-width: none !important; }

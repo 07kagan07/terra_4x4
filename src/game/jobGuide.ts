@@ -112,6 +112,17 @@ export class JobGuide {
     return Math.abs(this.along(p.s, q.s)) + (p.d > 15 ? p.d : 0) + (q.d > 15 ? q.d : 0);
   }
 
+  /** The whole way for the large map, x and z in turn */
+  path(a: Spot, b: Spot): number[] {
+    const out = [a.x, a.z];
+    if (this.X.length > 1) {
+      const p = this.project(a), way = this.along(p.s, this.project(b).s), step = Math.max(12, Math.abs(way) / 900);
+      for (let s = 0; s < Math.abs(way); s += step) { const e = this.at(p.s + Math.sign(way) * s); out.push(e.x, e.z); }
+    }
+    out.push(b.x, b.z);
+    return out;
+  }
+
   /** A few times a second */
   update(truck: Spot, heading: number, goal: Spot, text: string): void {
     const w = this.world;

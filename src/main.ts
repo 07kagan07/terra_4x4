@@ -24,6 +24,7 @@ import { lira, WorkPanel } from './ui/workPanel';
 import { clock, TrailRun } from './ui/trailRun';
 import { viewTarget } from './render/foliage';
 import type { GameWorld, MapId } from './world/worldTypes';
+import { BigMap } from './ui/bigMap';
 import { GpsFriendMarker, GpsMiniMap } from './ui/gpsMiniMap';
 import { VEHICLE_SPECS, VehicleId, VehicleSpec, DriveMode } from './vehicles/specs';
 import { ExternalWinchConstraint, VehiclePhysics } from './physics/vehiclePhysics';
@@ -129,6 +130,7 @@ class OffroadProvingGroundApp {
   private trailRun: TrailRun | null = null;
   private activeMapId: MapId = 'proving_ground';
   private gpsMiniMap: GpsMiniMap;
+  private bigMap: BigMap;
   private gpsTimer = 0;
   private readonly _gpsFriends: GpsFriendMarker[] = [];
   private isLoadingMap = false;
@@ -348,6 +350,15 @@ class OffroadProvingGroundApp {
       this.shareTimer = window.setTimeout(() => this.shareRoomSettings(), 150);
     };
     this.gpsMiniMap = new GpsMiniMap(document.getElementById('gps-canvas') as HTMLCanvasElement | null);
+    this.bigMap = new BigMap(() => {
+      const p = this.interpPos, goal = this.jobs.target;
+      this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
+      return {
+        x: p.x, z: p.z, heading: Math.atan2(this._fwd.x, this._fwd.z), friends: this._gpsFriends.filter((f) => f.name !== 'Hedef'),
+        stops: this.jobs.stops(), path: goal ? this.jobs.guide.path(p, goal) : [], left: goal ? this.jobs.guide.distance(p, goal) : 0
+      };
+    }, () => this.workPanel.toggle(true, 'jobs'));
+    document.getElementById('gps-panel')?.addEventListener('click', () => this.toggleMap());
     this.particles = new TerrainParticleSystem();
     this.scene.add(this.particles.points);
     this.jobs = new Jobs(this.scene, document.getElementById('status-stack')!, this.career, {
@@ -815,6 +826,7 @@ class OffroadProvingGroundApp {
         if (!this.garageOpen) this.settingsPanel.toggle();
       },
       onPhoto: () => this.togglePhoto(),
+      onToggleMap: () => this.toggleMap(),
       onToggleWork: () => {
         if (!this.garageOpen && !this.settingsPanel.open) this.workPanel.toggle();
       },
@@ -943,6 +955,12 @@ class OffroadProvingGroundApp {
     }
   }
 
+  private toggleMap(): void {
+    if (this.bigMap.open) this.bigMap.toggle(false);
+    else if (!this.bigMap.ready) { if (!this.garageOpen) this.hud.showAlert('Test alanı küçük, haritası yok', 'warn', 2000); }
+    else if (!this.isUiModalOpen()) this.bigMap.toggle(true);
+  }
+
   private togglePhoto(): void {
     if (!this.garageOpen && !this.settingsPanel.open && !this.workPanel.open) this.photo.toggle();
   }
@@ -981,6 +999,7 @@ class OffroadProvingGroundApp {
       this.remotePlayers.setWorld(this.world);
       this.winchVisuals.setWorld(this.world);
       this.gpsMiniMap.setNavData(null);
+      this.bigMap.setNavData(null);
       this.jobs.setWorld(this.world, null, this.physics);
       this.ghost.load(null);
       this.hud.syncTeleportDropdown('proving_ground', undefined, 'rocks');
@@ -1042,6 +1061,7 @@ class OffroadProvingGroundApp {
       this.jobs.setWorld(this.world, course ? this.trailRun!.trail : null, this.physics);
       await this.warmUpShaders();
       this.gpsMiniMap.setNavData(next.getMapNavData());
+      this.bigMap.setNavData(next.getMapNavData());
       this.hud.syncTeleportDropdown(mapId, undefined, Object.keys(next.spawns)[0]);
       return true;
     } catch (err) {
@@ -2523,6 +2543,8 @@ class OffroadProvingGroundApp {
             this.jobs.guide.line
           );
           this.hud.updateGpsStats(stats);
+          if (this.garageOpen) this.bigMap.toggle(false);
+          this.bigMap.draw();
         }
       }
     }
