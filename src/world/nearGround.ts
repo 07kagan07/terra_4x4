@@ -53,18 +53,20 @@ export interface NearBase {
   gap: number;
   /** Town: 1 where the ground beside the road is paved */
   hard: number;
+  /** Up to 0.45: how hard the snow is trodden (thinner loose layer, bluish). Above 0.5: bare ice, hardly any grip. */
+  ice?: number;
 }
 export type NearEvaluator = (x: number, z: number, out: NearBase) => void;
 
-const FIELDS = 19;
-const F_URBAN = 15, F_GAP = 16, F_HARD = 17;
+const FIELDS = 20;
+const F_URBAN = 15, F_GAP = 16, F_HARD = 17, F_ICE = 18;
 /** last field: height of the mid ring's vertex */
-const F_MID = 18;
-const SURFACES: SurfaceType[] = ['asphalt', 'packed_dirt', 'grass', 'mud', 'sand', 'rock', 'snow', 'forest_soil', 'water_bed', 'gravel'];
-const S_ASPHALT = 0, S_DIRT = 1, S_GRASS = 2, S_MUD = 3, S_SAND = 4, S_ROCK = 5, S_SNOW = 6, S_LITTER = 7, S_WATER = 8;
+const F_MID = 19;
+const SURFACES: SurfaceType[] = ['asphalt', 'packed_dirt', 'grass', 'mud', 'sand', 'rock', 'snow', 'forest_soil', 'water_bed', 'gravel', 'ice'];
+const S_ASPHALT = 0, S_DIRT = 1, S_GRASS = 2, S_MUD = 3, S_SAND = 4, S_ROCK = 5, S_SNOW = 6, S_LITTER = 7, S_WATER = 8, S_ICE = 10;
 
 /** Deepest rut per surface (same limits as the sinkage model) and how the soil piles up beside the tyre. */
-const SOFT = SURFACES.map((n, i) => (i === S_ASPHALT || i === S_ROCK ? 0 : SOIL_PROFILES[n].maxSinkage));
+const SOFT = SURFACES.map((n, i) => (i === S_ASPHALT || i === S_ROCK || i === S_ICE ? 0 : SOIL_PROFILES[n].maxSinkage));
 const STYLES: SoilStyle[] = SURFACES.map(() => ({ heap: 0.25, bermMax: 0.03, wall: 1.6, band: 0.22, settle: 0.1 }));
 STYLES[S_MUD] = { heap: 0.55, bermMax: 0.14, wall: 1.9, band: 0.21, settle: 0.06 };
 STYLES[S_SAND] = { heap: 0.75, bermMax: 0.10, wall: 0.95, band: 0.27, settle: 0.15 };
@@ -179,7 +181,7 @@ export class NearGround {
   private readonly texH: THREE.DataTexture;
   private readonly texA = byteTexture(NG_N, 4, false);
   private readonly texB = byteTexture(NG_N, 4, false);
-  private readonly texX = byteTexture(NG_N, 4, false); // -, -, wet, trample
+  private readonly texX = byteTexture(NG_N, 4, false); // ice, -, wet, trample
   private readonly tread = byteTexture(TREAD_N, 2, true); // imprint, mud smear
   private readonly dA: Uint8Array;
   private readonly dB: Uint8Array;
@@ -397,11 +399,12 @@ export class NearGround {
     const o = i * FIELDS;
     if (this.latX[i] !== lx || this.latZ[i] !== lz) {
       const b = this.base, L = this.lattice;
+      b.ice = 0;
       this.evaluate(lx * LAT, lz * LAT, b);
       L[o] = b.height; L[o + 1] = b.coarse; L[o + 2] = b.roadDist; L[o + 3] = b.roadHalfW; L[o + 4] = b.paved;
       L[o + 5] = b.dirtRoad; L[o + 6] = b.waterY; L[o + 7] = b.wet; L[o + 8] = b.dirt; L[o + 9] = b.grass;
       L[o + 10] = b.mud; L[o + 11] = b.sand; L[o + 12] = b.rock; L[o + 13] = b.snow; L[o + 14] = b.litter;
-      L[o + F_URBAN] = b.urban; L[o + F_GAP] = b.gap; L[o + F_HARD] = b.hard;
+      L[o + F_URBAN] = b.urban; L[o + F_GAP] = b.gap; L[o + F_HARD] = b.hard; L[o + F_ICE] = b.ice;
       this.latX[i] = lx;
       this.latZ[i] = lz;
       if (this.ringed) {
@@ -433,6 +436,7 @@ export class NearGround {
     out.a[0] = paved * 255; out.a[1] = g[8] * q; out.a[2] = g[9] * q; out.a[3] = g[10] * q;
     out.b[0] = g[11] * q; out.b[1] = g[12] * q; out.b[2] = g[13] * q; out.b[3] = g[14] * q;
     out.wet = clamp(g[7], 0, 1);
+    out.ice = clamp(g[F_ICE], 0, 1);
   };
 
   private readonly f = new Float32Array(FIELDS);
@@ -470,7 +474,7 @@ export class NearGround {
    */
   private shape(x: number, z: number, f: Float32Array, paved: boolean, fine: boolean): void {
     if (paved) return;
-    const wild = 1 - f[F_URBAN] * 0.92;
+    const wild = (1 - f[F_URBAN] * 0.92) * (1 - clamp(f[F_ICE], 0, 1));
     const dist = f[2], halfW = f[3], dirtRoad = f[5];
     const n1 = valueNoise(x * 0.27 + 11.3, z * 0.27) - 0.5;
     const n2 = valueNoise(x * 0.71, z * 0.71 + 7.7) - 0.5;
@@ -526,17 +530,20 @@ export class NearGround {
     if (rock > best) { s = S_ROCK; best = rock; }
     if (snow > best) { s = S_SNOW; best = snow; }
     if (litter > best) { s = S_LITTER; best = litter; }
+    const ice = clamp(f[F_ICE], 0, 1);
+    if (ice > 0.5) s = S_ICE;
     if (paved) s = S_ASPHALT;
     else if (waterY > h + 0.05) s = S_WATER;
 
     this.surf[i] = s;
     // Snow thins out towards its edge, so ruts run out there instead of ending in a step.
-    this.soft[i] = s === S_SNOW ? SOFT[s] * this.snowDepth * smooth(0.4, 0.95, snow / sum) : this.layered && s === S_MUD ? SOFT[s] * smooth(0.25, 0.85, mud / sum) : SOFT[s];
+    this.soft[i] = s === S_SNOW ? SOFT[s] * this.snowDepth * smooth(0.4, 0.95, snow / sum) * (1 - ice * 2) : this.layered && s === S_MUD ? SOFT[s] * smooth(0.25, 0.85, mud / sum) : SOFT[s];
     this.slurry[i] = s === S_MUD ? 0.75 * smooth(0.6, 0.86, wet) : 0;
     this.waterY[i] = waterY;
     this.live[i * 2] = h;
     this.live[i * 2 + 1] = coarse;
-    this.dX[a] = this.dX[a + 1] = 0;
+    this.dX[a] = ice * 255;
+    this.dX[a + 1] = 0;
     this.dX[a + 2] = clamp(wet, 0, 1) * 255;
     this.dX[a + 3] = flattened ? 255 : 0;
   }
@@ -599,7 +606,7 @@ export class NearGround {
     // Tarmac only shows rubber from a sliding tyre or the mud the tyre brought along.
     const paved = surf === S_ASPHALT;
     const imprint = paved ? (slip > 0.35 && s.wheelSpeedMs + Math.hypot(s.x - x0, s.z - z0) / s.dt > 1.5 ? (slip - 0.35) * 1.1 : 0)
-      : surf === S_ROCK ? 0 : 0.85;
+      : surf === S_ROCK ? 0 : surf === S_ICE ? 0.12 : 0.85;
     const smear = surf === S_MUD ? 0 : s.mudCoat;
     if (imprint < 0.02 && smear < 0.04) return;
 

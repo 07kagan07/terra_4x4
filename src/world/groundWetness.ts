@@ -29,7 +29,8 @@ export const WET_GRIP: Record<SurfaceType, number> = {
   soupy_bog: 0.94,
   sand: 1.05,
   snow: 0.90,
-  water_bed: 1
+  water_bed: 1,
+  ice: 0.75
 };
 
 /** Grip left where fresh snow covers a firm surface. */
@@ -41,7 +42,7 @@ export function gripScale(surface: SurfaceType, y: number): number {
   // The first drops on dust are already slippery, so grip falls faster than the surface soaks.
   const w = Math.min(1, GROUND.wet * 1.35);
   let g = 1 + (WET_GRIP[surface] - 1) * w;
-  if (GROUND.snow > 0 && surface !== 'snow' && surface !== 'soupy_bog' && surface !== 'water_bed') {
+  if (GROUND.snow > 0 && surface !== 'snow' && surface !== 'soupy_bog' && surface !== 'water_bed' && surface !== 'ice') {
     const t = Math.min(1, Math.max(0, (y - GROUND.snowLine + 60) / 120));
     g += (Math.min(g, SNOW_GRIP) - g) * t * GROUND.snow;
   }

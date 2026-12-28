@@ -8,7 +8,7 @@ import type { GroundTextures } from './groundLayers';
  *
  * Every variant only supplies a different vertex adapter that fills:
  *   vWA = concrete, dirt, grass, mud      vWB = sand, rock, snow, litter
- *   vGX = wetness, carved, berm, bog      vGT = texture-space position (m), vGW = world position
+ *   vGX = wetness, ice, berm, bog      vGT = texture-space position (m), vGW = world position
  */
 export type GroundKind = 'proving' | 'soil' | 'chunk' | 'near' | 'mid' | 'rock';
 
@@ -94,7 +94,7 @@ const VERT_DECL: Record<GroundKind, string> = {
 };
 
 const GRID_BODY = `
-    vWA = nA; vWB = nB; vGX = vec4(nX.b, 0.0, 0.0, 0.0); vGAo = 1.0;
+    vWA = nA; vWB = nB; vGX = vec4(nX.b, nX.r, 0.0, 0.0); vGAo = 1.0;
     vGT = vec3(uNTex.x + gridP.x * NCELL, transformed.y, uNTex.y + gridP.y * NCELL);`;
 const VERT_BODY: Record<GroundKind, string> = {
   proving: `
@@ -106,7 +106,7 @@ const VERT_BODY: Record<GroundKind, string> = {
     vGT = vec3(uNTex.x + gridP.x * NCELL, transformed.y, uNTex.y + gridP.y * NCELL);`,
   chunk: `
     vWA = vec4(0.0, aBiomeA.xyz); vWB = vec4(aBiomeA.w, aBiomeB.x, aExtra.y, aExtra.x);
-    vGX = vec4(aBiomeB.y, 0.0, 0.0, 0.0); vGAo = aBiomeB.w; vGT = position;`,
+    vGX = vec4(aBiomeB.y, aBiomeB.z, 0.0, 0.0); vGAo = aBiomeB.w; vGT = position;`,
   rock: `
     vWA = vec4(0.0); vWB = vec4(0.0, 1.0, 0.0, 0.0); vGX = vec4(0.0); vGAo = 0.75 + 0.25 * objectNormal.y;
     vGT = position;
@@ -305,6 +305,34 @@ const FRAG_MAIN = `
     }
   }
   #endif
+  // Trodden snow is bluish and firm; bare ice is dark blue glass with white cracks, bubbles and wind-blown snow on it.
+  float iceV = clamp(vGX.y, 0.0, 1.0);
+  if (iceV > 0.01) {
+    float crust = min(1.0, iceV * 2.2);
+    col *= mix(vec3(1.0), vec3(0.72, 0.84, 0.96), crust * snowW);
+    gRough = mix(gRough, 0.52, crust * 0.6);
+    float bare = smoothstep(0.44, 0.60, iceV + (gH - 0.5) * 0.10) * (1.0 - fresh * 0.9);
+    if (bare > 0.01) {
+      vec3 iN = abs(normalize(vGN));
+      vec2 q = iN.y > 0.6 ? vGW.xz : iN.x > iN.z ? vGW.zy * vec2(0.6, 1.6) : vGW.xy * vec2(0.6, 1.6);
+      float a = wxNoise(q * 0.11), b = wxNoise(q * 0.42 + a * 3.0), c = wxNoise(q * 1.7 + b * 2.0);
+      float near = 1.0 - smoothstep(25.0, 130.0, camD);
+      // Cracks: long, nearly straight lines in three directions that come and go
+      float crack = 0.0;
+      for (int i = 0; i < 3; i++) {
+        float fi = float(i), an = 0.4 + fi * 1.17; vec2 d = vec2(cos(an), sin(an));
+        float l = dot(q, d) * (0.085 + fi * 0.045) + (wxNoise(q * 0.13 + fi * 9.1) - 0.5) * 1.1 + (c - 0.5) * 0.035;
+        float w = 0.006 + 0.012 * smoothstep(0.4, 0.9, wxNoise(q * 0.21 - fi * 5.3)) + camD * 0.00016;
+        crack = max(crack, (1.0 - smoothstep(w * 0.35, w, abs(fract(l) - 0.5))) * smoothstep(0.30, 0.62, wxNoise(q * 0.075 + fi * 3.7)) * (1.0 - fi * 0.22));
+      }
+      vec3 iceC = mix(vec3(0.045, 0.15, 0.23), vec3(0.17, 0.38, 0.48), a * 0.6 + c * 0.4);
+      iceC = mix(iceC, vec3(0.50, 0.68, 0.76), smoothstep(0.60, 0.80, b) * 0.7 + (1.0 - iN.y) * 0.35);
+      iceC = mix(iceC, vec3(0.74, 0.84, 0.90), crack * mix(0.35, 0.8, near));
+      col = mix(col, iceC, bare);
+      gRough = mix(gRough, 0.21 + crack * 0.3 + min(0.4, (1.0 - iN.y) * 2.5), bare);
+      bump *= 1.0 - bare * 0.85;
+    }
+  }
   bump *= 1.0 - smoothstep(45.0, 160.0, camD);
 
   gNormal = normalize(baseN + vec3(bump.x + ring.x, 0.0, bump.y + ring.y) * 0.95);
