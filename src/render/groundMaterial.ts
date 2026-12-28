@@ -44,6 +44,8 @@ export interface GroundMaterialOptions {
   farCut?: THREE.Vector3;
   /** GLSL condition on the world position `p` (xz): the moving patch only replaces the terrain mesh there */
   region?: string;
+  /** GLSL that repaints `col` from the layer weights (`wA`, `wB`, `wRock`) and the world position `vGW` */
+  look?: string;
   /** Full-resolution patch around the vehicle instead of the coarse grid ('near' and 'soil') */
   fine?: boolean;
 }
@@ -227,6 +229,7 @@ const FRAG_MAIN = `
 
   float inv = 1.0 / gTot;
   vec3 col = gAccC * inv; vec2 bump = gAccN * inv; gRough = gAccR * inv; float gH = gAccH * inv;
+  //LOOK
 
   // Broad tonal variation, reusing the height channel at two very low frequencies.
   float m1 = textureLod(uGNrm, vec3(p * 0.0125, 1.0), 4.0).z;
@@ -330,7 +333,7 @@ export function createGroundMaterial(
   if (grid) { defines.G_GRID = ''; defines.NCELL = kind === 'near' ? '0.1875' : (1 / 6).toFixed(9); }
   if (opts.fine) { defines.G_FINE = ''; defines.FINE_N = '160'; }
   mat.defines = { ...mat.defines, ...defines };
-  const key = `ground-${kind}-${Object.keys(defines).join('')}`;
+  const key = `ground-${kind}-${Object.keys(defines).join('')}${opts.look ?? ''}`;
   mat.customProgramCacheKey = () => key;
   mat.userData.fineVariant = () => createGroundMaterial(kind, tex, { ...opts, fine: true });
 
@@ -400,7 +403,7 @@ export function createGroundMaterial(
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nbool inRegion(vec2 p) { return ${opts.region ?? 'true'}; }\n${FRAG_DECL}`)
-      .replace('#include <map_fragment>', FRAG_MAIN)
+      .replace('#include <map_fragment>', opts.look ? FRAG_MAIN.replace('//LOOK', opts.look) : FRAG_MAIN)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
       .replace(
         '#include <normal_fragment_maps>',

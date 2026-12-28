@@ -506,7 +506,15 @@ export class VehiclePhysics {
     const rotMat = new THREE.Matrix4().makeBasis(left, up, fwd);
     this.quaternion.setFromRotationMatrix(rotMat);
 
-    this.position.set(x, sample.height, z).addScaledVector(up, this.spec.cgHeight + 0.08);
+    let base = sample.height;
+    // Over a notch or beside a boulder the middle says little about the wheels: none may start inside the ground.
+    const { wheelbase, frontWeightBias, trackFront } = this.spec;
+    for (let i = 0; i < 4; i++) {
+      const a = (i & 1 ? 0.5 : -0.5) * trackFront, b = i & 2 ? wheelbase * (1 - frontWeightBias) : -wheelbase * frontWeightBias;
+      const over = world.sampleGround(x + left.x * a + fwd.x * b, z + left.z * a + fwd.z * b).height - (sample.height + left.y * a + fwd.y * b);
+      if (over > 0.15) base = Math.max(base, sample.height + over);
+    }
+    this.position.set(x, base, z).addScaledVector(up, this.spec.cgHeight + 0.08);
     this.velocity.set(0, 0, 0);
     this.angularVelocity.set(0, 0, 0);
     this.gear = 1;
