@@ -329,9 +329,9 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
 };
 
 /** Mud that is not soaked is this much stiffer. */
-const DRY_MUD = 0.25;
+const DRY_MUD = 0.15;
 /** How much less a quick wheel sinks into soft ground than a slow one. */
-const HURRY = 0.6;
+const HURRY = 0.5;
 /** Drag of the soil thrown aside at speed, N per (m of sinkage x m/s) squared. */
 const PLOUGH = 500;
 /** Sideways hold of the soil beside a sunken wheel, against its resistance ahead. */
@@ -442,8 +442,8 @@ export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput):
       maxSink,
       Math.pow(Math.max(0, pressureKPa / Math.max(1, bekkerModulus * strength)), 1 / soil.n)
     );
-    // Soft ground needs time to give way: a quick wheel is gone before it has sunk in, a standing one settles.
-    if (soil.deformable) staticSinkage = Math.min(maxSink, staticSinkage * (1 + HURRY * (0.2 - absGroundVel / (absGroundVel + 6))));
+    // Soft ground needs time to give way: a quick wheel is gone before it has sunk in.
+    if (soil.deformable) staticSinkage = Math.min(maxSink, staticSinkage * (1 - HURRY * Math.max(0, absGroundVel - 2.5) / (absGroundVel + 4)));
     intactStaticSink = staticSinkage;
   }
 
@@ -589,7 +589,8 @@ export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput):
   // Soil an earlier wheel has already compacted costs no work a second time.
   const dragSink = staticSinkage > 1e-4 ? sinkageM * Math.min(1, firstPass / staticSinkage) : sinkageM;
   // The first wheel does most of the work; the share is balanced so that both axles together pay what they always did.
-  const track = (1 - soil.packs * Math.pow(trodden, 1.6)) / (1 - soil.packs * 0.3);
+  // Standing still there is no track to follow yet, so pulling away costs nothing extra.
+  const track = (1 - soil.packs * Math.pow(trodden, 1.6)) * (1 + (1 / (1 - soil.packs * 0.3) - 1) * Math.min(1, absGroundVel / 1.5));
   const plough = dragSink * dragSink * absGroundVel * absGroundVel * PLOUGH * (soil.deformable ? 1 : 0);
   const compactionResist = Fz * (soil.rollingResistBase * psiHysteresis + dragSink * soil.bulldozingFactor * track) + plough;
   // A sunken wheel that is pushed sideways has to shove the soil beside it out of the way.
