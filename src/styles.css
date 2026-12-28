@@ -2146,13 +2146,27 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 
 /* Start screen in two steps: the room, then its map and the own vehicle */
 #garage-overlay[data-step='room'] .step-garage, #garage-overlay[data-step='garage'] .step-room { display: none; }
-#garage-overlay[data-step='room'] .garage-card { width: min(460px, 100%); }
-.step-room { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.step-room label { display: grid; gap: 5px; grid-column: 1 / -1; }
+#garage-overlay[data-step='room'] .garage-card { width: min(800px, 100%); }
+.step-room { display: grid; grid-template-columns: 1fr 1fr minmax(0, 2fr); grid-template-rows: repeat(4, auto); gap: 12px; }
+.step-room label { display: grid; gap: 5px; grid-column: 1 / 3; }
 .step-room label span { color: #b6c2d1; font-size: 12.5px; }
 .step-room input { width: 100%; height: 42px; box-sizing: border-box; font-size: 16px; }
 .step-room .btn-primary { padding: 13px 8px; font-size: 14.5px; }
-#btn-solo { grid-column: 1 / -1; min-height: 38px; font-size: 13.5px; }
+#btn-solo { grid-column: 1 / 3; min-height: 38px; font-size: 13.5px; }
+/* Open rooms: beside the form, on a phone held upright below it */
+.rooms-box { grid-column: 3; grid-row: 1 / 5; display: flex; flex-direction: column; gap: 9px; min-width: 0; padding-left: 14px; margin-left: 2px; border-left: 1px solid rgba(255, 255, 255, 0.12); }
+.rooms-box .lobby-label { margin: 0; }
+.open-rooms { display: grid; gap: 6px; }
+.open-rooms p { margin: 0; color: #b6c2d1; font-size: 13px; }
+.open-room { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; padding: 7px 11px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 9px; background: rgba(255, 255, 255, 0.06); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.open-room:hover:not(:disabled) { border-color: #38bdf8; background: rgba(56, 189, 248, 0.14); }
+.open-room:disabled { opacity: 0.5; cursor: default; }
+.open-room b, .open-room small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open-room b, .open-room span { font-size: 13.5px; }
+.open-room small { grid-column: 1 / -1; color: #b6c2d1; font-size: 12px; }
+#btn-more-rooms { margin-top: auto; }
+#btn-lobby-listed.on { border-color: #38bdf8; color: #7dd3fc; }
+[hidden].pill { display: none; }
 .step-garage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .lobby-bar { display: flex; align-items: center; gap: 10px; }
 .lobby-bar > b { white-space: nowrap; font-size: 15px; }
@@ -2190,4 +2204,16 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
   .lobby-bar { flex-wrap: wrap; gap: 6px 10px; }
   .lobby-bar > b { flex: 1; }
   .lobby-players { flex: 1 0 100%; order: 1; }
+}
+@media (max-width: 640px) {
+  .step-room { grid-template-columns: 1fr 1fr; grid-template-rows: none; gap: 9px; }
+  .step-room input { height: 38px; }
+  .rooms-box { grid-column: 1 / 3; grid-row: auto; padding: 9px 0 0; margin: 0; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.12); gap: 6px; }
+  .open-rooms { gap: 5px; }
+  .open-room { padding: 5px 10px; }
+}
+@media (max-height: 520px) {
+  .rooms-box { gap: 5px; }
+  .open-rooms { gap: 4px; }
+  .open-room { padding: 3px 10px; }
 }

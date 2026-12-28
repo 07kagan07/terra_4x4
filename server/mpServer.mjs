@@ -10,7 +10,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, '..', 'dist');
 const port = Number(process.env.PORT) || 3000;
-/** On the internet the host in front of us does https, and rooms of strangers stay out of the list. */
+/** On the internet the host in front of us does https. */
 const isPublic = process.env.PUBLIC === '1' || process.env.RENDER === 'true';
 
 /** Compressed copies of the text files, made once per version of a file */

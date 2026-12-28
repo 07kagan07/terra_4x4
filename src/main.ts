@@ -587,8 +587,10 @@ class OffroadProvingGroundApp {
         this.resetLocalSoilOnly();
         this.hud.showAlert(`🧹 ${name} çamur ve lastik izlerini sıfırladı.`, 'warn', 2200);
       },
+      onListed: () => this.syncLobby(),
       onRoomsList: (rooms) => {
         this.hud.updateMpRoomsList(rooms);
+        this.hud.lobby.setRooms(rooms);
       },
       onPing: (pingMs) => {
         this.hud.setMpPing(pingMs);
@@ -755,6 +757,7 @@ class OffroadProvingGroundApp {
       onMpCopyLink: () => this.copyInviteLink(),
       onMpSendChat: (text) => this.mp.sendChat(text),
       onMpTeleportToPeer: (peerId) => this.teleportToPeer(peerId),
+      onToggleListed: () => this.mp.sendListed(!this.mp.listed),
       onMpRequestRooms: () => this.mp.requestRoomsList()
     });
 
@@ -1153,7 +1156,7 @@ class OffroadProvingGroundApp {
   private syncLobby(): void {
     const status = this.mp.getStatus();
     this.hud.lobby.update({
-      room: status === 'offline' ? null : this.mp.roomCode ?? '', connected: status === 'connected', leads: this.mp.mayControlRoom(), hostId: this.mp.hostId, hostName: this.peerName(this.mp.hostId),
+      room: status === 'offline' ? null : this.mp.roomCode ?? '', connected: status === 'connected', leads: this.mp.mayControlRoom(), listed: this.mp.listed, hostId: this.mp.hostId, hostName: this.peerName(this.mp.hostId),
       me: { name: this.hud.getLocalPlayerName(), vehicleId: this.activeVehicleId, color: this.activeColorHex, driving: this.driving }, peers: this.remotePlayers.getPeerSummaries(this.interpPos)
     });
   }

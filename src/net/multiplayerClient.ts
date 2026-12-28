@@ -44,6 +44,7 @@ export interface MultiplayerClientEvents {
   onWinchLinkSet: (link: RoomWinchLink) => void;
   onWinchLinkUpdate: (linkId: string, mode: WinchMode, restLength: number) => void;
   onWinchLinkRemove: (linkId: string, byName?: string) => void;
+  onListed: () => void;
   onRoomsList: (rooms: RoomSummary[]) => void;
   onPing: (pingMs: number) => void;
   onError: (code: string, msg: string) => void;
@@ -89,6 +90,8 @@ export class MultiplayerClient {
   localId: string | null = null;
   localSlot = 0;
   roomCode: string | null = null;
+  /** The room stands in the list that everybody sees */
+  listed = true;
   pingMs = 0;
   /** Address for other computers, when the game was opened as localhost */
   lanUrl: string | null = null;
@@ -195,21 +198,26 @@ export class MultiplayerClient {
     });
   }
 
+  private asking = false;
+
   requestRoomsList(): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.sendRaw({ t: 'list_rooms' });
       return;
     }
-    // Temporary quick query socket when offline
+    // Temporary quick query socket when offline, one at a time
+    if (this.asking) return;
     try {
       const tmp = new WebSocket(resolveWsUrl());
+      this.asking = true;
+      tmp.addEventListener('close', () => { this.asking = false; });
       const killer = window.setTimeout(() => {
         try {
           tmp.close();
         } catch {
           // ignore
         }
-      }, 3000);
+      }, 12000);
       tmp.addEventListener('open', () => {
         tmp.send(JSON.stringify({ t: 'list_rooms' }));
       });
@@ -248,6 +256,8 @@ export class MultiplayerClient {
     this.map = map;
     this.sendRaw({ t: 'map', map });
   }
+
+  sendListed(on: boolean): void { this.sendRaw({ t: 'listed', on }); }
 
   sendState(state: VehicleNetState): void {
     if (!this.isConnected()) return;
@@ -376,6 +386,7 @@ export class MultiplayerClient {
     this.localId = null;
     this.hostId = null;
     this.roomMap = null;
+    this.listed = true;
     this.roomCode = null;
     this.setStatus('offline', null);
   }
@@ -388,6 +399,7 @@ export class MultiplayerClient {
       t: 'join',
       room: this.pendingRoom,
       map: this.map,
+      listed: this.listed,
       key: founderKey(),
       code: this.mapCode() ?? undefined,
       name: this.pendingProfile.name,
@@ -436,11 +448,17 @@ export class MultiplayerClient {
         const peers = Array.isArray(msg.peers) ? (msg.peers as PeerWithState[]) : [];
         const winchLinks = Array.isArray(msg.winchLinks) ? (msg.winchLinks as RoomWinchLink[]) : [];
         this.hostId = typeof msg.host === 'string' ? msg.host : null;
+        this.listed = msg.listed !== false;
         this.setStatus('connected', room);
         this.events.onWelcome(this.localId, this.localSlot, room, peers, winchLinks);
         this.events.onRoomSettings(msg.wx && typeof msg.wx === 'object' ? (msg.wx as Partial<WeatherState>) : null, Number(msg.slow) || 1, true, typeof msg.dmg === 'number' ? msg.dmg : null);
         this.takeRoomMap(msg.map);
         this.sendRaw({ t: 'ping', ct: performance.now() });
+        break;
+      }
+      case 'listed': {
+        this.listed = msg.on === true;
+        this.events.onListed();
         break;
       }
       case 'room_map': {

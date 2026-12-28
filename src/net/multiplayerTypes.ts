@@ -60,6 +60,9 @@ export interface RoomSummary {
   code: string;
   count: number;
   max: number;
+  map: string | null;
+  /** Name of the founder */
+  host: string;
 }
 
 export interface ChatMessage {

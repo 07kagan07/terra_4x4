@@ -31,6 +31,11 @@
           <button id="btn-enter-room" type="submit" class="btn-primary btn-online">ODAYA GİR</button>
           <button id="btn-new-room" type="button" class="btn-primary">YENİ ODA KUR</button>
           <button id="btn-solo" type="button" class="pill">Tek kişilik oyna</button>
+          <div class="rooms-box">
+            <div class="lobby-label"><b>Açık odalar</b></div>
+            <div id="open-rooms" class="open-rooms"><p>Odalar aranıyor…</p></div>
+            <button id="btn-more-rooms" type="button" class="pill" hidden></button>
+          </div>
         </form>
 
         <!-- Second step: the room, its map and the own vehicle -->
@@ -39,6 +44,7 @@
             <button id="btn-lobby-back" type="button" class="pill">‹ <span>Geri</span></button>
             <b id="lobby-room"></b>
             <div id="lobby-players" class="lobby-players"></div>
+            <button id="btn-lobby-listed" type="button" class="pill" hidden></button>
             <button id="btn-lobby-invite" type="button" class="pill">Arkadaş çağır</button>
           </div>
           <div class="lobby-label"><b>Harita</b><span id="lobby-map-note"></span></div>

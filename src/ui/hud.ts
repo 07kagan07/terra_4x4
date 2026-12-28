@@ -69,6 +69,7 @@ export interface HudCallbacks {
   onMpCopyLink: () => void;
   onMpSendChat: (text: string) => void;
   onMpTeleportToPeer: (peerId: string) => void;
+  onToggleListed: () => void;
   onMpRequestRooms: () => void;
 }
 
@@ -373,6 +374,12 @@ export class OffroadHud {
     });
     document.getElementById('btn-solo')?.addEventListener('click', () => this.cb.onEnterRoom(this.readAndPersistName('garage'), null));
     document.getElementById('btn-lobby-back')?.addEventListener('click', () => this.cb.onLobbyBack());
+    document.getElementById('btn-lobby-listed')?.addEventListener('click', () => this.cb.onToggleListed());
+    this.lobby.onPickRoom = (code) => {
+      if (this.elMpRoomGarage) this.elMpRoomGarage.value = code;
+      this.cb.onEnterRoom(this.readAndPersistName('garage'), code);
+    };
+    this.lobby.watchRooms(() => this.cb.onMpRequestRooms());
     document.getElementById('btn-lobby-invite')?.addEventListener('click', () => this.cb.onMpCopyLink());
 
     document.getElementById('btn-mp-panel')?.addEventListener('click', () => {

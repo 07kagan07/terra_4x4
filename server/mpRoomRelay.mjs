@@ -167,7 +167,7 @@ function lanUrlFor(req) {
 
 /**
  * Attaches the same-origin multiplayer WebSocket relay on `path` (default `/mp`).
- * `isPublic`: the list of rooms names only the open one, so nobody walks in on a private round.
+ * `isPublic`: players come over the internet, through the proxy of the host.
  * Leaves all other upgrade paths (such as Vite HMR) completely untouched.
  */
 export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = false } = {}) {
@@ -344,11 +344,11 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
         case 'list_rooms': {
           const list = [];
           for (const room of rooms.values()) {
-            if (isPublic && room.code !== 'GENEL') continue;
-            list.push({ code: room.code, count: room.peers.size, max: MAX_ROOM_PLAYERS });
+            if (!room.listed) continue;
+            list.push({ code: room.code, count: room.peers.size, max: MAX_ROOM_PLAYERS, map: room.map, host: room.peers.get(room.hostId)?.name ?? '' });
           }
           list.sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
-          sendJson(ws, { t: 'rooms', rooms: list });
+          sendJson(ws, { t: 'rooms', rooms: list.slice(0, 40) });
           break;
         }
 
@@ -388,7 +388,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
 
           const key = sanitizeKey(msg.key), founder = room && key !== null && key === room.founderKey;
           if (!room) {
-            room = { code: targetCode, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null, laps: new Map() };
+            room = { code: targetCode, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null, laps: new Map(), listed: targetCode === 'GENEL' || msg.listed === true };
             rooms.set(targetCode, room);
           }
 
@@ -412,6 +412,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             wx: room.wx,
             slow: room.slow,
             dmg: room.dmg,
+            listed: room.listed,
             now: Date.now(),
             lanUrl,
             peers: existingPeers,
@@ -439,6 +440,15 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             if (isLocked(map)) for (const p of [...room.peers.values()]) if (!p.mayAll) { removeClientFromRoom(p); refuseMap(p); }
             broadcastRoom(room, { t: 'room_map', map });
           } else sendJson(ws, { t: 'room_map', map: room.map });
+          break;
+        }
+
+        // The host decides whether strangers find the room in the list
+        case 'listed': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (!room || room.hostId !== client.id || room.code === 'GENEL') return;
+          room.listed = msg.on === true;
+          broadcastRoom(room, { t: 'listed', on: room.listed });
           break;
         }
 
