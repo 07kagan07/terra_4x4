@@ -1,6 +1,6 @@
-export type VehicleId = 'ranger' | 'amarok' | 'l200';
+export type VehicleId = 'ranger' | 'amarok' | 'l200' | 'jimny';
 /** Anything unknown (an older client, a damaged message) becomes the first truck. */
-export const asVehicleId = (v: unknown): VehicleId => (v === 'amarok' || v === 'l200' ? v : 'ranger');
+export const asVehicleId = (v: unknown): VehicleId => (v === 'amarok' || v === 'l200' || v === 'jimny' ? v : 'ranger');
 export type DriveMode = '2H' | '4A' | '4H' | '4L';
 
 export interface TorquePoint {
@@ -366,6 +366,98 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
     winchLineSpeed: 0.65,
     frontShaftNm: 2650,
     rearShaftNm: 3900
+  },
+  jimny: {
+    id: 'jimny',
+    make: 'Suzuki',
+    model: 'Jimny 1.5 ALLGRIP PRO (2018)',
+    displayName: 'Suzuki Jimny 1.5',
+    shortName: 'Suzuki Jimny',
+    defaultColor: '#c9cf3a',
+    // Short, narrow and light: goes between the trees, has hardly any power and gets blown about by big ruts
+    length: 3.645,
+    width: 1.645,
+    height: 1.725,
+    wheelbase: 2.25,
+    trackFront: 1.395,
+    trackRear: 1.405,
+    frontOverhang: 0.665,
+    rearOverhang: 0.73,
+    groundClearance: 0.21,
+    // It comes with a snorkel: the small engine has no power left to pull through once it takes in water
+    wadingDepth: 0.86,
+    massKg: 1195,
+    frontWeightBias: 0.53,
+    cgHeight: 0.66,
+    // 215/75 R15 A/T
+    tireRadius: 0.352,
+    tireWidth: 0.215,
+    rimRadius: 0.193,
+    // Coil springs all round with long travel
+    frontSpringStiffness: 17500,
+    frontDamperComp: 1500,
+    frontDamperReb: 2800,
+    frontRestLength: 0.42,
+    frontMaxTravel: 0.28,
+    frontAntiRoll: 5200,
+    rearSpringStiffness: 16500,
+    rearDamperComp: 1400,
+    rearDamperReb: 2600,
+    rearRestLength: 0.43,
+    rearMaxTravel: 0.32,
+    rearAntiRoll: 0,
+    // K15B 1.5 petrol without a turbo: 102 PS at 6000 rpm, 130 Nm at 4000 rpm
+    idleRpm: 750,
+    redlineRpm: 6400,
+    shiftUpRpm: 4600,
+    shiftDownRpm: 2000,
+    maxBoostBar: 0,
+    torqueCurve: [
+      { rpm: 700, torqueNm: 82 },
+      { rpm: 1000, torqueNm: 98 },
+      { rpm: 1500, torqueNm: 108 },
+      { rpm: 2000, torqueNm: 115 },
+      { rpm: 3000, torqueNm: 125 },
+      { rpm: 4000, torqueNm: 130 },
+      { rpm: 5000, torqueNm: 126 },
+      { rpm: 6000, torqueNm: 119 },
+      { rpm: 6400, torqueNm: 105 }
+    ],
+    engineBrakeNm: 58,
+    // 4-speed automatic, transfer case with a low range of its own
+    gearRatios: [2.875, 1.568, 1.000, 0.697],
+    reverseRatio: 2.300,
+    finalDriveRatio: 4.300,
+    lowRangeRatio: 2.002,
+    availableModes: ['2H', '4H', '4L'],
+    defaultMode: '4H',
+    awdFrontSplit: 0.50,
+    hasFrontLocker: false,
+    hasRearLocker: true,
+    hasEDL: true,
+    maxSteerDeg: 37,
+    maxBrakeTorqueNm: 2700,
+    brakeBiasFront: 0.68,
+    frontUnsprungKg: 42,
+    rearUnsprungKg: 46,
+    rearSpringBase: 0.70,
+    frontRollCentre: 0.24,
+    rearRollCentre: 0.40,
+    frontAntiDive: 0.12,
+    rearAntiSquat: 0.14,
+    bumpStopForceN: 12000,
+    engineInertia: 0.11,
+    naTorqueNm: 130,
+    turboLagS: 0.1,
+    stallRpm: 2300,
+    stallTorqueRatio: 2.0,
+    shiftTimeS: 0.42,
+    coolingKwPerK: 0.42,
+    steerRatio: 17.8,
+    winchStallN: 30000,
+    winchLineSpeed: 0.70,
+    frontShaftNm: 1750,
+    rearShaftNm: 2300
   }
 };
 

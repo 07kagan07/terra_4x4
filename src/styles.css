@@ -91,6 +91,8 @@ html, body, #app {
 .brand-header h1 b { color: var(--accent); }
 
 .vehicle-selector, .map-mode-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.vehicle-selector { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.vehicle-card .vc-name, .vehicle-card .vc-spec { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
 .vehicle-card, .map-card {
   display: flex;
@@ -2003,13 +2005,12 @@ input[type="text"]:focus {
 }
 @media (max-width: 640px) and (min-height: 521px) {
   .garage-card { gap: 10px; padding: 12px 12px 8px; }
-  .vehicle-selector { grid-template-columns: 1fr; gap: 6px; }
+  .vehicle-selector { grid-template-columns: 1fr 1fr; gap: 6px; }
   .map-mode-row { grid-template-columns: 1fr 1fr; gap: 6px; }
-  .vehicle-card { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 8px 12px; }
+  .vehicle-card { padding: 8px 10px; }
   .vc-make, .vc-drive, .mc-sub { display: none; }
   .vc-name { font-size: 15px; margin: 0; }
-  .vc-spec { grid-row: 2; }
-  .vehicle-card .color-dots { grid-column: 2; grid-row: 1 / 3; margin: 0; gap: 6px; }
+  .vehicle-card .color-dots { margin-top: 5px; gap: 6px; }
   .map-card { padding: 9px 10px; }
   .map-card .mc-title { font-size: 13px; }
   .start-fields { grid-template-columns: 1fr 1fr; }

@@ -1,4 +1,5 @@
 import { VehicleId, VehicleSpec } from './specs';
+import { jimnyShape } from './jimnyShape';
 import { bump, clamp, curve, lerp, PlanCurve, pressed, smooth, Surface, V2, V3 } from './panelMesher';
 
 /** Heights are metres above the ground at ride height; z is measured from the centre of gravity, x is left. */
@@ -61,6 +62,7 @@ export interface TruckShape {
 }
 
 export function truckShape(spec: VehicleSpec): TruckShape {
+  if (spec.id === 'jimny') return jimnyShape(spec);
   const R = spec.id === 'ranger';
   const M = spec.id === 'l200';
   const zF = spec.wheelbase * (1 - spec.frontWeightBias);

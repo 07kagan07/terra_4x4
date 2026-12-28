@@ -357,7 +357,7 @@ const atlases = new Map<string, TruckAtlas>();
 
 export function getTruckAtlas(key: VehicleId): TruckAtlas {
   const isRanger = key === 'ranger';
-  const isL200 = key === 'l200';
+  const isL200 = key === 'l200', isJimny = key === 'jimny';
   const hit = atlases.get(key);
   if (hit) return hit;
   const W = 1024;
@@ -401,7 +401,7 @@ export function getTruckAtlas(key: VehicleId): TruckAtlas {
     g.fillStyle = '#15181c';
     g.textBaseline = 'middle';
     g.font = 'bold 84px "Arial Narrow", Arial, sans-serif';
-    g.fillText(isRanger ? '07 MYU 77' : isL200 ? '07 MIT 200' : '06 AMR 606', 280, 66, 420);
+    g.fillText(isRanger ? '07 MYU 77' : isL200 ? '07 MIT 200' : isJimny ? '07 JMN 15' : '06 AMR 606', 280, 66, 420);
   });
 
   const emblem = cell(0, 130, 256, 128, () => {
@@ -448,6 +448,10 @@ export function getTruckAtlas(key: VehicleId): TruckAtlas {
       g.fillText('DI-D', 126, 47);
       g.font = 'bold 25px Arial, sans-serif';
       g.fillText('SUPER SELECT', 126, 98, 236);
+    } else if (isJimny) {
+      g.font = 'bold 66px Arial, sans-serif';
+      g.fillStyle = chrome(30, 96);
+      g.fillText('JIMNY', 126, 64, 236);
     } else {
       g.font = 'bold 78px Arial, sans-serif';
       g.fillStyle = '#1d2227';
@@ -511,7 +515,7 @@ export function getTruckAtlas(key: VehicleId): TruckAtlas {
     g.font = '20px Arial';
     g.fillText('18°C', 274, 80);
     g.fillStyle = isRanger ? '#ffb347' : '#5bd0ff';
-    g.fillText(isRanger ? 'SYNC 3' : isL200 ? 'Super Select' : 'App-Connect', 262, 122, 108);
+    g.fillText(isRanger ? 'SYNC 3' : isL200 ? 'Super Select' : isJimny ? 'ALLGRIP' : 'App-Connect', 262, 122, 108);
     g.fillRect(262, 150, 106, 30);
     g.fillRect(262, 192, 106, 30);
   });

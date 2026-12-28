@@ -132,7 +132,8 @@ export class OffroadHud {
   private selectedColors: Record<VehicleId, string> = {
     ranger: VEHICLE_SPECS.ranger.defaultColor,
     amarok: VEHICLE_SPECS.amarok.defaultColor,
-    l200: VEHICLE_SPECS.l200.defaultColor
+    l200: VEHICLE_SPECS.l200.defaultColor,
+    jimny: VEHICLE_SPECS.jimny.defaultColor
   };
   private selectedSpawn = 'konyaalti';
   private selectedMap: MapId = 'konyaalti_feslikan';

@@ -7,7 +7,7 @@ import { SR, add, clamp, env, filt, gauss, hit, hump, level, lerp, makeRng, mul,
  * rpm and load stay phase-locked at run time and can be crossfaded without beating.
  */
 
-export type Truck = 'ranger' | 'amarok' | 'l200';
+export type Truck = 'ranger' | 'amarok' | 'l200' | 'jimny';
 export const RPM_POINTS = [740, 1080, 1560, 2250, 3200, 4400];
 
 interface EngineRecipe {
@@ -34,7 +34,14 @@ interface EngineRecipe {
 // and higher ring, a quicker electric fan.
 // 3.0 TDI: 90 deg V6 with split pins, fires every 120 deg alternating between banks. The two banks reach the
 // turbo through different path lengths, which puts orders 1.5 and 4.5 next to the third: the V6 growl.
+// 1.5 K15B: a small petrol four. No diesel knock, only light valve gear and a rather open, buzzing exhaust.
 const RECIPES: Record<Truck, EngineRecipe> = {
+  jimny: {
+    trim: [1, 0.96, 1.02, 0.98], path: [0, 3, 5, 2], offset: [0, 0.3, -0.2, 0.2],
+    modes: [760, 1080, 1440, 1830, 2260, 2760, 3350, 4050, 4900, 5900, 7200, 8800],
+    modeGain: [0.6, 0.8, 0.8, 0.66, 0.5, 0.38, 0.28, 0.2, 0.13, 0.08, 0.05, 0.02],
+    knock: 0.14, tick: 0.42, fan: 0.35, pipeS: 0.0112, pipeR: -0.46, muffler: 900, bodyHz: [112, 190, 330, 540], gearOrder: 15
+  },
   ranger: {
     trim: [1, 0.92, 1.05, 0.96], path: [0, 6, 2, 9], offset: [0, 0.6, -0.4, 0.3],
     modes: [560, 790, 1080, 1370, 1690, 2060, 2480, 2990, 3620, 4480, 5700, 7400],
@@ -56,7 +63,7 @@ const RECIPES: Record<Truck, EngineRecipe> = {
 };
 
 export function bakeEngineLoop(truck: Truck, rpm: number, load: 0 | 1): { rpm: number; data: Float32Array[] } {
-  const R = RECIPES[truck], cyl = R.trim.length, r = makeRng({ ranger: 101, amarok: 907, l200: 503 }[truck] + Math.round(rpm) * 7 + load * 13);
+  const R = RECIPES[truck], cyl = R.trim.length, r = makeRng({ ranger: 101, amarok: 907, l200: 503, jimny: 211 }[truck] + Math.round(rpm) * 7 + load * 13);
   const seconds = clamp(4600 / rpm, 2.4, 5.2);
   const cycles = Math.max(12, Math.round((seconds * rpm) / 120));
   const n = Math.round((cycles * 120 * SR) / rpm);
@@ -192,14 +199,14 @@ function maxAbs(x: Float32Array): number {
 
 /** Starter motor working against compression, ending as the engine fires. */
 export function bakeCrank(truck: Truck): Float32Array {
-  const r = makeRng({ ranger: 31, amarok: 37, l200: 34 }[truck]), n = Math.round(0.95 * SR), cyl = truck === 'amarok' ? 6 : 4;
+  const r = makeRng({ ranger: 31, amarok: 37, l200: 34, jimny: 29 }[truck]), n = Math.round(0.95 * SR), cyl = truck === 'amarok' ? 6 : 4;
   const x = new Float32Array(n), k = new Float32Array(n), nz = white(n, r);
   let ph = 0, gear = 0, prev = 0;
   for (let i = 0; i < n; i++) {
     const t = i / SR, spin = Math.min(1, t / 0.12) * (t > 0.72 ? Math.max(0, 1 - (t - 0.72) / 0.18) : 1);
     ph += (235 / 60) * (cyl / 2) * spin / SR; // compression strokes
     const comp = 0.5 + 0.5 * Math.cos(2 * Math.PI * ph);
-    gear += (520 * { ranger: 1, amarok: 0.86, l200: 1.09 }[truck] * (1 - 0.2 * comp) * (0.45 + 0.55 * spin)) / SR;
+    gear += (520 * { ranger: 1, amarok: 0.86, l200: 1.09, jimny: 1.22 }[truck] * (1 - 0.2 * comp) * (0.45 + 0.55 * spin)) / SR;
     const s = 2 * Math.PI * gear;
     x[i] = spin * (0.6 + 0.4 * comp) * (0.3 * Math.sin(s) + 0.24 * Math.sin(2 * s + 1) + 0.18 * Math.sin(3.02 * s) + 0.1 * Math.sin(5.1 * s) + 0.75 * nz[i] * (0.4 + 0.6 * Math.max(0, Math.sin(s))));
     const kick = Math.floor(ph);

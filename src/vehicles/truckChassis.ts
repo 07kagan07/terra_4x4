@@ -76,6 +76,7 @@ function dims(spec: VehicleSpec): Dims {
 }
 
 const LEAF_X = 0.55;
+const squash = (s: VehicleSpec): number => (s.wheelbase < 2.6 ? 0.7 : 1);
 
 /** Creates the articulated groups under `parent`. Bone order matches the indices used by buildChassis. */
 export function createChassisLayout(spec: VehicleSpec, parent: THREE.Object3D): ChassisLayout {
@@ -107,14 +108,14 @@ export function createChassisLayout(spec: VehicleSpec, parent: THREE.Object3D): 
   const rearAxle = add();
   const rear = ([1, -1] as const).map((side): RearCorner => ({
     side, leafFront: add(), leafRear: add(), shackle: add(), damperBody: add(), damperRod: add(),
-    frontAnchor: new THREE.Vector3(side * LEAF_X, d.frameY - 0.07, d.zR + 0.62),
-    rearAnchor: new THREE.Vector3(side * LEAF_X, d.frameY - 0.03, d.zR - 0.60),
+    frontAnchor: new THREE.Vector3(side * LEAF_X, d.frameY - 0.07, d.zR + 0.62 * squash(spec)),
+    rearAnchor: new THREE.Vector3(side * LEAF_X, d.frameY - 0.03, d.zR - 0.60 * squash(spec)),
     shockTop: new THREE.Vector3(side * 0.48, d.bellyY + 0.44, d.zR - 0.14)
   }));
   const driveshaft = new THREE.Group();
   parent.add(driveshaft);
   const driveshaftTube = add(driveshaft);
-  return { bones, front, rear, rearAxle, driveshaft, driveshaftTube, transferCase: new THREE.Vector3(0, d.frameY + 0.01, -0.22), leafX: LEAF_X };
+  return { bones, front, rear, rearAxle, driveshaft, driveshaftTube, transferCase: new THREE.Vector3(0, d.frameY + 0.01, -0.22 * squash(spec)), leafX: LEAF_X };
 }
 
 function link(k: Kit, a: V3, b: V3, r: number, seg = 8): void {
@@ -137,11 +138,13 @@ function damper(k: Kit, body: number, rod: number, len: number, r: number, color
 
 export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
   const d = dims(spec);
-  const { R, zF, zR, hubY, bellyY, frameY, nose, tail } = d;
+  const { R, hubY, bellyY, frameY } = d;
+  // The parts between the axles sit at fixed places of a pickup's frame; a short car has them drawn together.
+  const Q = squash(spec), zF = d.zF / Q, zR = d.zR / Q, nose = d.nose / Q, tail = d.tail / Q;
   k.to(sink, FRAME);
   k.plainRounds = true;
 
-  k.onBone(0, () => {
+  k.onBone(0, () => k.push(new THREE.Matrix4().makeScale(1, 1, Q), () => {
     const upY = bellyY + (R ? 0.43 : 0.40);
     k.sym(() => {
       // Boxed rails: drop under the cab, rise over the rear axle and stop short of the bumpers
@@ -214,7 +217,7 @@ export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
     k.use(FORGED).cyl(0.030, 0.66, 0, hubY - 0.04, zF - 0.145, 'x', 14);
     k.use(BOOT);
     for (const s of [-1, 1]) for (let i = 0; i < 5; i++) k.cyl(0.027 - i * 0.0018, 0.018, s * (0.32 + i * 0.019), hubY - 0.04, zF - 0.145, 'x', 10);
-  });
+  }));
 
   // --- Front corners: bones 1..8 left, 9..16 right ---
   const ht = spec.trackFront * 0.5;

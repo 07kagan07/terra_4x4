@@ -3,7 +3,7 @@ import type { VehiclePhysics } from '../physics/vehiclePhysics';
 import type { VehicleId } from '../vehicles/specs';
 import type { TrailCourse } from '../world/trailCourse';
 import type { GameWorld } from '../world/worldTypes';
-import { CARGO, bedOf, cargoKind, cargoMesh, type CargoKind } from './cargo';
+import { CARGO, ROOF_KG, bedOf, cargoKind, cargoMesh, type CargoKind } from './cargo';
 import type { Career } from './career';
 import { Wreck } from './wreck';
 
@@ -58,6 +58,8 @@ export class Jobs {
   private pile: THREE.Mesh | null = null;
   private dropped: THREE.Mesh | null = null;
   private uiAt = 0;
+  /** What this truck really carries of the load on offer */
+  private kg = 0;
   private readonly chip = document.createElement('div');
   private readonly up = new THREE.Vector3();
 
@@ -182,7 +184,7 @@ export class Jobs {
 
   private load(p: VehiclePhysics, vehicle: VehicleId): void {
     const c = this.active!.cargo!, b = bedOf(vehicle);
-    p.setLoad(this.active!.kg, b.y + 0.3, b.z);
+    p.setLoad(this.kg = vehicle === 'jimny' ? Math.min(ROOF_KG, this.active!.kg) : this.active!.kg, b.y + 0.3, b.z);
     this.phase = 'haul';
     this.spill = 0;
     for (const m of [this.pile, this.dropped]) if (m) this.scene.remove(m);
@@ -195,7 +197,7 @@ export class Jobs {
   /** Called when the truck is swapped or set down somewhere else: the goods stay in the bed. */
   reseat(p: VehiclePhysics, vehicle: VehicleId): void {
     const c = this.cargoOnBoard, b = bedOf(vehicle);
-    if (c) p.setLoad(this.active!.kg, b.y + 0.3, b.z);
+    if (c) p.setLoad(this.kg = vehicle === 'jimny' ? Math.min(ROOF_KG, this.active!.kg) : this.active!.kg, b.y + 0.3, b.z);
     else p.setLoad(0);
   }
 
@@ -227,7 +229,7 @@ export class Jobs {
         const again = this.phase === 'lost';
         this.timer = 0;
         this.load(p, vehicle);
-        this.d.alert(again ? '📦 Yük yeniden yüklendi' : `${j.cargo!.icon} ${j.cargo!.name} yüklendi (${j.kg} kg). Hedef: ${j.toName}`, 'success', 3800);
+        this.d.alert(again ? '📦 Yük yeniden yüklendi' : `${j.cargo!.icon} ${j.cargo!.name} yüklendi (${this.kg} kg${this.kg < j.kg ? ', tavana sığan kadarı' : ''}). Hedef: ${j.toName}`, 'success', 3800);
       }
     } else if (this.phase === 'haul') {
       if (impact > 2.2) this.health = Math.max(0.2, this.health - (impact - 2.2) * 0.05 * j.cargo!.fragile);
@@ -290,7 +292,7 @@ export class Jobs {
   }
 
   private finish(p: VehiclePhysics): void {
-    const j = this.active!, f = this.d.friend(), convoy = f !== null && f.d < 80, sum = Math.round(j.pay * (0.35 + 0.65 * this.health) * (convoy ? 1.5 : 1));
+    const j = this.active!, f = this.d.friend(), convoy = f !== null && f.d < 80, sum = Math.round(j.pay * (0.35 + 0.65 * this.health) * (convoy ? 1.5 : 1) * (j.cargo && this.kg < j.kg ? 0.6 : 1));
     this.active = null;
     p.setLoad(0);
     this.clear();

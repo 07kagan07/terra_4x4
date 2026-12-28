@@ -567,9 +567,13 @@ function steeringWheel(k: Kit, sink: Sink, T: TruckShape, cg: number, C: Record<
       });
     } else {
       k.use(C.TRIM).at(0, -0.114, 0.008, () => k.pillow(0.050, 0.100, 0.020, 0.008, 1, (q) => { q[0] *= 1 + 0.20 * smooth(0, 0.05, q[1]); }));
-      // Round badge with the two letters
+      // Round badge with the two letters, or a plain S
       k.at(0, 0.004, -0.0232, () => {
         const c = Array.from({ length: 28 }, (_, i): V3 => [Math.cos((i / 28) * 6.2832) * 0.0225, Math.sin((i / 28) * 6.2832) * 0.0225, 0]);
+        if (T.id === 'jimny') {
+          k.use(CHROME).tube([[-0.017, 0.012, 0], [0.002, 0.021, 0], [0.004, 0.009, 0], [-0.017, 0.012, 0], [0.017, -0.012, 0], [-0.004, -0.009, 0], [-0.002, -0.021, 0], [0.017, -0.012, 0]], 0.0024, 5);
+          return;
+        }
         k.use(CHROME).tube(c, 0.0019, 6, { closed: true });
         k.tube([[-0.0085, 0.0195, 0], [0, 0.0045, 0], [0.0085, 0.0195, 0]], 0.0013, 5);
         k.tube([[-0.0205, 0.0075, 0], [-0.0088, -0.0185, 0], [0, -0.0030, 0], [0.0088, -0.0185, 0], [0.0205, 0.0075, 0]], 0.0013, 5);

@@ -167,6 +167,7 @@ export class OffroadSoundEngine {
     this.bank.request('world');
     this.bank.request('amarok');
     this.bank.request('l200');
+    this.bank.request('jimny');
     document.addEventListener('visibilitychange', () => this.applyRunState());
   }
 

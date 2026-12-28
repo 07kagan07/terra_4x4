@@ -2,6 +2,8 @@ import { Kit, lerp, Look, rounded, Sink, smooth, Surface, V2, V3, clamp, bump, c
 import { TruckShape } from './truckShape';
 import { TruckAtlas } from './truckMaterials';
 import { l200Front, l200Rear } from './l200Body';
+import { jimnyOutside, jimnyUnderlay } from './jimnyBody';
+import { squeeze } from './jimnyShape';
 
 export interface BodySinks {
   paint: Sink;
@@ -162,6 +164,14 @@ export function bowlLamp(k: Kit, S: BodySinks, r: number): void {
 
 /** Returns how many indices of `parts` and `decal` belong to the outside; the interior follows them. */
 export function buildBody(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): { parts: number; decal: number } {
+  if (T.id === 'jimny') {
+    jimnyOutside(k, S, T, A);
+    const outside = { parts: S.parts.idx.length, decal: S.decal.idx.length }, from = S.parts.pos.length;
+    interior(k, S, T, A);
+    for (let i = from; i < S.parts.pos.length; i += 3) S.parts.pos[i] = squeeze(S.parts.pos[i]);
+    jimnyUnderlay(k, S, T);
+    return outside;
+  }
   const R = T.isRanger;
   k.sym(() => sidePanels(k, S, T));
   // Fuel flap, left side only

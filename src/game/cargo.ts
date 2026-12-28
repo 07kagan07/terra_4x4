@@ -87,13 +87,30 @@ export function cargoMesh(id: CargoId): THREE.Mesh {
   return m;
 }
 
+/** No bed: the goods ride on a roof rack, a smaller lot of them. */
+export const ROOF_KG = 120;
+const ROOF_SCALE = 0.72;
+function rack(): THREE.Mesh {
+  let g = cache.get('rack');
+  if (!g) {
+    const parts: THREE.BufferGeometry[] = [], bar = (w: number, h: number, l: number, x: number, y: number, z: number) => parts.push(tint(new THREE.BoxGeometry(w, h, l).translate(x, y, z), 0x1b1d1f));
+    for (const z of [-0.62, -0.2, 0.2, 0.62]) bar(1.18, 0.03, 0.05, 0, -0.015, z);
+    for (const x of [-0.58, 0.58]) { bar(0.03, 0.03, 1.5, x, 0.09, 0); bar(0.03, 0.03, 1.5, x, -0.015, 0); for (const z of [-0.72, 0, 0.72]) bar(0.03, 0.12, 0.03, x, 0.04, z); for (const z of [-0.6, 0.6]) bar(0.04, 0.10, 0.05, x, -0.07, z); }
+    for (const z of [-0.74, 0.74]) bar(1.18, 0.03, 0.03, 0, 0.09, z);
+    g = mergeGeometries(parts, false)!;
+    g.userData.shared = true;
+    cache.set('rack', g);
+  }
+  return new THREE.Mesh(g, material!);
+}
+
 const beds = new Map<VehicleId, { y: number; z: number }>();
 /** Middle of the bed floor in the body frame of a truck */
 export function bedOf(id: VehicleId): { y: number; z: number } {
   let b = beds.get(id);
   if (!b) {
     const s = VEHICLE_SPECS[id], T = truckShape(s);
-    beds.set(id, (b = { y: T.bedFloor + 0.015 - s.cgHeight, z: (T.bedFront + T.zR - T.tailLen) / 2 }));
+    beds.set(id, (b = { y: T.bedFloor + 0.015 - s.cgHeight, z: id === 'jimny' ? -0.72 : (T.bedFront + T.zR - T.tailLen) / 2 }));
   }
   return b;
 }
@@ -119,6 +136,7 @@ export class TruckExtras {
   constructor(private readonly body: THREE.Group, private readonly vehicle: VehicleId) {}
 
   set(cargo: CargoId | null, snorkel: boolean): void {
+    if (this.vehicle === 'jimny') snorkel = true;
     if (cargo !== this.cargoId) {
       if (this.cargo) this.body.remove(this.cargo);
       this.cargo = null;
@@ -127,6 +145,7 @@ export class TruckExtras {
         const b = bedOf(this.vehicle);
         this.cargo = cargoMesh(cargo);
         this.cargo.position.set(0, b.y, b.z);
+        if (this.vehicle === 'jimny') { this.cargo.scale.setScalar(ROOF_SCALE); this.cargo.add(rack()); }
         this.body.add(this.cargo);
       }
     }
