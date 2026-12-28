@@ -79,7 +79,7 @@ const MODE_HINTS: Record<DriveMode, string> = {
 /** The preset that suits each ground: soft ones want a wide footprint, hard ones a firm sidewall */
 const PSI_FOR_GROUND: Record<SurfaceType, number> = {
   mud: 12, soupy_bog: 12, snow: 12, sand: 16, rock: 16,
-  grass: 22, forest_soil: 22, packed_dirt: 22, gravel: 22, water_bed: 22, asphalt: 32
+  grass: 22, forest_soil: 22, packed_dirt: 22, gravel: 22, water_bed: 22, asphalt: 32, ice: 16
 };
 
 /** full: every panel, min: gauges only, off: nothing but the warnings and the button that brings it back */

@@ -167,6 +167,8 @@ interface ChunkJob {
 export interface Biome {
   dirt: number; grass: number; mud: number; sand: number;
   rock: number; wet: number; litter: number; snow: number;
+  /** See NearBase.ice */
+  ice?: number;
 }
 
 interface RoadTile {
@@ -210,9 +212,12 @@ export interface WorldTheme {
   readonly winchAnchors: WinchAnchor[];
   readonly obstacles: Obstacle[];
   readonly edgeTrees: Array<[number, number, number, number]>;
+  /** Colours of shallow and deep water; brown forest water if missing */
+  readonly waterColors?: [number, number];
   height(x: number, z: number): number;
   biome(x: number, z: number, y: number, slope: number, b: Biome): void;
   shape(x: number, z: number, out: NearBase): void;
+  /** Share of tree places with a tree; below 0 no crag stands there either */
   cover(x: number, z: number, y: number): number;
   decorate(group: THREE.Group, top: (x: number, z: number) => number, water: THREE.Material): { geos: THREE.BufferGeometry[]; mats: THREE.Material[]; textures: THREE.Texture[] };
 }
@@ -668,8 +673,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
 
     // Animated Mediterranean / Boğaçay water shader
     this.waterCtrl = createRealisticWaterMaterial({
-      shallowColor: theme ? 0x4a4632 : 0x0f7d8f,
-      deepColor: theme ? 0x241f14 : 0x072d47,
+      shallowColor: theme ? theme.waterColors?.[0] ?? 0x4a4632 : 0x0f7d8f,
+      deepColor: theme ? theme.waterColors?.[1] ?? 0x241f14 : 0x072d47,
       fogColor: new THREE.Color().setRGB(HORIZON_SRGB.x, HORIZON_SRGB.y, HORIZON_SRGB.z, THREE.SRGBColorSpace).getHex(),
       fogDensity: 0.00028,
       waveScale: 0.14,
@@ -1846,7 +1851,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       if (u > 0.5) out.dirtRoad = 0;
     }
     out.dirt = b.dirt; out.grass = b.grass; out.mud = b.mud; out.sand = b.sand;
-    out.rock = b.rock; out.snow = b.snow; out.litter = b.litter; out.wet = b.wet;
+    out.rock = b.rock; out.snow = b.snow; out.litter = b.litter; out.wet = b.wet; out.ice = b.ice ?? 0;
     this.theme?.shape(x, z, out);
   }
 
@@ -1881,7 +1886,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   /** Antalya coast -> Çakırlar valley -> red-pine belt -> Feslikan steppe, broken up by noise. */
   private biomeAt(x: number, z: number, y: number, slope: number, rDist: number, rHw: number, wDist: number, wHalf: number): Biome {
     const b = this.biome;
-    b.dirt = b.grass = b.mud = b.sand = b.rock = b.wet = b.litter = b.snow = 0;
+    b.dirt = b.grass = b.mud = b.sand = b.rock = b.wet = b.litter = b.snow = b.ice = 0;
     if (this.theme) {
       this.theme.biome(x, z, y, slope, b);
       return b;
@@ -2036,7 +2041,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
         const b = this.biomeAt(x, z, h, slope, 99, 4, 99, 4);
         const q = 255 / Math.max(0.01, b.dirt + b.grass + b.sand + b.rock + b.litter + b.snow);
         wa.set([b.dirt * q, b.grass * q, 0, b.sand * q], i * 4);
-        wb.set([b.rock * q, 0, 0, 240], i * 4);
+        wb.set([b.rock * q, 0, (b.ice ?? 0) * 255, 240], i * 4);
         wx.set([b.litter * q, b.snow * q], i * 2);
         if (ix < nx - 1 && iz < nz - 1) indices.push(i, i + nx, i + 1, i + 1, i + nx, i + nx + 1);
       }
@@ -2212,7 +2217,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       positions: new Float32Array(vertCount * 3),
       field: new Float32Array(ring * ring),
       biomeA: new Uint8Array(vertCount * 4), // dirt, grass, mud, sand
-      biomeB: new Uint8Array(vertCount * 4), // rock, wet, -, ao
+      biomeB: new Uint8Array(vertCount * 4), // rock, wet, ice, ao
       extra: new Uint8Array(vertCount * 2) // litter, snow
     };
   }
@@ -2247,7 +2252,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       job.positions[i * 3 + 2] = iz * cell;
       const q = 255 / Math.max(0.01, b.dirt + b.grass + b.mud + b.sand + b.rock + b.litter + b.snow);
       job.biomeA.set([b.dirt * q, b.grass * q, b.mud * q, b.sand * q], i * 4);
-      job.biomeB.set([b.rock * q, b.wet * 255, 0, 255 * (0.9 + 0.1 * clamp(1 - slope * 0.4, 0, 1))], i * 4);
+      job.biomeB.set([b.rock * q, b.wet * 255, (b.ice ?? 0) * 255, 255 * (0.9 + 0.1 * clamp(1 - slope * 0.4, 0, 1))], i * 4);
       job.extra.set([b.litter * q, b.snow * q], i * 2);
     }
   }
@@ -2508,7 +2513,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
           if (!this.theme) continue;
           const q = this.biomeAt(b.pos[i * 3] + ox, b.pos[i * 3 + 2] + oz, b.pos[i * 3 + 1], 0, 0, 4, 99, 4), k = 255 / Math.max(0.01, q.dirt + q.grass + q.mud + q.sand + q.rock + q.litter + q.snow);
           wa.set([q.dirt * k, q.grass * k, q.mud * k, q.sand * k], i * 4);
-          wb.set([q.rock * k, q.wet * 255], i * 4);
+          wb.set([q.rock * k, q.wet * 255, (q.ice ?? 0) * 255], i * 4);
           wx.set([q.litter * k, q.snow * k], i * 2);
         }
         geo.setAttribute('aBiomeA', new THREE.BufferAttribute(wa, 4, true));
@@ -2580,7 +2585,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
 
       if (h > 420 && slope > 0.34 && r(8.7) > 0.72) {
         const sc = 1.6 + r(9.3) ** 2 * 7;
-        if (roadGap < sc * 1.3) continue;
+        if (roadGap < sc * 1.3 || (this.theme && this.theme.cover(wx, wz, h) < 0)) continue;
         put(p.crags, wx, h - sc * 0.22, wz, r(6.1) * 6.283, sc * (0.9 + r(2.1) * 0.5), sc * (0.65 + r(3.7) * 0.55), sc * (0.9 + r(5.1) * 0.4));
         p.obstacles.push({ x: wx, z: wz, yMin: h - 1, yMax: h + sc * 0.5, radius: sc * 0.85, hx: 0, hz: 0, cos: 1, sin: 0 });
         continue;

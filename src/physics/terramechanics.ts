@@ -7,7 +7,7 @@
  *  - Tire Pressure (PSI) contact-patch flotation physics
  */
 
-export type SurfaceType = 'grass' | 'forest_soil' | 'asphalt' | 'packed_dirt' | 'gravel' | 'mud' | 'soupy_bog' | 'sand' | 'snow' | 'rock' | 'water_bed';
+export type SurfaceType = 'grass' | 'forest_soil' | 'asphalt' | 'packed_dirt' | 'gravel' | 'mud' | 'soupy_bog' | 'sand' | 'snow' | 'rock' | 'water_bed' | 'ice';
 
 export interface SoilProfile {
   id: SurfaceType;
@@ -233,6 +233,26 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     slipSinkageRate: 0,
     deformable: false,
     particleColor: 0x7a7f85
+  },
+  ice: {
+    id: 'ice',
+    labelTr: 'BUZ',
+    badgeColor: '#7dd3fc',
+    kc: 900,
+    kphi: 28000,
+    n: 1.0,
+    maxSinkage: 0.002,
+    cohesionKPa: 45,
+    frictionAngleDeg: 40,
+    shearModulusK: 0.015,
+    baseGripMu: 0.21,
+    lateralGripFactor: 0.90,
+    rollingResistBase: 0.013,
+    bulldozingFactor: 0,
+    suctionDrag: 0,
+    slipSinkageRate: 0,
+    deformable: false,
+    particleColor: 0xdcecf6
   },
   water_bed: {
     id: 'water_bed',

@@ -26,6 +26,7 @@ export interface MidCell {
   a: [number, number, number, number]; // tarmac, dirt, grass, mud (0..255)
   b: [number, number, number, number]; // sand, rock, snow, litter
   wet: number;
+  ice: number;
 }
 
 export type MidUniforms = Pick<NearUniforms, 'uNO' | 'uNTex' | 'uNH' | 'uNA' | 'uNB' | 'uNX' | 'uNRect'>;
@@ -46,7 +47,7 @@ export class MidGround {
   private readonly texB = byteTexture(MG_N, 4, false);
   private readonly texX = byteTexture(MG_N, 4, false);
   private readonly blocks: THREE.Mesh[] = [];
-  private readonly cell: MidCell = { height: 0, coarse: 0, a: [0, 0, 0, 0], b: [0, 0, 0, 0], wet: 0 };
+  private readonly cell: MidCell = { height: 0, coarse: 0, a: [0, 0, 0, 0], b: [0, 0, 0, 0], wet: 0, ice: 0 };
   /** The strip being prepared; the window only moves once it is complete. */
   private job: { full: boolean; alongX: boolean; dir: number; done: number } | null = null;
   private readonly strips: Array<{ x: number; z: number; w: number; h: number }> = [];
@@ -152,6 +153,7 @@ export class MidGround {
     (this.texA.image.data as Uint8Array).set(c.a, i * 4);
     (this.texB.image.data as Uint8Array).set(c.b, i * 4);
     (this.texX.image.data as Uint8Array)[i * 4 + 2] = c.wet * 255;
+    (this.texX.image.data as Uint8Array)[i * 4] = c.ice * 255;
   }
 
   /** Computes every other vertex of an area and puts the others halfway between them. */
@@ -164,6 +166,7 @@ export class MidGround {
       H[o * 2 + 1] = (H[p * 2 + 1] + H[q * 2 + 1]) / 2;
       for (let k = 0; k < 4; k++) { A[o * 4 + k] = (A[p * 4 + k] + A[q * 4 + k]) >> 1; B[o * 4 + k] = (B[p * 4 + k] + B[q * 4 + k]) >> 1; }
       X[o * 4 + 2] = (X[p * 4 + 2] + X[q * 4 + 2]) >> 1;
+      X[o * 4] = (X[p * 4] + X[q * 4]) >> 1;
     };
     // At the far edge of the area the nearest computed vertex is repeated.
     for (let z = 0; z < h; z += 2) for (let x = 1; x < w; x += 2) between(at(x, z), at(x - 1, z), at(x + 1 < w ? x + 1 : x - 1, z));

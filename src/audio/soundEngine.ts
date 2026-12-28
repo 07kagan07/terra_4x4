@@ -510,7 +510,7 @@ export class OffroadSoundEngine {
     v.wait += dt;
     const mine = ((this.frame + w.index) & 1) === 0; // tyre gains at half rate, two wheels a frame
     // Surface under this wheel; needs to hold for 70 ms so a mixed patch does not chatter.
-    const s = (w.waterDepth > 0.05 && w.surface !== 'soupy_bog' ? 'water_bed' : w.surface) as Surface;
+    const s = (w.waterDepth > 0.05 && w.surface !== 'soupy_bog' ? 'water_bed' : w.surface === 'ice' ? 'rock' : w.surface) as Surface;
     if (s !== v.on?.surface) {
       if (s !== v.next) { v.next = s; v.nextFor = 0; }
       v.nextFor += dt;
