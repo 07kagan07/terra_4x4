@@ -1,5 +1,6 @@
 import { WebSocketServer } from 'ws';
 import { HTTPS_OFFSET } from './httpsTwin.mjs';
+import { codeFits, isLocked } from './mapLock.mjs';
 import { lanAddresses } from './selfSignedCert.mjs';
 
 const MAX_ROOM_PLAYERS = 8;
@@ -15,6 +16,9 @@ const MAX_CLIENTS = 160;
 const MESSAGES_PER_S = 150;
 const RADIO_MAX_PACKET = 640;
 const RADIO_PACKETS_PER_S = 32;
+/** Wrong map codes from one address before it has to wait */
+const CODE_TRIES = 8;
+const CODE_WAIT_MS = 60000;
 const WINCH_MIN_LENGTH = 2.0;
 const WINCH_MAX_LENGTH = 38.0;
 
@@ -173,6 +177,8 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   /** @type {Map<string, { code: string, peers: Map<string, any>, winchLinks: Map<string, any> }>} */
   const rooms = new Map();
+  /** Wrong map codes by address: how many, and until when they count */
+  const wrongCodes = new Map();
   let nextPeerSeq = 1;
   let nextWinchSeq = 1;
 
@@ -206,6 +212,23 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
   function setHost(room, client) {
     room.hostId = client.id;
     broadcastRoom(room, { t: 'host', id: client.id });
+  }
+
+  /** Tries a map code for this player. 'wait' after too many wrong ones. */
+  function tryCode(client, code) {
+    if (client.mayAll) return 'ok';
+    const now = Date.now();
+    let w = wrongCodes.get(client.address);
+    if (w && w.until < now) { wrongCodes.delete(client.address); w = undefined; }
+    if (w && w.n >= CODE_TRIES) return 'wait';
+    if (codeFits(code)) { client.mayAll = true; return 'ok'; }
+    if (wrongCodes.size > 2000) wrongCodes.clear();
+    wrongCodes.set(client.address, { n: (w?.n ?? 0) + 1, until: now + CODE_WAIT_MS });
+    return 'wrong';
+  }
+
+  function refuseMap(client) {
+    sendJson(client.ws, { t: 'error', code: 'MAP_LOCKED', msg: 'Bu harita şifreli.' });
   }
 
   function removeClientFromRoom(client) {
@@ -272,6 +295,9 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
       name: `Sürücü-${String(num % 100).padStart(2, '0')}`,
       vehicleId: 'ranger',
       color: '#c6ccd2',
+      /** Knows the code of the locked maps */
+      mayAll: false,
+      address: String((isPublic && req.headers['x-forwarded-for']) || req.socket.remoteAddress || '').split(',')[0].trim(),
       lastState: null,
       lastChatMs: 0,
       lastHornMs: 0,
@@ -326,6 +352,12 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           break;
         }
 
+        case 'unlock': {
+          const r = tryCode(client, msg.code);
+          sendJson(ws, { t: 'unlock', ok: r === 'ok', wait: r === 'wait' });
+          break;
+        }
+
         case 'join': {
           const targetCode = normalizeRoomCode(msg.room);
           let room = rooms.get(targetCode);
@@ -335,6 +367,13 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
               code: 'ROOM_FULL',
               msg: `${targetCode} odası dolu (maks ${MAX_ROOM_PLAYERS} oyuncu).`
             });
+            return;
+          }
+
+          if (msg.code !== undefined) tryCode(client, msg.code);
+          if (!client.mayAll && isLocked(room ? room.map : sanitizeMap(msg.map))) {
+            removeClientFromRoom(client);
+            refuseMap(client);
             return;
           }
 
@@ -394,8 +433,10 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           const room = client.roomCode && rooms.get(client.roomCode);
           if (!room) return;
           const map = sanitizeMap(msg.map);
-          if (room.hostId === client.id && map && map !== room.map) {
+          if (room.hostId === client.id && map && map !== room.map && (client.mayAll || !isLocked(map))) {
             room.map = map;
+            // Whoever does not know the code cannot come along
+            if (isLocked(map)) for (const p of [...room.peers.values()]) if (!p.mayAll) { removeClientFromRoom(p); refuseMap(p); }
             broadcastRoom(room, { t: 'room_map', map });
           } else sendJson(ws, { t: 'room_map', map: room.map });
           break;

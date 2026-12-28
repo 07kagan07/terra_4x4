@@ -51,7 +51,7 @@ export interface MultiplayerClientEvents {
 
 const r3 = (n: number): number => Math.round(n * 1000) / 1000;
 
-function resolveWsUrl(): string {
+export function resolveWsUrl(): string {
   try {
     const params = new URLSearchParams(window.location.search);
     const override = params.get('ws');
@@ -93,6 +93,8 @@ export class MultiplayerClient {
   /** Address for other computers, when the game was opened as localhost */
   lanUrl: string | null = null;
 
+  /** Code of the locked maps, if this player knows it */
+  mapCode: () => string | null = () => null;
   /** Map this player is on; a new room takes it over */
   map: MapId = 'proving_ground';
   /** Map the room is on; the host's choice */
@@ -238,6 +240,9 @@ export class MultiplayerClient {
     this.sendRaw({ t: 'profile', name, vehicleId, color });
   }
 
+  /** Shows the code of the locked maps to the server on this connection as well */
+  sendMapCode(): void { this.sendRaw({ t: 'unlock', code: this.mapCode() }); }
+
   /** Tells the room about another map. The answer (onRoomMap) names the one that counts. */
   sendMap(map: MapId): void {
     this.map = map;
@@ -375,12 +380,16 @@ export class MultiplayerClient {
     this.setStatus('offline', null);
   }
 
+  /** Tries the last room again, now that the code of its map is known */
+  rejoin(): void { this.connectAndJoin(this.pendingRoom, this.pendingProfile); }
+
   private sendJoin(): void {
     this.sendRaw({
       t: 'join',
       room: this.pendingRoom,
       map: this.map,
       key: founderKey(),
+      code: this.mapCode() ?? undefined,
       name: this.pendingProfile.name,
       vehicleId: this.pendingProfile.vehicleId,
       color: this.pendingProfile.color

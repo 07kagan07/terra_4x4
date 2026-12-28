@@ -24,6 +24,7 @@ import { lira, WorkPanel } from './ui/workPanel';
 import { clock, TrailRun } from './ui/trailRun';
 import { viewTarget } from './render/foliage';
 import type { GameWorld, MapId } from './world/worldTypes';
+import { MapLock } from './net/mapLock';
 import { BigMap } from './ui/bigMap';
 import { GpsFriendMarker, GpsMiniMap } from './ui/gpsMiniMap';
 import { VEHICLE_SPECS, VehicleId, VehicleSpec, DriveMode } from './vehicles/specs';
@@ -44,7 +45,7 @@ import { SettingsPanel } from './ui/settingsPanel';
 import { RadioPanel } from './ui/radioPanel';
 import { Radio } from './audio/radio';
 import { OffroadHud, WinchIncomingView, WinchMarkerView } from './ui/hud';
-import { MultiplayerClient } from './net/multiplayerClient';
+import { MultiplayerClient, resolveWsUrl } from './net/multiplayerClient';
 import { RemotePlayerManager } from './net/remotePlayerManager';
 import {
   FLAG_BRAKE,
@@ -131,6 +132,7 @@ class OffroadProvingGroundApp {
   private activeMapId: MapId = 'proving_ground';
   private gpsMiniMap: GpsMiniMap;
   private bigMap: BigMap;
+  private readonly mapLock = new MapLock(resolveWsUrl);
   private gpsTimer = 0;
   private readonly _gpsFriends: GpsFriendMarker[] = [];
   private isLoadingMap = false;
@@ -587,10 +589,14 @@ class OffroadProvingGroundApp {
       onPing: (pingMs) => {
         this.hud.setMpPing(pingMs);
       },
-      onError: (_code, msg) => {
+      onError: (code, msg) => {
+        if (code === 'MAP_LOCKED') { void this.enterLockedRoom(); return; }
         this.hud.showAlert(`⚠️ ${msg}`, 'danger', 3200);
       }
     });
+
+    this.mp.mapCode = () => this.mapLock.code;
+    this.mapLock.onOpen = () => this.mp.sendMapCode();
 
     // Initialize default vehicle (Ford Ranger Wildtrak V6) on calibration pad for garage showcase
     const spec = VEHICLE_SPECS[this.activeVehicleId];
@@ -982,6 +988,7 @@ class OffroadProvingGroundApp {
 
   private async ensureMapLoaded(mapId: MapId): Promise<boolean> {
     if (this.activeMapId === mapId) return true;
+    if (!(await this.mapLock.ask(mapId))) return false;
     if (this.isLoadingMap) return false;
 
     if (mapId === 'proving_ground') {
@@ -1082,6 +1089,10 @@ class OffroadProvingGroundApp {
     // A guest drives on the map of the room, whatever card was picked in the garage.
     const roomMap = !online && !this.mp.mayControlRoom() ? this.mp.roomMap : null, moved = roomMap !== null && roomMap !== mapId;
     if (moved) mapId = roomMap;
+    if (!(await this.mapLock.ask(mapId))) {
+      this.hud.openGarage();
+      return;
+    }
     const ok = await this.ensureMapLoaded(mapId);
     if (!ok) return;
     if (moved) {
@@ -1097,6 +1108,16 @@ class OffroadProvingGroundApp {
       this.mp.sendProfile(this.hud.getLocalPlayerName(), vid, colorHex);
       this.mp.sendMap(mapId);
     }
+  }
+
+  /** The room is on a map that needs the code: ask, then try again or stay alone */
+  private async enterLockedRoom(): Promise<void> {
+    this.remotePlayers.clearAll();
+    this.mapLock.forget();
+    // Any locked map will do, they share one code
+    if (await this.mapLock.ask('kanyon_parkuru')) { this.mp.rejoin(); return; }
+    this.mp.disconnect();
+    this.hud.showAlert('Odanın haritası şifreli, tek kişilik devam ediyorsun', 'warn', 4500);
   }
 
   /** Everybody in a room drives on the same map; whoever comes later is brought there. */

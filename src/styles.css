@@ -2142,3 +2142,14 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 @media (min-width: 1000px) and (max-width: 1250px) and (min-height: 521px) {
   body:not(:has(#touch-controls:not(.hidden))) .hud .job-chip { max-width: 280px; }
 }
+
+/* Maps that need a code */
+.map-card.locked .mc-title::after { content: ' 🔒'; }
+.lock-overlay { z-index: 70; }
+.lock-card { width: min(360px, 100%); display: grid; gap: 10px; }
+.lock-card b { font-size: 17px; }
+.lock-card span { color: var(--muted); font-size: 14px; }
+.lock-card small { min-height: 18px; color: #fca5a5; font-size: 13px; }
+.lock-card input { height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(0, 0, 0, 0.35); color: var(--text); font-size: 20px; letter-spacing: 0.18em; text-align: center; }
+.lock-card div { display: flex; justify-content: flex-end; gap: 8px; }
+.lock-card .dt-btn { min-height: 40px; padding: 0 18px; font-size: 14px; }
