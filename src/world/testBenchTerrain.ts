@@ -8,6 +8,7 @@ import { createGroundMaterial } from '../render/groundMaterial';
 import { createPineAssets } from '../render/foliage';
 import { compileEverything } from '../render/warmup';
 import { WeatherPrograms, weatherSurface } from '../render/atmosphere';
+import { SunShadow } from '../render/sunShadow';
 import { createSkyRig, HORIZON_SRGB } from '../render/sky';
 import { Weather } from './weather';
 import { WeatherPanel } from '../ui/weatherPanel';
@@ -2730,17 +2731,8 @@ export function setupProvingGroundScene(
   const hemiLight = new THREE.HemisphereLight(0xc4dcff, 0x6b5a44, 0.5);
   scene.add(hemiLight);
 
-  let shadowFrustumHalf = 22;
   const sunLight = new THREE.DirectionalLight(0xffecd2, 3.7);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(1280, 1280);
-  sunLight.shadow.camera.near = 2;
-  sunLight.shadow.camera.far = 110;
-  sunLight.shadow.camera.left = -shadowFrustumHalf;
-  sunLight.shadow.camera.right = shadowFrustumHalf;
-  sunLight.shadow.camera.top = shadowFrustumHalf;
-  sunLight.shadow.camera.bottom = -shadowFrustumHalf;
-  sunLight.shadow.bias = -0.0004;
   sunLight.shadow.normalBias = 0.025;
   sunLight.position.copy(sunDir).multiplyScalar(50);
   scene.add(sunLight);
@@ -2764,11 +2756,6 @@ export function setupProvingGroundScene(
   winchRing.visible = false;
   scene.add(winchRing);
 
-  // Precomputed light-space basis for texel-snapped rock-steady vehicle shadows
-  const lightRight = new THREE.Vector3();
-  const lightUp = new THREE.Vector3();
-  const lightDir = new THREE.Vector3();
-  const worldUp = new THREE.Vector3(0, 1, 0);
   let followY = 0;
 
   const weather = new Weather({ scene, sun: sunLight, hemi: hemiLight, sky: sky.uniforms, dir: sunDir, openMap: () => !world.group.visible });
@@ -2776,23 +2763,15 @@ export function setupProvingGroundScene(
   const programs = new WeatherPrograms();
   const hud = document.getElementById('hud');
   compileEverything(renderer, scene, programs);
-  const snappedTarget = new THREE.Vector3();
-  let currentShadowSize = 1280;
+  const shadows = new SunShadow(renderer, scene, sunLight, world.group);
+  shadows.set(1280, 22);
 
   const isMobileEnv = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
   const setShadows = (r: THREE.WebGLRenderer, size: number, half: number): void => {
     r.shadowMap.enabled = true;
     sunLight.castShadow = true;
-    currentShadowSize = size;
-    shadowFrustumHalf = half;
-    const cam = sunLight.shadow.camera;
-    cam.left = cam.bottom = -half;
-    cam.right = cam.top = half;
-    cam.updateProjectionMatrix();
-    sunLight.shadow.mapSize.set(size, size);
-    sunLight.shadow.map?.dispose();
-    sunLight.shadow.map = null;
+    shadows.set(size, half);
   };
 
   const handle: ProvingGroundSceneHandle = {
@@ -2820,32 +2799,7 @@ export function setupProvingGroundScene(
 
     updateSunFollow(pos: THREE.Vector3) {
       followY = pos.y;
-      if (!lightDir.equals(sunDir)) {
-        lightDir.copy(sunDir);
-        lightRight.crossVectors(worldUp, sunDir).normalize();
-        lightUp.crossVectors(sunDir, lightRight).normalize();
-      }
-      if (!sunLight.castShadow) {
-        sunLight.position.copy(pos).addScaledVector(sunDir, 52);
-        sunLight.target.position.copy(pos);
-        sunLight.target.updateMatrixWorld();
-        return;
-      }
-      // Snap shadow camera target to light-space texel increments + 1.0m quantized depth -> zero shadow shimmer!
-      const texelWorld = (shadowFrustumHalf * 2) / currentShadowSize;
-      const u = Math.round(pos.dot(lightRight) / texelWorld) * texelWorld;
-      const v = Math.round(pos.dot(lightUp) / texelWorld) * texelWorld;
-      const w = Math.round(pos.dot(sunDir));
-
-      snappedTarget
-        .set(0, 0, 0)
-        .addScaledVector(lightRight, u)
-        .addScaledVector(lightUp, v)
-        .addScaledVector(sunDir, w);
-
-      sunLight.position.copy(snappedTarget).addScaledVector(sunDir, 52);
-      sunLight.target.position.copy(snappedTarget);
-      sunLight.target.updateMatrixWorld();
+      shadows.follow(pos, sunDir);
     },
 
     updateVisuals(time: number, hookPos?: THREE.Vector3 | null, anchorPos?: THREE.Vector3 | null) {
