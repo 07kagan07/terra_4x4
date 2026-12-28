@@ -27,6 +27,7 @@ export interface InputCallbacks {
   onToggleHud: () => void;
   onToggleSettings: () => void;
   onToggleWork: () => void;
+  onPhoto: () => void;
   onPsiStep: (delta: number) => void;
 }
 
@@ -177,6 +178,7 @@ export class InputManager {
           case 'KeyB': this.cb.onHorn(); break;
           case 'Backspace': this.cb.onRecover(); break;
           case 'KeyU': this.cb.onToggleHud(); break;
+          case 'KeyP': this.cb.onPhoto(); break;
           case 'KeyJ': this.cb.onToggleWork(); break;
           case 'KeyO': this.cb.onToggleSettings(); break;
           case 'BracketLeft': this.cb.onPsiStep(-1); break;

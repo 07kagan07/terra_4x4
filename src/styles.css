@@ -2074,3 +2074,17 @@ input[type="text"]:focus {
 .work-note { margin: 10px 2px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .work-now { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 9px; padding: 9px 12px; border-radius: 11px; background: rgba(255, 176, 46, 0.13); font-size: 13px; }
 @media (max-width: 640px) { .work-list.parts { grid-template-columns: 1fr; } }
+.rec-row { display: grid; grid-template-columns: 1fr auto 90px; gap: 12px; align-items: baseline; padding: 7px 12px; border-radius: 9px; background: rgba(255, 255, 255, 0.04); font-size: 13.5px; }
+.rec-row small { color: var(--muted); }
+.rec-row strong { text-align: right; font-variant-numeric: tabular-nums; }
+.rec-row.me { background: rgba(56, 189, 248, 0.14); }
+
+/* Photo mode: only the picture and its few controls */
+body.photo :is(#hud, #touch-controls, .radio-set, .cinematic-vignette) { visibility: hidden; }
+.photo-bar { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 14px; max-width: 94vw; padding: 10px 16px; border-radius: 14px; background: rgba(12, 14, 16, 0.72); font-size: 12px; }
+.photo-bar label { display: flex; align-items: center; gap: 8px; }
+.photo-bar input { width: 110px; }
+.photo-bar small { flex-basis: 100%; text-align: center; color: var(--muted); }
+.photo-flash { position: fixed; inset: 0; z-index: 61; background: #fff; opacity: 0; pointer-events: none; }
+.photo-flash.go { animation: photo-flash 0.45s ease-out; }
+@keyframes photo-flash { from { opacity: 0.85; } to { opacity: 0; } }

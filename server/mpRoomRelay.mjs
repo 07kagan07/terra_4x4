@@ -349,7 +349,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
 
           const key = sanitizeKey(msg.key), founder = room && key !== null && key === room.founderKey;
           if (!room) {
-            room = { code: targetCode, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null };
+            room = { code: targetCode, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null, laps: new Map() };
             rooms.set(targetCode, room);
           }
 
@@ -383,6 +383,8 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             peer: peerSummary(client, false)
           }, client.id);
           if (founder) setHost(room, client);
+          const laps = [...room.laps.values()];
+          for (let i = 0; i < laps.length; i += 40) sendJson(ws, { t: 'laps', l: laps.slice(i, i + 40) });
           break;
         }
 
@@ -408,6 +410,23 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           if (wx) room.wx = wx;
           if (slow !== null) room.slow = slow;
           broadcastRoom(room, { t: 'room_set', wx: room.wx, slow: room.slow, dmg: room.dmg }, client.id);
+          break;
+        }
+
+        // Lap times: everybody brings the ones they know, the room passes on what is new
+        case 'laps': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (!room || !Array.isArray(msg.l)) return;
+          const fresh = [];
+          for (const o of msg.l.slice(0, 20)) {
+            const map = sanitizeMap(o?.m), t = Number(o?.t);
+            if (!map || typeof o.n !== 'string' || !(t > 30 && t < 36000)) continue;
+            const lap = { m: map, v: sanitizeVehicleId(o.v), n: sanitizeName(o.n, 'Sürücü'), t: Math.round(t * 10) / 10 }, key = `${lap.m}|${lap.v}|${lap.n}`, old = room.laps.get(key);
+            if ((old && old.t <= lap.t) || (!old && room.laps.size >= 400)) continue;
+            room.laps.set(key, lap);
+            fresh.push(lap);
+          }
+          if (fresh.length) broadcastRoom(room, { t: 'laps', l: fresh, live: fresh.length === 1 }, client.id);
           break;
         }
 

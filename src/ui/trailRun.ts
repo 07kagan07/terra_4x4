@@ -33,6 +33,9 @@ export class TrailRun {
 
   show(on: boolean): void { this.root.classList.toggle('hidden', !on); }
 
+  /** Seconds of the running lap, null while none is running */
+  get running(): number | null { return this.phase === 'run' ? this.time : null; }
+
   dispose(): void { this.root.remove(); }
 
   /** Called when the truck was put somewhere: only the start line begins a timed run. */

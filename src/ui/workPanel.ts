@@ -77,7 +77,7 @@ export class WorkPanel {
       const a = jobs.active;
       this.body.innerHTML = `${a ? `<div class="work-now"><span>Şu anki iş: <b>${a.cargo?.icon ?? '🆘'} ${a.fromName} → ${a.toName}</b> • ${lira(a.pay)}</span><button type="button" class="dt-btn danger" data-cancel>İşi bırak</button></div>` : ''}
         <div class="work-list">${jobs.list.map((j) => `<button type="button" class="work-job" data-take="${j.id}"${a === j ? ' disabled' : ''}><span class="wj-i">${j.cargo?.icon ?? '🆘'}</span>
-          <span class="wj-t"><b>${j.cargo?.name ?? 'Mahsur kalan aracı kurtar'}</b><small>${j.kind === 'rescue' ? j.fromName : `${j.fromName} → ${j.toName}`}</small><small>${farText(j.km * 1000)} • ${LEVEL[j.level]}${j.cargo ? ` • ${j.cargo.kg} kg` : ''}</small></span><strong>${lira(j.pay)}</strong></button>`).join('')}</div>
+          <span class="wj-t"><b>${j.cargo?.name ?? 'Mahsur kalan aracı kurtar'}</b><small>${j.kind === 'rescue' ? j.fromName : `${j.fromName} → ${j.toName}`}</small><small>${farText(j.km * 1000)} • ${LEVEL[j.level]}${j.cargo ? ` • ${j.kg} kg` : ''}</small></span><strong>${lira(j.pay)}</strong></button>`).join('')}</div>
         <p class="work-note">Halkanın içinde durunca yük kasaya konur. Sert darbede yük zarar görür, devrilirse düşer. Teslimde yanında bir arkadaşın varsa <b>yarısı kadar fazla</b> kazanırsın.</p>`;
       return;
     }

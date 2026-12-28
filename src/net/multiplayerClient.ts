@@ -34,6 +34,8 @@ export interface MultiplayerClientEvents {
   onRadioTx: (id: string, slot: number, on: boolean) => void;
   /** first byte: slot of the talker, then u-law samples */
   onRadioVoice: (packet: Uint8Array) => void;
+  /** Lap times of the room; `live` when somebody has just driven one */
+  onLaps: (laps: unknown[], live: boolean) => void;
   onSoilReset: (id: string, name: string) => void;
   /** Somebody else (or this player) now decides about the room */
   onHost: (id: string) => void;
@@ -292,6 +294,11 @@ export class MultiplayerClient {
     if (this.isConnected() && this.ws!.bufferedAmount < 16000) this.ws!.send(packet);
   }
 
+  /** In small packets: the server takes 4 KB at a time. */
+  sendLaps(laps: unknown[]): void {
+    for (let i = 0; i < laps.length && this.isConnected(); i += 20) this.sendRaw({ t: 'laps', l: laps.slice(i, i + 20) });
+  }
+
   sendSoilReset(): void {
     if (!this.isConnected()) return;
     this.sendRaw({ t: 'soil_reset' });
@@ -480,6 +487,10 @@ export class MultiplayerClient {
       }
       case 'horn': {
         this.events.onHorn(String(msg.id));
+        break;
+      }
+      case 'laps': {
+        if (Array.isArray(msg.l)) this.events.onLaps(msg.l, msg.live === true);
         break;
       }
       case 'soil_reset': {

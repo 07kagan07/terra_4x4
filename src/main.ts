@@ -14,10 +14,13 @@ import { Career } from './game/career';
 import { CareWatch } from './game/care';
 import { TruckExtras } from './game/cargo';
 import { TANK_L, TruckCondition } from './game/condition';
+import { Ghost } from './game/ghost';
 import { Jobs } from './game/jobs';
+import { Records } from './game/records';
 import { packUpgrades, tuned, tyreGrip } from './game/upgrades';
+import { PhotoMode } from './ui/photoMode';
 import { lira, WorkPanel } from './ui/workPanel';
-import { TrailRun } from './ui/trailRun';
+import { clock, TrailRun } from './ui/trailRun';
 import { viewTarget } from './render/foliage';
 import type { GameWorld, MapId } from './world/worldTypes';
 import { GpsFriendMarker, GpsMiniMap } from './ui/gpsMiniMap';
@@ -252,6 +255,11 @@ class OffroadProvingGroundApp {
   private readonly condition = new TruckCondition();
   private extras!: TruckExtras;
   private jobs!: Jobs;
+  private ghost!: Ghost;
+  private photo!: PhotoMode;
+  private readonly records = new Records();
+  /** Table of the room; without one the laps stay with this player */
+  private get boardRoom(): string { return this.mp.roomCode ?? 'SOLO'; }
   private workPanel!: WorkPanel;
   /** The host's choice counts for everybody in the room. */
   private roomDamage: number | null = null;
@@ -328,6 +336,16 @@ class OffroadProvingGroundApp {
       friend: this.nearestFriend,
       changed: () => { this.syncExtras(); this.workPanel?.refresh(); }
     });
+    this.ghost = new Ghost(this.scene);
+    this.photo = new PhotoMode({
+      camera: this.camera, renderer: this.renderer, scene: this.scene, truck: () => this.interpPos,
+      ground: (x, z) => this.world.sampleGround(x, z).height, online: () => this.mp.isConnected()
+    });
+    document.getElementById('btn-photo')?.addEventListener('click', () => {
+      document.getElementById('more-menu')?.classList.add('hidden');
+      this.togglePhoto();
+    });
+    this.records.onChange = () => this.workPanel?.refresh();
     this.workPanel = new WorkPanel({
       jobs: this.jobs, career: this.career, vehicle: () => this.activeVehicleId,
       take: (id) => this.jobs.take(id, this.physics),
@@ -337,6 +355,23 @@ class OffroadProvingGroundApp {
         this.refit();
         this.audio.playAxle('repair', 0);
       }
+    });
+    this.workPanel.addTab('records', 'Rekorlar', () => {
+      const box = document.createElement('div'), note = document.createElement('p'), map = this.activeMapId, course = COURSES[map];
+      note.className = 'work-note';
+      if (!course) {
+        note.textContent = 'Süreli turlar parkur haritalarında yapılır. Garajdan bir parkur seç.';
+        box.append(note);
+        return box;
+      }
+      const ghost = document.createElement('button');
+      ghost.type = 'button';
+      ghost.className = `dt-btn${this.ghost.on ? ' active' : ''}`;
+      ghost.textContent = `Hayalet araç: ${this.ghost.on ? 'Açık' : 'Kapalı'}`;
+      ghost.addEventListener('click', () => { this.ghost.toggle(); this.workPanel.refresh(); });
+      note.textContent = `${course.label} • ${this.mp.roomCode ? `${this.mp.roomCode} odasının en iyileri` : 'senin en iyilerin (odada herkesinki görünür)'}${this.ghost.bestTime ? ` • Hayalet: ${clock(this.ghost.bestTime)}` : ''}`;
+      box.append(note, this.records.table(this.boardRoom, map, this.hud.getLocalPlayerName(), clock), ghost);
+      return box;
     });
     document.getElementById('btn-work')?.addEventListener('click', (e) => { (e.currentTarget as HTMLElement).blur(); this.workPanel.toggle(); });
 
@@ -352,6 +387,7 @@ class OffroadProvingGroundApp {
       onWelcome: (_id, slot, room, peers, winchLinks) => {
         this.remotePlayers.replaceAllPeers(peers);
         this.radio.setOnline(true, peers);
+        this.mp.sendLaps(this.records.of(room));
         this.roomWinchLinks.clear();
         this.activeLocalLinkId = null;
         for (let i = 0; i < winchLinks.length; i++) {
@@ -502,6 +538,10 @@ class OffroadProvingGroundApp {
         if (wx) w.applyState(wx, joined);
         this.setSlowMo(Math.max(0, SLOWMO_STEPS.indexOf(slow)), !joined);
         if (!joined && w.kind !== before) this.hud.showAlert(`${WEATHER_NAMES[w.kind]} (oda kurucusu havayı değiştirdi)`, 'success', 2600);
+      },
+      onLaps: (laps, live) => {
+        const fresh = this.records.merge(this.boardRoom, laps), best = fresh.find((l) => l.m === this.activeMapId && this.records.of(this.boardRoom, l.m)[0] === l);
+        if (live && best && best.n !== this.hud.getLocalPlayerName()) this.hud.showAlert(`🏆 ${best.n} oda rekorunu kırdı: ${clock(best.t)}`, 'warn', 5000);
       },
       onSoilReset: (_id, name) => {
         this.resetLocalSoilOnly();
@@ -751,6 +791,7 @@ class OffroadProvingGroundApp {
       onToggleSettings: () => {
         if (!this.garageOpen) this.settingsPanel.toggle();
       },
+      onPhoto: () => this.togglePhoto(),
       onToggleWork: () => {
         if (!this.garageOpen && !this.settingsPanel.open) this.workPanel.toggle();
       },
@@ -879,9 +920,13 @@ class OffroadProvingGroundApp {
     }
   }
 
+  private togglePhoto(): void {
+    if (!this.garageOpen && !this.settingsPanel.open && !this.workPanel.open) this.photo.toggle();
+  }
+
   private isUiModalOpen(): boolean {
     if (this.garageOpen) return true;
-    if (this.settingsPanel?.open || this.workPanel.open) return true;
+    if (this.settingsPanel?.open || this.workPanel.open || this.photo.open) return true;
     const helpModal = document.getElementById('help-modal');
     return Boolean(helpModal && !helpModal.classList.contains('hidden'));
   }
@@ -914,6 +959,7 @@ class OffroadProvingGroundApp {
       this.winchVisuals.setWorld(this.world);
       this.gpsMiniMap.setNavData(null);
       this.jobs.setWorld(this.world, null, this.physics);
+      this.ghost.load(null);
       this.hud.syncTeleportDropdown('proving_ground', undefined, 'rocks');
       return true;
     }
@@ -936,6 +982,10 @@ class OffroadProvingGroundApp {
         this.trailRun.onFinish = (time, record) => {
           const prize = Math.round((trail.length / 1000) * (record ? 160 : 100)) * 1;
           this.career.earn(prize);
+          this.ghost.finish(time, this.activeVehicleId);
+          const lap = { m: trail.mapId, v: this.activeVehicleId, n: this.hud.getLocalPlayerName(), t: time };
+          this.records.merge(this.boardRoom, [lap]);
+          this.mp.sendLaps([lap]);
           window.setTimeout(() => this.hud.showAlert(`💰 Tur ödülü: +${lira(prize)}`, 'success', 4000), 4500);
         };
       }
@@ -965,6 +1015,7 @@ class OffroadProvingGroundApp {
       }
       this.remotePlayers.setWorld(this.world);
       this.winchVisuals.setWorld(this.world);
+      this.ghost.load(course ? mapId : null);
       this.jobs.setWorld(this.world, course ? this.trailRun!.trail : null, this.physics);
       await this.warmUpShaders();
       this.gpsMiniMap.setNavData(next.getMapNavData());
@@ -1436,7 +1487,8 @@ class OffroadProvingGroundApp {
     this.syncWinchStripHud();
   }
 
-  private formatWorldAnchorLabel(kind: WinchAnchor['kind']): string {
+  private formatWorldAnchorLabel(kind: WinchAnchor['kind'], id = ''): string {
+    if (id.startsWith('wreck:')) return id === 'wreck:front' ? 'Mahsur araç • Ön' : 'Mahsur araç • Arka';
     return kind === 'tree' ? 'Ağaç' : kind === 'post' ? 'Direk' : 'Kaya';
   }
 
@@ -1455,7 +1507,7 @@ class OffroadProvingGroundApp {
         this.hud.showAlert('Bağlantı noktası bulunamadı.', 'warn', 1800);
         return;
       }
-      const label = this.formatWorldAnchorLabel(found.kind);
+      const label = this.formatWorldAnchorLabel(found.kind, found.id);
       const res = this.physics.attachWinchToAnchor(
         found,
         this.winchSelectedHook,
@@ -1548,7 +1600,7 @@ class OffroadProvingGroundApp {
     let isPeer = false;
     let peerId = '';
     let peerHook: HookEnd = 'rear';
-    let label = this.formatWorldAnchorLabel(attached.kind);
+    let label = this.formatWorldAnchorLabel(attached.kind, attached.id);
     if (attached.id.startsWith('player:')) {
       const metas = this.remotePlayers.getPeerHookAnchors();
       for (let i = 0; i < metas.length; i++) {
@@ -1704,7 +1756,7 @@ class OffroadProvingGroundApp {
       mv.key = `world:${a.id}`;
       mv.screenX = sx;
       mv.screenY = sy;
-      mv.label = this.formatWorldAnchorLabel(a.kind);
+      mv.label = this.formatWorldAnchorLabel(a.kind, a.id);
       mv.distM = dist;
       mv.isPeer = false;
       mv.color = '#22c55e';
@@ -2139,7 +2191,7 @@ class OffroadProvingGroundApp {
 
     const modalOpen = this.isUiModalOpen();
     const timeScale = this.garageOpen ? 1.0 : SLOWMO_STEPS[this.slowMoIdx];
-    const simDt = rawDt * timeScale;
+    const simDt = this.photo.open && !this.mp.isConnected() ? 0 : rawDt * timeScale;
 
     const ctrl = modalOpen
       ? // Holding the brake at a standstill selects reverse, so the parking brake alone holds the truck.
@@ -2202,12 +2254,13 @@ class OffroadProvingGroundApp {
 
     // Fixed 120Hz multi-ray tire + suspension + 6-DOF physics with true render-state interpolation
     const fixedDt = 1 / 120;
-    const remoteColliders = this.remotePlayers.getColliders();
+    const wreck = this.jobs.wreck, remoteColliders = wreck ? [...this.remotePlayers.getColliders(), wreck.collider] : this.remotePlayers.getColliders();
     this.accumulator += simDt;
     let steps = 0;
     while (this.accumulator >= fixedDt && steps < 6) {
       this.snapshotPrevState();
       this.physics.step(fixedDt, ctrl, this.world, remoteColliders, this._externalWinchConstraints);
+      this.jobs.wreck?.step(fixedDt);
       const physExt = this.physics as ExtendedVehiclePhysics;
       if (typeof physExt.driveshaftAngle !== 'number') {
         const w2 = this.physics.wheels[2];
@@ -2282,6 +2335,8 @@ class OffroadProvingGroundApp {
 
     const alpha = Math.max(0, Math.min(1, this.accumulator / fixedDt));
     this.computeInterpolatedPose(alpha);
+
+    this.ghost.update(this.trailRun && COURSES[this.activeMapId] ? this.trailRun.running : null, this.interpPos, this.interpQuat, (x, z) => this.world.sampleGround(x, z).height);
 
     // Update active chunk streaming for large real-world maps (no-op on Test Parkuru!)
     this.world.updateStreaming?.(this.interpPos);
@@ -2382,7 +2437,8 @@ class OffroadProvingGroundApp {
       Math.min(1, this.physics.incomingWinchTensionN / 44000)
     );
     this.audio.updateWinchAudio(reelingDir, audioTension, timeScale);
-    this.updateCamera(rawDt);
+    if (this.photo.open) this.photo.update(rawDt);
+    else this.updateCamera(rawDt);
     const camMode = CAMERA_MODES[this.camModeIdx];
     viewTarget.value.set(this.interpPos.x, this.interpPos.y + 0.35, this.interpPos.z, this.garageOpen || (camMode !== 'cockpit' && camMode !== 'hood') ? 1 : 0);
     if (view === 'cockpit' && !this.garageOpen) {

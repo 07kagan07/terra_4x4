@@ -5,6 +5,7 @@ import type { TrailCourse } from '../world/trailCourse';
 import type { GameWorld } from '../world/worldTypes';
 import { CARGO, bedOf, cargoKind, cargoMesh, type CargoKind } from './cargo';
 import type { Career } from './career';
+import { Wreck } from './wreck';
 
 export interface Job {
   id: string;
@@ -17,6 +18,7 @@ export interface Job {
   km: number;
   level: number;
   pay: number;
+  kg: number;
 }
 type Phase = 'go' | 'load' | 'haul' | 'lost' | 'unload' | 'tow';
 interface Spot { x: number; z: number }
@@ -45,6 +47,8 @@ export class Jobs {
   /** 1 = the goods are as new */
   health = 1;
   list: Job[] = [];
+  /** The stranded truck of a rescue job */
+  wreck: Wreck | null = null;
   private round = 0;
   private timer = 0;
   private spill = 0;
@@ -72,6 +76,7 @@ export class Jobs {
   get target(): Spot | null {
     if (!this.active || !this.world) return null;
     if (this.phase === 'lost' && this.dropped) return this.dropped.position;
+    if (this.phase === 'go' && this.wreck) return this.wreck.physics.position;
     return this.world.spawns[this.phase === 'go' || this.phase === 'load' ? this.active.from : this.active.to] ?? null;
   }
   /** What lies in the bed right now */
@@ -106,8 +111,18 @@ export class Jobs {
       }
       const cargo = CARGO[Math.floor(r() * CARGO.length)], from = spots[a], to = spots[b];
       if (km < 0.12 || out.some((j) => j.from === from.id || j.cargo === cargo)) continue;
-      const pay = Math.round((150 + km * (150 + 110 * level) * (0.8 + cargo.kg / 1200) * (1 + cargo.fragile * 0.15)) / 10) * 10;
-      out.push({ id: `${this.round}-${out.length}`, kind: 'haul', cargo, from: from.id, to: to.id, fromName: from.nameTr, toName: to.nameTr, km, level, pay });
+      // Half a load where the ground is bad: with more, the smallest engine does not get up the slippery climbs
+      const kg = level >= 3 ? Math.min(300, cargo.kg) : cargo.kg;
+      const pay = Math.round((150 + km * (150 + 110 * level) * (0.8 + kg / 1200) * (1 + cargo.fragile * 0.15)) / 10) * 10;
+      out.push({ id: `${this.round}-${out.length}`, kind: 'haul', cargo, from: from.id, to: to.id, fromName: from.nameTr, toName: to.nameTr, km, level, pay, kg });
+    }
+    if (S && w.spawns[S[1]?.id]) {
+      // Somebody is stuck in one of the bad stretches and wants to get to the next station
+      const hard = S.map((q, i) => i).filter((i) => i > 0 && i + 1 < S.length && S[i].level >= 3 && w.spawns[S[i].id] && w.spawns[S[i + 1].id]);
+      if (hard.length) {
+        const i = hard[Math.floor(r() * hard.length)], from = w.spawns[S[i].id], to = w.spawns[S[i + 1].id], km = ((S[i].to - S[i].from) * 0.6) / 1000;
+        out.splice(1, 0, { id: `${this.round}-r`, kind: 'rescue', cargo: null, from: from.id, to: to.id, fromName: from.nameTr, toName: to.nameTr, km, level: S[i].level, kg: 0, pay: Math.round((900 + km * 2600 + S[i].level * 250) / 10) * 10 });
+      }
     }
     this.list = out;
     this.d.changed();
@@ -121,8 +136,13 @@ export class Jobs {
     this.phase = 'go';
     this.timer = 0;
     this.health = 1;
+    if (j.kind === 'rescue' && this.course) {
+      const q = this.course.sections.find((o) => o.id === j.from)!, s = q.from + (q.to - q.from) * 0.4, at = this.course.pointAt(s, 0.5);
+      const id = (['l200', 'amarok', 'ranger'] as const)[this.round % 3];
+      this.wreck = new Wreck(this.scene, this.world, p, id, at.x, at.z, at.heading + 0.12);
+      this.d.alert(`🆘 ${j.fromName} bölümünde biri mahsur kaldı. Önüne geç, vinçle (V) bağla ve ${j.toName} noktasına kadar çek.`, 'success', 6500);
+    } else this.d.alert(`${j.cargo?.icon} ${j.fromName} noktasına git: ${j.cargo?.name.toLocaleLowerCase('tr')} seni bekliyor`, 'success', 4200);
     this.place();
-    this.d.alert(`${j.cargo?.icon ?? '🆘'} ${j.fromName} noktasına git: ${j.cargo?.name.toLocaleLowerCase('tr') ?? ''} seni bekliyor`, 'success', 4200);
     this.d.changed();
   }
 
@@ -137,6 +157,8 @@ export class Jobs {
     this.marker.visible = false;
     for (const m of [this.pile, this.dropped]) if (m) this.scene.remove(m);
     this.pile = this.dropped = null;
+    this.wreck?.dispose();
+    this.wreck = null;
     this.chip.classList.add('hidden');
   }
 
@@ -148,6 +170,7 @@ export class Jobs {
     this.marker.visible = true;
     if (this.pile) this.scene.remove(this.pile);
     this.pile = null;
+    if (this.wreck && this.phase === 'go') this.marker.position.y = this.wreck.physics.position.y - 0.7;
     if (this.phase === 'go' && this.active.cargo) {
       const s = w.spawns[this.active.from], off = this.course ? this.course.widthAt(this.course.fix(s.x, s.z)?.s ?? 0) + 0.9 : 3.4, x = s.x - Math.cos(s.headingRad) * off, z = s.z + Math.sin(s.headingRad) * off;
       this.pile = cargoMesh(this.active.cargo.id);
@@ -159,7 +182,7 @@ export class Jobs {
 
   private load(p: VehiclePhysics, vehicle: VehicleId): void {
     const c = this.active!.cargo!, b = bedOf(vehicle);
-    p.setLoad(c.kg, b.y + 0.3, b.z);
+    p.setLoad(this.active!.kg, b.y + 0.3, b.z);
     this.phase = 'haul';
     this.spill = 0;
     for (const m of [this.pile, this.dropped]) if (m) this.scene.remove(m);
@@ -172,7 +195,7 @@ export class Jobs {
   /** Called when the truck is swapped or set down somewhere else: the goods stay in the bed. */
   reseat(p: VehiclePhysics, vehicle: VehicleId): void {
     const c = this.cargoOnBoard, b = bedOf(vehicle);
-    if (c) p.setLoad(c.kg, b.y + 0.3, b.z);
+    if (c) p.setLoad(this.active!.kg, b.y + 0.3, b.z);
     else p.setLoad(0);
   }
 
@@ -183,14 +206,28 @@ export class Jobs {
     // Close by, the column of light would only hide the truck
     this.marker.children[1].visible = d > 26;
     let bar = 0;
-    if (this.phase === 'go' || this.phase === 'load' || this.phase === 'lost') {
+    if (this.wreck) {
+      const k = this.wreck.physics, on = this.wreck.linked;
+      this.wreck.draw();
+      if (this.phase === 'go' && on) {
+        this.phase = 'tow';
+        this.marker.visible = true;
+        this.place();
+        this.d.alert(`🔗 Bağlandı! Yavaşça çek, hedef ${j.toName}`, 'success', 3200);
+        this.d.changed();
+      }
+      if (this.phase === 'tow') {
+        const goal = w.spawns[j.to], left = Math.hypot(goal.x - k.position.x, goal.z - k.position.z);
+        if (left < 13) { this.finish(p); return; }
+      }
+    } else if (this.phase === 'go' || this.phase === 'load' || this.phase === 'lost') {
       this.timer = near ? this.timer + dt : 0;
       bar = this.timer / 3.5;
       if (bar >= 1) {
         const again = this.phase === 'lost';
         this.timer = 0;
         this.load(p, vehicle);
-        this.d.alert(again ? '📦 Yük yeniden yüklendi' : `${j.cargo!.icon} ${j.cargo!.name} yüklendi (${j.cargo!.kg} kg). Hedef: ${j.toName}`, 'success', 3800);
+        this.d.alert(again ? '📦 Yük yeniden yüklendi' : `${j.cargo!.icon} ${j.cargo!.name} yüklendi (${j.kg} kg). Hedef: ${j.toName}`, 'success', 3800);
       }
     } else if (this.phase === 'haul') {
       if (impact > 2.2) this.health = Math.max(0.2, this.health - (impact - 2.2) * 0.05 * j.cargo!.fragile);
@@ -208,6 +245,12 @@ export class Jobs {
     this.uiAt = 0;
     this.chip.classList.remove('hidden');
     const [title, note, line] = this.chip.children as unknown as [HTMLElement, HTMLElement, HTMLElement];
+    if (this.wreck) {
+      title.textContent = this.phase === 'tow' ? `🆘 ${j.toName}` : '🆘 Mahsur araç';
+      note.textContent = `${arrowTo(t, pos.x, pos.z, heading)} ${farText(d)}${this.wreck.linked ? '' : d < 25 ? ' • V ile bağla' : ''}`;
+      line.style.width = '0';
+      return;
+    }
     title.textContent = `${j.cargo?.icon ?? '🆘'} ${this.phase === 'lost' ? 'Yük düştü' : this.phase === 'go' ? j.fromName : j.toName}`;
     const cond = this.phase === 'haul' && this.health < 0.995 ? ` • yük %${Math.round(this.health * 100)}` : '';
     note.textContent = near ? (this.phase === 'haul' ? 'İndiriliyor…' : 'Yükleniyor…') : d < REACH ? 'Dur ve bekle' : `${arrowTo(t, pos.x, pos.z, heading)} ${farText(d)}${cond}`;
@@ -216,7 +259,7 @@ export class Jobs {
 
   /** Set down at a station from the menu: goods do not travel that way, they wait at the pick-up again. */
   moved(p: VehiclePhysics, silent: boolean): void {
-    if (!this.active || this.phase === 'go') return;
+    if (!this.active || this.phase === 'go' || this.wreck) return;
     this.phase = 'go';
     this.timer = 0;
     this.health = 1;
@@ -253,7 +296,7 @@ export class Jobs {
     this.clear();
     this.career.earn(sum, true);
     this.d.sound('paid');
-    this.d.alert(`💰 Teslim edildi: +${sum.toLocaleString('tr')} ₺${convoy ? ` • ${f.name} ile konvoy bonusu` : ''}`, 'success', 5500);
+    this.d.alert(`💰 ${j.kind === 'rescue' ? 'Kurtardın' : 'Teslim edildi'}: +${sum.toLocaleString('tr')} ₺${convoy ? ` • ${f.name} ile konvoy bonusu` : ''}`, 'success', 5500);
     this.round++;
     this.offer();
   }
