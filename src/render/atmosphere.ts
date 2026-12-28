@@ -83,6 +83,10 @@ if (uWx.x + uWx.z > 0.002) {
   vec3 wxP = cameraPosition - (vec4(vViewPosition, 0.0) * viewMatrix).xyz;
   float wxUp = smoothstep(-0.2, 0.75, wxN.y), wxW = uWx.x * (0.35 + 0.65 * wxUp);
   diffuseColor.rgb *= 1.0 - 0.42 * wxW;
+  #ifdef WX_LEAF
+    // Under a grey sky wet needles look dull, not emerald.
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))) * vec3(1.02, 1.0, 0.86), 0.34 * uWx.x);
+  #endif
   #ifdef WX_ROAD
     float wxD = length(vViewPosition);
     roughnessFactor = mix(roughnessFactor, 0.34, wxW * 0.9);
@@ -228,7 +232,7 @@ export function litWindows(sh: { vertexShader: string; fragmentShader: string },
 /** Filmic curve, a little brighter, with open shadows and calmer greens than plain ACES. */
 const TONE = `vec3 CustomToneMapping(vec3 c) {
   vec3 a = ACESFilmicToneMapping(c * 1.14);
-  return pow(max(mix(vec3(dot(a, vec3(0.2126, 0.7152, 0.0722))), a, 0.90), vec3(0.0)), vec3(0.91));
+  return pow(max(mix(vec3(dot(a, vec3(0.2126, 0.7152, 0.0722))), a, 0.90), vec3(0.0)), vec3(0.94));
 }`;
 
 /** Call before any material compiles. */

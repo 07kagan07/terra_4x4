@@ -13,7 +13,7 @@ const REACH = 420;
 /** The coarse mesh of the hills stands above the ground in places; lowered like this it never shades itself. */
 const SINK = 1.3;
 /** Redraw after so many metres, or so many degrees of the sun */
-const STEP = 16, TURN = Math.cos(0.3 * THREE.MathUtils.DEG2RAD);
+const STEP = 24, TURN = Math.cos(0.3 * THREE.MathUtils.DEG2RAD);
 
 /** The depth texture must reach the uniforms by reference, so three.js must not take it for something it has to clone. */
 function depthTarget(size: number): THREE.WebGLRenderTarget {
