@@ -85,7 +85,7 @@ if (uWx.x + uWx.z > 0.002) {
   diffuseColor.rgb *= 1.0 - 0.42 * wxW;
   #ifdef WX_LEAF
     // Under a grey sky wet needles look dull, not emerald.
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))) * vec3(1.02, 1.0, 0.86), 0.34 * uWx.x);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))) * vec3(1.02, 1.0, 0.86), 0.18 * uWx.x);
   #endif
   #ifdef WX_ROAD
     float wxD = length(vViewPosition);
