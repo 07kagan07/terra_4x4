@@ -1,4 +1,5 @@
-import { LEVEL_COLOURS } from './bigMap';
+import { ROAD, SEA } from './bigMap';
+import type { MapPainter } from './mapPainter';
 import type { MapNavData } from '../world/worldTypes';
 
 export interface GpsFriendMarker {
@@ -24,7 +25,7 @@ export class GpsMiniMap {
   private cssW = 156;
   private cssH = 156;
 
-  constructor(private readonly canvas: HTMLCanvasElement | null) {
+  constructor(private readonly canvas: HTMLCanvasElement | null, private readonly land: () => MapPainter | null = () => null) {
     this.ctx = canvas ? canvas.getContext('2d') : null;
     if (canvas) {
       this.cssW = canvas.width || 156;
@@ -104,15 +105,22 @@ export class GpsMiniMap {
     ctx.arc(W * 0.5, H * 0.5, W * 0.485, 0, Math.PI * 2);
     ctx.clip();
 
-    // Base land color
-    ctx.fillStyle = 'rgba(13, 21, 29, 0.92)';
+    // The same picture of the land as on the big map; a plain colour until it is there
+    ctx.fillStyle = '#777a60';
     ctx.fillRect(0, 0, W, H);
+    const land = this.land();
+    if (land) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.transform(-cosH, -sinH, sinH, -cosH, 0, 0);
+      land.under(ctx, (x) => (x - px) * scale, (z) => (z - pz) * scale, scale, W);
+      ctx.restore();
+    }
 
     // Draw Mediterranean Sea tint south-east of real OSM coastline when near coast
     if (nav.coastline && nav.coastline.length > 0 && py < 220) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(14, 116, 144, 0.55)';
-      ctx.fillStyle = 'rgba(14, 116, 144, 0.36)';
+      ctx.strokeStyle = ctx.fillStyle = SEA;
       ctx.lineWidth = 2.0;
       for (const poly of nav.coastline) {
         if (poly.length < 4) continue;
@@ -139,8 +147,8 @@ export class GpsMiniMap {
         const lastZ = poly[poly.length - 1];
         const firstX = poly[0];
         const firstZ = poly[1];
-        ctx.lineTo(toScreenX(lastX, lastZ + 3500), toScreenY(lastX, lastZ + 3500));
-        ctx.lineTo(toScreenX(firstX, firstZ + 3500), toScreenY(firstX, firstZ + 3500));
+        ctx.lineTo(toScreenX(lastX, lastZ + 20000), toScreenY(lastX, lastZ + 20000));
+        ctx.lineTo(toScreenX(firstX, firstZ + 20000), toScreenY(firstX, firstZ + 20000));
         ctx.closePath();
         ctx.fill();
         ctx.beginPath();
@@ -155,7 +163,7 @@ export class GpsMiniMap {
 
     // Draw Boğaçay & waterways
     if (nav.waterways && nav.waterways.length > 0) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.50)';
+      ctx.strokeStyle = '#3d7f93';
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       for (const ww of nav.waterways) {
@@ -173,7 +181,7 @@ export class GpsMiniMap {
 
     // Range rings
     const ringM = viewRadiusM > 320 ? 250 : 150;
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.12)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(cx, cy, ringM * scale, 0, Math.PI * 2);
@@ -186,8 +194,8 @@ export class GpsMiniMap {
       if (way.shut?.()) continue;
       for (const p of way.parts) {
         if (!p.pts.some((v, i) => !(i & 1) && (v - px) ** 2 + (p.pts[i + 1] - pz) ** 2 <= maxSq)) continue;
-        ctx.strokeStyle = LEVEL_COLOURS[p.level];
-        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = ROAD;
+        ctx.lineWidth = 2.4;
         ctx.beginPath();
         for (let i = 0; i < p.pts.length; i += 2) ctx.lineTo(toScreenX(p.pts[i], p.pts[i + 1]), toScreenY(p.pts[i], p.pts[i + 1]));
         ctx.stroke();
@@ -214,20 +222,8 @@ export class GpsMiniMap {
         if (dx * dx + dz * dz > maxSq) continue;
       }
 
-      if (road.roadClass === 3) {
-        ctx.strokeStyle = 'rgba(196, 146, 94, 0.72)';
-        ctx.lineWidth = 1.4;
-        ctx.setLineDash([4, 3]);
-      } else if (road.roadClass <= 1) {
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
-        ctx.lineWidth = 2.4;
-        ctx.setLineDash([]);
-      } else {
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
-        ctx.lineWidth = 1.25;
-        ctx.setLineDash([]);
-      }
-
+      ctx.strokeStyle = ROAD;
+      ctx.lineWidth = road.roadClass <= 1 ? 2.2 : 1.2;
       ctx.beginPath();
       ctx.moveTo(toScreenX(pts[0], pts[2]), toScreenY(pts[0], pts[2]));
       for (let i = 3; i < pts.length; i += 3) {
@@ -235,13 +231,12 @@ export class GpsMiniMap {
       }
       ctx.stroke();
     }
-    ctx.setLineDash([]);
 
-    // Draw bold glowing primary Konyaaltı -> Feslikan route spine
+    // Draw primary Konyaaltı -> Feslikan route spine
     const rp = nav.routePts;
     if (rp.length >= 6 && !nav.ways) {
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = ROAD;
+      ctx.lineWidth = 2.6;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -370,7 +365,11 @@ export class GpsMiniMap {
     const northDist = W * 0.41;
     const nx = W * 0.5 - sinH * northDist;
     const ny = H * 0.5 + cosH * northDist;
-    ctx.fillStyle = '#ef4444';
+    ctx.fillStyle = 'rgba(11, 17, 24, 0.7)';
+    ctx.beginPath();
+    ctx.arc(nx, ny, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ff6b6b';
     ctx.font = 'bold 10px "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

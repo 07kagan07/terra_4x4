@@ -114,6 +114,15 @@ export class MapPainter {
   /** Something was rebuilt: paint it all anew, the old tiles stay until then */
   refresh(): void { for (const t of this.tiles.values()) t.used = -1; this.job = null; }
 
+  /** Only the finished picture, for the small map. `X`, `Y` turn metres into pixels around the truck, `R` = pixels to the edge */
+  under(g: CanvasRenderingContext2D, X: (x: number) => number, Y: (z: number) => number, k: number, R: number): void {
+    const P = this.photo;
+    if (P) for (const { img, i, j } of this.sheets) {
+      const m = RES[P.l] * k, a = X(i * N * RES[P.l]), b = Y(j * N * RES[P.l]), w = img.naturalWidth * m, h = img.naturalHeight * m;
+      if (a < R && b < R && a + w > -R && b + h > -R) g.drawImage(img, a, b, w + 0.4, h + 0.4);
+    }
+  }
+
   /** Lays the land under the map. `X`, `Y` turn metres into pixels, `k` = pixels per metre */
   draw(g: CanvasRenderingContext2D, X: (x: number) => number, Y: (z: number) => number, k: number, W: number, H: number, dpr: number): void {
     this.tick++;

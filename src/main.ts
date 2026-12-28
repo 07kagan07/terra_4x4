@@ -358,7 +358,7 @@ class OffroadProvingGroundApp {
       window.clearTimeout(this.shareTimer);
       this.shareTimer = window.setTimeout(() => this.shareRoomSettings(), 150);
     };
-    this.gpsMiniMap = new GpsMiniMap(document.getElementById('gps-canvas') as HTMLCanvasElement | null);
+    this.gpsMiniMap = new GpsMiniMap(document.getElementById('gps-canvas') as HTMLCanvasElement | null, () => this.bigMap?.picture ?? null);
     this.bigMap = new BigMap(() => {
       const p = this.interpPos, goal = this.jobs.target;
       this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);

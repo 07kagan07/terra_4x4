@@ -6,7 +6,8 @@ import { MapPainter } from './mapPainter';
 export interface MapStop { x: number; z: number; text: string; /** Where to go now, not later */ now: boolean }
 export interface BigMapView { x: number; z: number; heading: number; friends: ReadonlyArray<GpsFriendMarker>; stops: MapStop[]; /** x and z in turn: way to the next goal */ path: number[]; left: number }
 
-export const LEVEL_COLOURS = ['#4ade80', '#4ade80', '#facc15', '#fb923c', '#ef4444'];
+/** Every road is the same see-through black, so the land shows through; only the way to the goal has a colour */
+export const ROAD = 'rgba(0,0,0,.6)', SEA = '#5e9793';
 /** The whole map, north up. The truck can be driven on while it is open. */
 export class BigMap {
   open = false;
@@ -69,6 +70,8 @@ export class BigMap {
     for (const t of ['pointerup', 'pointercancel'] as const) c.addEventListener(t, (e) => this.fingers.delete(e.pointerId));
   }
 
+  /** The picture of the land, also for the small map */
+  get picture(): MapPainter | null { return this.land; }
   get ready(): boolean { return this.nav !== null; }
 
   setNavData(nav: MapNavData | null): void {
@@ -182,17 +185,15 @@ export class BigMap {
     else if (nav.coastline?.length) {
       const b = nav.bounds;
       g.save(); g.beginPath(); g.rect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ); g.clip();
-      g.fillStyle = '#5e9793'; g.fill(this.sea); g.restore();
+      g.fillStyle = SEA; g.fill(this.sea); g.restore();
     }
     if (this.land && k < 0.4) line(this.water, '#3d7f93', 2.2);
+    g.lineCap = 'butt';
     const far = k < 0.12;
-    for (const cl of [3, 2, 1, 0]) { const p = this.roads.get(cl); if (p) line(p, cl === 3 ? '#8a6a48' : cl === 2 ? '#5d6b7c' : '#8895a6', (far ? 0.7 : 1.6) * (cl < 2 ? 1.5 : 1)); }
-    if (this.levels.length) {
-      for (const p of this.levels) line(p, 'rgba(11,17,24,.75)', 5.5);
-      this.levels.forEach((p, i) => line(p, LEVEL_COLOURS[i], 3.2));
-    }
-    line(this.route, 'rgba(11,17,24,.75)', 5.5);
-    line(this.route, '#4db8e8', 3.2);
+    for (const cl of [3, 2, 1, 0]) { const p = this.roads.get(cl); if (p) line(p, this.land ? 'rgba(0,0,0,.3)' : '#5d6b7c', (far ? 0.7 : 1.4) * (cl < 2 ? 1.4 : 1)); }
+    for (const p of this.levels) line(p, ROAD, 3.2);
+    line(this.route, ROAD, 3.2);
+    g.lineCap = 'round';
     g.setTransform(r, 0, 0, r, 0, 0);
 
     // Broken bridges and landslides
@@ -200,8 +201,8 @@ export class BigMap {
       const shut = w.shut(), n = w.pts.length, mx = X(w.pts[(n >> 2) * 2]), my = Y(w.pts[(n >> 2) * 2 + 1]);
       g.beginPath();
       for (let i = 0; i < n; i += 2) g.lineTo(X(w.pts[i]), Y(w.pts[i + 1]));
-      g.strokeStyle = 'rgba(11,17,24,.75)'; g.lineWidth = 5.5; g.stroke();
-      if (!shut) { g.strokeStyle = LEVEL_COLOURS[1]; g.lineWidth = 3.2; g.stroke(); continue; }
+      g.strokeStyle = ROAD; g.lineWidth = 3.2; g.stroke();
+      if (!shut) continue;
       g.beginPath(); g.arc(mx, my, 9, 0, 7); g.fillStyle = '#d32f2f'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
       g.fillStyle = '#fff'; g.fillRect(mx - 5, my - 1.5, 10, 3);
     }
@@ -277,6 +278,6 @@ export class BigMap {
 
     const goal = v.stops.find((s) => s.now);
     this.head.textContent = goal ? `${goal.text}: ${farText(v.left)}` : 'Harita';
-    this.note.textContent = nav.ways ? 'Yeşil kolay, sarı orta, turuncu zor, kırmızı çok zor yol' : goal ? 'Sarı çizgiyi izle' : 'Mavi çizgi ana yol. Hedef için bir iş al.';
+    this.note.textContent = goal ? 'Turuncu çizgiyi izle' : 'Hedef için bir iş al';
   }
 }
