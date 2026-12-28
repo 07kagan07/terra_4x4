@@ -170,6 +170,8 @@ export class NearGround {
   oz = 0;
   ready = false;
 
+  /** Shapes too sharp for the 0.75 m lattice: gets position, height and distance to the way, returns the height */
+  detail: ((x: number, z: number, h: number, wayDist: number) => number) | null = null;
   private readonly live: Float32Array; // RG: undisturbed height, coarse height
   readonly fine: FineSoil;
   private readonly soft = new Float32Array(NG_N * NG_N); // how far the soil can be pressed down
@@ -511,6 +513,7 @@ export class NearGround {
     const paved = town ? (f[F_GAP] <= 0 || f[F_HARD] > 0.5 ? 1 : 0) : f[4] > 0.98 || (f[4] > 0.02 && f[2] <= f[3]) ? 1 : 0;
     this.shape(x, z, f, paved === 1, true);
     this.kerb(f, NG_CELL);
+    if (this.detail) f[0] = this.detail(x, z, f[0], f[2]);
     const h = f[0], wet = f[7], dirt = f[8], grass = f[9], mud = f[10], sand = f[11], rock = f[12], snow = f[13], litter = f[14];
 
     const sum = Math.max(1e-3, dirt + grass + mud + sand + rock + snow + litter);
