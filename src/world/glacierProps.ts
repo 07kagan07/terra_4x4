@@ -159,10 +159,11 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
   // Snow poles: on the plateau the only sign of the way in bad weather
   const pole = mergeGeometries([0, 1, 2, 3, 4].map((k) => rod(0.034, 0.034, 0.46, k & 1 ? 0x16181b : 0xf0721c, 0, 0.23 + k * 0.46, 0, 6)), false)!, spots: THREE.Matrix4[] = [];
   for (let s = 24, i = 0; s < t.length; i++) {
+    if (t.net && (t.gap(s) || t.open(s))) { s += 22; continue; }
     const q = t.sectionAt(s), both = q.kind === 'lake' || q.kind === 'canyon' ? 0 : 1;
     for (const e of q.kind === 'lake' ? [-1, 1] : [i & 1 ? 1 : -1]) {
       const p = t.pointAt(s, e * (t.widthAt(s) + 0.95)), f = t.fix(p.x, p.z);
-      if (q.kind === 'plough' || q.kind === 'canyon' || (f && f.d < f.hw + 0.6)) continue;
+      if (q.kind === 'plough' || q.kind === 'canyon' || (f && f.d < f.hw + 0.6) || (t.net && !t.net.free(p.x, p.z))) continue;
       spots.push(matrix(p.x, top(p.x, p.z) - 0.1, p.z, i, 1, 1, 1, (hash(i, 41) - 0.5) * 0.14));
     }
     s += both ? 22 : 30;
@@ -183,11 +184,11 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
 
   // Stones along the moraine, blocks of snow beside the avalanche
   const stones: THREE.Matrix4[] = [], blocks: THREE.Matrix4[] = [];
-  for (const q of t.sections) if (q.kind === 'moraine' || q.kind === 'avalanche' || q.kind === 'ford' || q.kind === 'ridge') {
+  for (const q of t.sections) if (q.kind === 'moraine' || q.kind === 'avalanche' || (q.kind === 'ford' && !t.net) || q.kind === 'ridge') {
     const snowy = q.kind === 'avalanche', n = q.kind === 'moraine' ? 230 : snowy ? 170 : q.kind === 'ridge' ? 60 : 46;
     for (let i = 0; i < n; i++) {
       const s = q.from + 6 + hash(i, 51) * (q.to - q.from - 12), r = (snowy ? 0.3 : 0.25) + hash(i, 52) ** 3 * (snowy ? 1.5 : 2.3), lat = (i & 1 ? 1 : -1) * (t.widthAt(s) + r * 1.25 + 0.7 + hash(i, 53) ** 1.7 * 30), p = t.pointAt(s, lat), f = t.fix(p.x, p.z);
-      if ((f && f.d < f.hw + r + 0.5) || t.winchAnchors.some((a) => a.kind === 'post' && Math.hypot(a.position.x - p.x, a.position.z - p.z) < r + 0.6)) continue;
+      if ((f && f.d < f.hw + r + 0.5) || (t.net && !t.net.free(p.x, p.z)) || t.winchAnchors.some((a) => a.kind === 'post' && Math.hypot(a.position.x - p.x, a.position.z - p.z) < r + 0.6)) continue;
       (snowy ? blocks : stones).push(matrix(p.x, top(p.x, p.z) - r * 0.06, p.z, hash(i, 54) * 6.3, r, r * (0.8 + hash(i, 55) * 0.5), r * (0.8 + hash(i, 56) * 0.5), (hash(i, 57) - 0.5) * 0.5));
       if (r > 0.42) solid(p.x, p.z, r * 0.75, r * 0.85);
     }
@@ -197,9 +198,11 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
 
   // Water
   const discs = t.pools.map((p) => new THREE.CircleGeometry(p.r * 1.35, 28).rotateX(-Math.PI / 2).scale(p.long, 1, 1).rotateY(-Math.atan2(p.tz, p.tx)).translate(p.x, p.level, p.z));
-  const lake = add(discs, water, 'TrailWater', false);
-  lake.receiveShadow = false;
-  lake.renderOrder = 5;
+  if (discs.length) {
+    const lake = add(discs, water, 'TrailWater', false);
+    lake.receiveShadow = false;
+    lake.renderOrder = 5;
+  }
 
   // --- ice ---
   const body = (o: Site, long: number, H: number, seed: number, side: number, low: number, mat: THREE.Material): void => {
@@ -207,10 +210,10 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
     add(place([cliff(long, H, seed, side, low, SNOW)], o.x, y - 0.4, o.z, o.yaw), mat, 'Cliff');
     for (let k = -Math.floor(long / 2 / 6); k <= long / 2 / 6; k++) { const x = o.x + nz * k * 6 - nx * 4, z = o.z - nx * k * 6 - nz * 4; solid(x, z, H * 0.7, 0, 3.4, 5, o.yaw); }
   };
-  body(site.front, 150, 19, 11, 0x7db0c8, 0x3f7f9f, ice);
-  body(site.serac, 46, 9, 23, 0x86b7cc, 0x47869f, ice);
+  if (site.front) body(site.front, 150, 19, 11, 0x7db0c8, 0x3f7f9f, ice);
+  if (site.serac) body(site.serac, 46, 9, 23, 0x86b7cc, 0x47869f, ice);
   // The frozen waterfall: rock with a curtain of ice columns that reach the ground
-  {
+  if (site.fall) {
     const fall: Geo[] = [];
     for (let i = 0; i < 30; i++) {
       const u = (i / 29 - 0.5) * 11, h = 12.5 + hash(i, 71) * 1.6 - Math.abs(u) * 0.35, r = 0.35 + hash(i, 72) * 0.5;
@@ -222,7 +225,7 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
     add(place(fall, o.x, y - 0.4, o.z, o.yaw), ice, 'FrozenFall');
   }
   // Two arches the glacier left standing across the canyon, and icicles under its rims
-  {
+  if (t.part('canyon')) {
     const parts: Geo[] = [], q = t.part('canyon');
     for (const [k, frac] of [0.34, 0.66].entries()) {
       const p = t.pointAt(q.from + (q.to - q.from) * frac), g = new THREE.TorusGeometry(8.2, 1.7, 11, 44, Math.PI), P = g.attributes.position;
@@ -243,7 +246,7 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
 
   // --- things people left here ---
   // Mountain hut with a smoking chimney
-  {
+  if (site.hut) {
     const o = site.hut, y = top(o.x, o.z) - 0.25, roof = (e: number): Geo => tint(new THREE.BoxGeometry(4.6, 0.34, 8.6).rotateZ(-e * 0.62).translate(e * 1.72, 4.05, 0), SNOW);
     const gable = new THREE.Shape([new THREE.Vector2(-3, 0), new THREE.Vector2(3, 0), new THREE.Vector2(0, 2.1)]);
     const parts: Geo[] = [box(6, 3, 7, 0x7a5636, 0, 1.5, 0), tint(new THREE.ExtrudeGeometry(gable, { depth: 7, bevelEnabled: false }).translate(0, 3, -3.5), 0x6a4a2f), roof(-1), roof(1), box(1.1, 0.7, 7.4, 0x77736b, 0, 0.1, 0), box(6.3, 0.8, 7.3, 0x77736b, 0, 0.15, 0),
@@ -258,7 +261,7 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
     group.add(smoke(o.x + Math.cos(o.yaw) * 1.7 - Math.sin(o.yaw) * 1.6, y + 6.4, o.z - Math.sin(o.yaw) * 1.7 - Math.cos(o.yaw) * 1.6, geos, mats));
   }
   // Chair lift beside the road and the piste
-  {
+  if (t.part('lift') && t.part('jumps')) {
     const from = t.part('lift').from + 20, to = t.part('jumps').to - 25, n = 11, tops: THREE.Vector3[] = [], steel: Geo[] = [], along = new THREE.Vector3();
     const a = t.pointAt(from, 15), b = t.pointAt(to, 15), yaw = Math.atan2(b.x - a.x, b.z - a.z), rx = Math.cos(yaw), rz = -Math.sin(yaw);
     for (let i = 0; i < n; i++) {
@@ -297,7 +300,7 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
     add(gates, cloth, 'Slalom');
   }
   // A snow groomer that did not make it
-  {
+  if (site.groomer) {
     const o = site.groomer, y = top(o.x, o.z), red = 0xc4331f, parts: Geo[] = [box(2.3, 1.0, 4.6, red, 0, 1.35, 0), box(2.1, 1.35, 1.7, 0x22303a, 0, 2.4, 0.9), box(2.2, 0.14, 1.8, red, 0, 3.12, 0.9), box(2.0, 0.6, 2.2, 0xa92a19, 0, 2.0, -1.2), box(1.9, 0.18, 2.0, SNOW, 0, 2.36, -1.2), box(2.1, 0.12, 1.7, SNOW, 0, 3.24, 0.9), rod(0.09, 0.09, 0.3, 0xf08a1c, 0.7, 3.4, 0.5)];
     for (const e of [-1, 1]) {
       parts.push(box(1.05, 0.85, 4.9, 0x17191b, e * 1.65, 0.6, 0));
@@ -309,7 +312,7 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
     solid(o.x, o.z, 3, 0, 2.3, 3.4, o.yaw);
   }
   // Ice fishing on the lake
-  {
+  if (site.fishing) {
     const parts: Geo[] = [], o = site.fishing;
     [[0, 0, 0.3, 0x2f7d6b], [8, 5, 1.2, 0xc4771f], [-7, 7, -0.5, 0x3b5f94]].forEach(([dx, dz, yaw, hex], i) => {
       const x = o.x + dx, z = o.z + dz, y = top(x, z);
@@ -324,7 +327,7 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
     add(parts, paint, 'FishingCamp');
   }
   // An old aeroplane, half swallowed by the glacier
-  {
+  if (site.plane) {
     const o = site.plane, y = top(o.x, o.z), skin = 0xb9c0c4, red = 0xb5382a, parts: Geo[] = [];
     parts.push(tint(new THREE.CylinderGeometry(1.15, 1.15, 6.5, 14).rotateX(Math.PI / 2).translate(0, 0, 0), skin), tint(new THREE.CylinderGeometry(1.15, 0.35, 5.5, 14).rotateX(-Math.PI / 2).translate(0, 0.25, -6), skin), tint(new THREE.SphereGeometry(1.15, 14, 8).scale(1, 0.95, 1.4).translate(0, 0, 3.25), red),
       tint(new THREE.CylinderGeometry(1.17, 1.17, 0.5, 14).rotateX(Math.PI / 2).translate(0, 0, -1.6), red), box(1.5, 0.55, 0.9, 0x1c262c, 0, 0.85, 3.1),
@@ -337,7 +340,7 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
     solid(o.x + Math.cos(o.yaw) * 5, o.z - Math.sin(o.yaw) * 5, 1, 0, 4, 1.1, o.yaw);
   }
   // Cairns on the windy ridge, one large with prayer flags on the highest point
-  {
+  if (t.part('ridge')) {
     const parts: Geo[] = [], q = t.part('ridge');
     for (let i = 0; i < 6; i++) {
       const s = q.from + (q.to - q.from) * (0.1 + i * 0.16), p = t.pointAt(s, (i & 1 ? 1 : -1) * (t.widthAt(s) + 2.6)), y = top(p.x, p.z), big = i === 3 ? 1.7 : 1;
@@ -354,7 +357,7 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
     add(parts, paint, 'Cairns');
   }
 
-  camp(t, group, add, solid, top, paint, cloth, rough, textures, mats);
+  if (!t.net) camp(t, group, add, solid, top, paint, cloth, rough, textures, mats);
   return { geos, mats, textures };
 }
 

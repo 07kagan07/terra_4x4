@@ -2181,9 +2181,14 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 .lobby-label { display: flex; align-items: baseline; gap: 10px; margin-bottom: -5px; }
 .lobby-label b { font-size: 13px; }
 .lobby-label span { color: #ffcf7a; font-size: 12.5px; }
+.map-mode { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); }
+.map-mode button { padding: 3px 11px; border: 0; border-radius: 999px; background: none; color: #b6c2d1; font: 600 12px var(--font); cursor: pointer; }
+.map-mode button.active { background: rgba(56, 189, 248, 0.24); color: var(--text); }
+.map-mode-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#map-cards[data-mode='region'] .map-card[data-mode='race'], #map-cards[data-mode='race'] .map-card[data-mode='region'], .guest .map-mode { display: none; }
 /* Guests see the one map the room is on */
 .guest .map-card:not(.active) { display: none; }
-.guest .map-mode-row { grid-template-columns: 1fr; }
+.guest .map-mode-row { grid-template-columns: 1fr !important; }
 .guest .map-card { cursor: default; }
 .lobby-note { margin: 0; text-align: center; color: #ffcf7a; font-size: 13px; }
 .lobby-note:empty { display: none; }

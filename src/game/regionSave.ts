@@ -1,4 +1,4 @@
-import type { Built } from '../world/forestRegion';
+import type { Built } from '../world/regionNet';
 
 /**
  * What has been rebuilt on a map, kept in the browser of every player. The server forgets rooms, so whoever comes back

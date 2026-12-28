@@ -354,6 +354,14 @@ export class OffroadHud {
       });
     });
 
+    // Two kinds of the same landscape: changing the kind also changes the chosen map
+    document.querySelectorAll<HTMLElement>('#map-mode button').forEach((b) => b.addEventListener('click', () => {
+      const mode = b.dataset.mode!, now = this.selectedMap, land = now.split('_')[0], other = document.querySelector<HTMLElement>(`.map-card[data-mode="${mode}"][data-map^="${land}_"]`)?.dataset.map as MapId | undefined;
+      if (!other || other === now) { this.showMapMode(mode); return; }
+      void this.cb.onPickMap(other).then((ok) => { if (ok) this.selectMap(other); });
+    }));
+    this.showMapMode('region');
+
     this.elSpawnSelect?.addEventListener('change', () => { this.selectedSpawn = this.elSpawnSelect!.value; });
     this.renderSpawnOptionsForMap(this.selectedMap);
 
@@ -574,7 +582,15 @@ export class OffroadHud {
     if (mapId === this.selectedMap) return;
     this.selectedMap = mapId;
     document.querySelectorAll<HTMLElement>('.map-card').forEach((c) => c.classList.toggle('active', c.dataset.map === mapId));
+    const mode = document.querySelector<HTMLElement>(`.map-card[data-map="${mapId}"]`)?.dataset.mode;
+    if (mode) this.showMapMode(mode);
     this.renderSpawnOptionsForMap(mapId);
+  }
+
+  /** Shows the cards of one kind: open regions or timed courses */
+  private showMapMode(mode: string): void {
+    document.getElementById('map-cards')!.dataset.mode = mode;
+    document.querySelectorAll<HTMLElement>('#map-mode button').forEach((b) => { b.classList.toggle('active', b.dataset.mode === mode); b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); });
   }
 
   private renderSpawnOptionsForMap(mapId: MapId): void {

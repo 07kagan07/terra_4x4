@@ -1,19 +1,43 @@
-import * as THREE from 'three';
-import type { CargoId } from '../game/cargo';
-import { valueNoise, type NearBase } from './nearGround';
-import { ForestTrail, type Kind } from './forestTrail';
-import type { Biome, KonyaaltiMapJson } from './konyaaltiMapWorld';
-import { bedAt, type Stream } from './riverValley';
-import { PLACES, SPAN, WORK_AT, buildRegion, type Region, type RegionWay } from './regionPlan';
-import { dressRegion, type RegionLook } from './regionProps';
+import type * as THREE from 'three';
+import { valueNoise } from './nearGround';
+import { ForestTrail, waveOf, widthOf, type Kind } from './forestTrail';
+import { regional } from './regional';
+import { buildNet, type Place, type Project, type RegionDef, type WayPlan } from './regionNet';
+import { FOREST_STYLE } from './regionProps';
 import { bell, smooth, type TrailFix, type TrailSection } from './trailCourse';
-import type { MapId, NavWay } from './worldTypes';
+import type { MapId } from './worldTypes';
 
-/** One kind of goods a repair needs. `slot` names the counter the room keeps. */
-export interface Need { slot: string; cargo: CargoId; count: number; from: string; to: string }
-export interface Project { id: 'kopru' | 'heyelan' | 'depo' | 'kule'; icon: string; name: string; gain: string; done: string; needs: Need[] }
+/** The forest region: places, the roads between them, the river and the land they lie in. */
+
+const PLACES: Place[] = [
+  { id: 'kamp', name: 'Kamp', x: 0, z: 0, r: 46, look: 'kamp' },
+  { id: 'kereste', name: 'Kereste Kampı', x: -1200, z: -200, r: 30, look: 'kereste' },
+  { id: 'depo', name: 'Yakıt Deposu', x: -300, z: 1150, r: 30, look: 'depo' },
+  { id: 'koy', name: 'Dağ Köyü', x: 1300, z: 200, r: 38, look: 'koy' },
+  { id: 'ocak', name: 'Taş Ocağı', x: 1150, z: -950, r: 34, look: 'ocak' },
+  { id: 'kule', name: 'Telsiz Kulesi', x: -500, z: -1500, r: 28, look: 'kule' }
+];
+/** Every goal can be reached at least two ways: a long easy one, or a short hard one */
+const WAYS: WayPlan<Kind>[] = [
+  { id: 'dere', a: 'kamp', b: 'depo', name: 'Dere Yolu', via: [-120, 330, 60, 600, -190, 850], plan: [['flow', 'Dere Yolu', 520, 1], ['mud', 'Söğütlü Çamur', 380, 2], ['flow', 'Depo Virajları', 460, 1]] },
+  { id: 'gecit', a: 'depo', b: 'koy', name: 'Geniş Geçit Yolu', via: [0, 1010, 320, 890, 610, 960, 800, 700, 1140, 560], plan: [['flow', 'Aşağı Vadi', 500, 1], ['flow', 'Çayır Yolu', 460, 1], ['whoops', 'Zıpzıp Koru', 300, 1], ['hills', 'Bağ Tepeleri', 380, 2], ['flow', 'Köy Altı', 360, 1]], cross: { after: 1, kind: 'ford', half: 34, name: 'Geniş Geçit', level: 2 } },
+  { id: 'yamac', a: 'koy', b: 'ocak', name: 'Yamaç Yolu', via: [1500, -80, 1340, -400, 1470, -700], plan: [['flow', 'Köy Çıkışı', 380, 1], ['side', 'Yamaç Geçidi', 360, 3], ['flow', 'Meşelik', 320, 1], ['rocks', 'Ocak Kayaları', 170, 3], ['plain', 'Ocak Girişi', 160, 1]] },
+  { id: 'karlik', a: 'ocak', b: 'kule', name: 'Karlık Yolu', via: [1060, -1290, 830, -1440, 590, -1500, 300, -1430, 40, -1640, -240, -1470], plan: [['climb', 'Kuzey Tırmanışı', 330, 3], ['flow', 'Çamlık Sırtı', 330, 1], ['snow', 'Kar Sınırı', 420, 2], ['deepsnow', 'Karlık', 460, 4], ['snow', 'Kule Yolu', 220, 2]], cross: { after: 2, kind: 'ford', half: 28, name: 'Buzlu Geçit', level: 2 } },
+  { id: 'orman', a: 'kule', b: 'kereste', name: 'Orman Yolu', via: [-850, -1470, -1150, -1200, -960, -860, -1300, -590], plan: [['snow', 'Kule İnişi', 330, 2], ['icedown', 'Karlı İniş', 420, 3], ['flow', 'Çam Virajları', 480, 1], ['twist', 'Çapraz Çukurlar', 190, 2], ['flow', 'Kesim Yolu', 360, 1]] },
+  { id: 'tomruk', a: 'kereste', b: 'kamp', name: 'Tomruk Yolu', via: [-900, 10, -600, -170, -300, 60], plan: [['plain', 'Tomruk Yolu', 420, 1], ['mud', 'Tomruk Çamuru', 300, 2], ['flow', 'Kamp Koruluğu', 480, 1]] },
+  { id: 'kopru', a: 'kamp', b: 'koy', name: 'Köprü Yolu', via: [180, 62, 330, 30, 600, 120, 900, -50, 1100, 120], plan: [['flow', 'Köprü Yolu', 240, 1], ['flow', 'Karşı Yaka', 440, 1], ['whoops', 'Köy Dalgaları', 220, 1], ['flow', 'Köy Yolu', 300, 1]], cross: { after: 1, kind: 'bridge', half: 52, name: 'Yıkık Köprü', level: 1 } },
+  { id: 'keci', a: 'kamp', b: 'kule', name: 'Keçi Yolu', via: [-60, -330, -290, -600, -130, -900, -390, -1180], plan: [['ruts', 'Derin İzler', 420, 3], ['climb', 'Keçi Tırmanışı', 560, 4], ['rocks', 'Kaya Bahçesi', 200, 3], ['snow', 'Zirve Yolu', 380, 3]] },
+  { id: 'heyelan', a: 'kereste', b: 'depo', name: 'Güney Yolu', via: [-1260, 200, -950, 480, -1010, 800, -650, 940], plan: [['flow', 'Güney Yolu', 420, 1], ['hills', 'Deve Sırtı', 340, 2], ['plain', 'Heyelan Yamacı', 320, 1], ['flow', 'Depo Yolu', 520, 1]], slide: 2 },
+  { id: 'eski', a: 'kamp', b: 'ocak', name: 'Eski Geçit', via: [170, -260, 130, -520, 400, -640, 630, -560, 780, -830], plan: [['ruts', 'Eski Tomruk İzi', 380, 3], ['swamp', 'Bataklık', 170, 4], ['mud', 'Bataklık Çıkışı', 170, 3], ['rocks', 'Kaya Eşiği', 170, 4], ['climb', 'Ocak Rampası', 260, 3], ['mud', 'Ocak Çamuru', 260, 3]], cross: { after: 3, kind: 'ford', half: 26, name: 'Eski Geçit', level: 3 } }
+];
+
+
+/** The river, points in the direction it flows */
+const RIVER: Array<[number, number]> = [[1150, -3300], [1050, -2700], [880, -2150], [640, -1780], [575, -1450], [500, -1050], [385, -700], [350, -350], [335, 30], [400, 420], [325, 880], [340, 1300], [250, 1800], [330, 2500], [200, 3300]];
+const SNOW = 726;
+
 /** What the friends rebuild together, load by load */
-export const PROJECTS: Project[] = [
+const PROJECTS: Project[] = [
   { id: 'kopru', icon: '🌉', name: 'Yıkık Köprü', gain: 'Kamptan Dağ Köyü\'ne kısa ve kolay yol açılır', done: 'Köprü onarıldı! Dağ Köyü artık çok yakın.', needs: [
     { slot: 'b0', cargo: 'logs', count: 4, from: 'kereste', to: 'kopru-a' }, { slot: 'b1', cargo: 'sand', count: 2, from: 'ocak', to: 'kopru-b' }] },
   { id: 'heyelan', icon: '⛰️', name: 'Heyelan', gain: 'Kereste Kampı ile Yakıt Deposu arasındaki yol açılır', done: 'Heyelan temizlendi! Güney Yolu açık.', needs: [
@@ -23,41 +47,35 @@ export const PROJECTS: Project[] = [
   { id: 'kule', icon: '📡', name: 'Telsiz Kulesi', gain: 'Bölgedeki bütün işler yüzde 25 fazla kazandırır', done: 'Kule çalışıyor! Bütün işler artık yüzde 25 fazla kazandırıyor.', needs: [
     { slot: 'b4', cargo: 'generator', count: 1, from: 'kamp', to: 'kule' }, { slot: 'b5', cargo: 'crates', count: 2, from: 'kereste', to: 'kule' }] }
 ];
-export type Built = Record<string, number>;
-export const projectDone = (p: Project, b: Built): boolean => p.needs.every((n) => (b[n.slot] ?? 0) >= n.count);
-export const REGION_SPAWNS: Array<[string, string]> = PLACES.map((p) => [p.id, p.name]);
+
+export const FOREST_REGION: RegionDef<Kind> = {
+  mapId: 'orman_bolgesi', title: 'Orman Bölgesi', places: PLACES, ways: WAYS, projects: PROJECTS, stations: ['kamp', 'koy'], river: RIVER, low: 556, heap: 'earth', style: FOREST_STYLE,
+  sites: ['Köprü, kamp tarafı', 'Köprü, köy tarafı', 'Heyelan, kuzey', 'Heyelan, depo tarafı'],
+  drop: (z) => (z < -1500 ? 0.045 : z < -800 ? 0.034 : 0.016),
+  relief: (x, z, d, floor) => {
+    const g = (cx: number, cz: number, r: number): number => Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (2 * r * r)), hill = smooth(40, 380, d);
+    let h = floor + 2.4 + 70 * smooth(60, 1500, d) + 12 * smooth(50, 240, d);
+    h += 118 * g(-600, -1720, 470) * smooth(60, 700, d) + 40 * g(1500, -1250, 420) + 26 * g(-1500, 500, 420);
+    return h + hill * ((valueNoise(x * 0.0021 + 7.7, z * 0.0021) - 0.5) * 60 + (valueNoise(x * 0.0061, z * 0.0061 + 3.1) - 0.5) * 20) + smooth(30, 150, d) * (valueNoise(x * 0.0135 + 1.9, z * 0.0135) - 0.5) * 9;
+  },
+  rules: {
+    widthOf, waveOf, snowLine: SNOW,
+    gentle: { plain: 0.06, climb: 0.20, hills: 0.09, side: 0.10, icedown: 0.17, deepsnow: 0.09, snow: 0.11, mud: 0.07, ruts: 0.10, swamp: 0.01 },
+    upTo: { mud: 0.08, ruts: 0.11, climb: 0.21, snow: 0.11, icedown: 0.13, deepsnow: 0.08, twist: 0.08, hills: 0.24, side: 0.15, flow: 0.18, rocks: 0.13, whoops: 0.16, plain: 0.08 },
+    still: ['swamp', 'ford', 'bridge'], upright: ['logs', 'jumps', 'twist']
+  },
+  flat: (k) => (k === 'swamp' ? 50 : k === 'ford' ? 26 : k === 'side' ? 20 : 0)
+};
 
 /** A region of the forest with a camp in the middle and roads in every direction, instead of one way round */
-export class ForestRegion extends ForestTrail {
+export class ForestRegion extends regional(ForestTrail) {
   override readonly mapId: MapId = 'orman_bolgesi';
-  override readonly title = 'Orman Bölgesi';
-  override readonly pines = 21000;
-  readonly river: Stream;
-  readonly roads: RegionWay[];
-  readonly ways: NavWay[] = [];
-  /** Middle of the bridge and of the landslide along the way */
-  readonly fineWhere: string;
-  readonly bridge: { s: number; x: number; z: number; y: number; heading: number };
-  readonly slide: { s: number; x: number; z: number; y: number; heading: number };
-  private readonly state = { kopru: false, heyelan: false, depo: false, kule: false };
-  private look: RegionLook | null = null;
+  override readonly title: string = 'Orman Bölgesi';
 
-  constructor(g: Region = buildRegion()) {
-    super(g.plan);
-    this.river = g.river;
-    this.roads = g.ways;
-    const mark = (id: string) => { const w = this.roads.find((o) => o.id === id)!; return { s: w.mid!, ...this.pointAt(w.mid!) }; };
-    this.bridge = mark('kopru');
-    // Wheels roll on raised ground; what is seen under the planks is the river
-    const f5 = (v: number): string => v.toFixed(5), q = `p - vec2(${f5(this.bridge.x)}, ${f5(this.bridge.z)})`, a = this.bridge.heading;
-    this.fineWhere = `max(abs(dot(${q}, vec2(${f5(Math.sin(a))}, ${f5(Math.cos(a))}))) - ${f5(SPAN + 1.5)}, abs(dot(${q}, vec2(${f5(-Math.cos(a))}, ${f5(Math.sin(a))}))) - 2.3) > 0.0`;
-    this.slide = mark('heyelan');
-    this.plant();
-    this.layWays();
+  constructor(net = buildNet(FOREST_REGION)) {
+    super({ course: net.laid, land: net.land, snowLine: SNOW, z0: -3000, flat: (p, k) => net.flatAt(p, k) }, net);
   }
 
-  /** Called while the base class is still building: trees need the river and come afterwards. */
-  protected override layTrees(): void { /* see plant() */ }
   protected override layWater(): void {
     for (const q of this.sections) if (q.kind === 'swamp') {
       const len = q.to - q.from;
@@ -68,185 +86,22 @@ export class ForestRegion extends ForestTrail {
     }
   }
 
-  private plant(): void {
-    // The base class knows how to line a way with trees; places and repair sites stay free.
+  protected override layTrees(): void {
     super.layTrees();
-    const free = (x: number, z: number): boolean => {
-      const w = this.river.fix(x, z);
-      return !(w && w.d < w.w + 3) && PLACES.every((p) => Math.hypot(p.x - x, p.z - z) > p.r) && this.sites().every((p) => Math.hypot(p.x - x, p.z - z) > 13) && Math.hypot(this.slide.x - x, this.slide.z - z) > 24 && Math.hypot(this.bridge.x - x, this.bridge.z - z) > 30;
-    };
-    const keep = this.edgeTrees.filter((t) => free(t[0], t[1]));
+    // Places and repair sites stay free
+    const free = (x: number, z: number): boolean => this.net!.free(x, z), keep = this.edgeTrees.filter((t) => free(t[0], t[1]));
     this.edgeTrees.splice(0, this.edgeTrees.length, ...keep);
     this.winchAnchors.splice(0, this.winchAnchors.length, ...this.winchAnchors.filter((a) => free(a.position.x, a.position.z)));
   }
 
-  private sites(): Array<{ id: string; name: string; x: number; z: number; y: number; heading: number }> {
-    const one = (id: string, name: string, s: number) => ({ id, name, ...this.pointAt(s) });
-    return [one('kopru-a', 'Köprü, kamp tarafı', this.bridge.s - WORK_AT), one('kopru-b', 'Köprü, köy tarafı', this.bridge.s + WORK_AT), one('heyelan-a', 'Heyelan, kuzey', this.slide.s - WORK_AT), one('heyelan-b', 'Heyelan, depo tarafı', this.slide.s + WORK_AT)];
-  }
-
-  /** Roads as the maps and the guide see them: cut at the places that can be closed */
-  private layWays(): void {
-    const line = (from: number, to: number): number[] => { const o: number[] = [], n = Math.max(1, Math.round((to - from) / 12)); for (let i = 0; i <= n; i++) { const p = this.pointAt(from + ((to - from) * i) / n); o.push(p.x, p.z); } return o; };
-    const levels = (from: number, to: number): NavWay['parts'] => this.sections.filter((q) => q.to > from + 1 && q.from < to - 1).map((q) => ({ level: q.level, pts: line(Math.max(from, q.from), Math.min(to, q.to)) }));
-    for (const w of this.roads) {
-      const put = (a: string, b: string, from: number, to: number, shut: (() => boolean) | null = null) => this.ways.push({ a, b, pts: line(from, to), parts: levels(from, to), shut });
-      if (w.id === 'kopru' || w.id === 'heyelan') {
-        const id = w.id, m = w.mid!;
-        put(w.a, `${id}-a`, w.from, m - WORK_AT);
-        put(`${id}-a`, `${id}-b`, m - WORK_AT, m + WORK_AT, () => !this.state[id]);
-        put(`${id}-b`, w.b, m + WORK_AT, w.to);
-      } else put(w.a, w.b, w.from, w.to);
-    }
-  }
-
-  /** Where trucks are mended and refuelled */
-  stations(): string[] { return this.state.depo ? ['kamp', 'koy', 'depo'] : ['kamp', 'koy']; }
-  get bonus(): number { return this.state.kule ? 1.25 : 1; }
-
-  /** What has been rebuilt so far; true if the ground has changed. */
-  apply(built: Built): boolean {
-    const was = JSON.stringify(this.state);
-    for (const p of PROJECTS) this.state[p.id] = projectDone(p, built);
-    this.showState(built);
-    return JSON.stringify(this.state) !== was;
-  }
-  private showState(built: Built): void {
-    this.look?.show(this.state, built);
-    // Barriers and boulders are only in the way while the place is closed.
-    if (!this.look) return;
-    const gone = new Set([...(this.state.kopru ? this.look.barrier : []), ...(this.state.heyelan ? this.look.boulders : [])]), all = this.look.all;
-    this.obstacles.splice(0, this.obstacles.length, ...all.filter((o) => !gone.has(o)));
-  }
-
-  override open(s: number): boolean {
-    const w = this.roadAt(s);
-    return s - w.from < 60 || w.to - s < 60 || (w.mid !== null && (w.id === 'kopru' || w.id === 'heyelan') && Math.abs(s - w.mid) < 60);
-  }
-  roadAt(s: number): RegionWay { return this.roads.find((o) => s <= o.to + 1) ?? this.roads[this.roads.length - 1]; }
-
-  // --- ground ------------------------------------------------------------------------------------------------------------------
-
-  protected override campGap(x: number, z: number): number {
-    let d = 1e9;
-    for (const p of PLACES) d = Math.min(d, Math.hypot(x - p.x, z - p.z) - p.r - 4);
-    return d;
-  }
-
-  /** The river has cut its bed into whatever lies there: a gorge at the bridge, gentle banks at the fords. */
-  private carve(x: number, z: number, h: number): number {
-    const f = this.river?.fix(x, z);
-    if (!f || f.d > f.w + 26) return h;
-    const bed = bedAt(f, x, z), e = f.d - f.w, b = this.bridge, near = b ? 1 - smooth(20, 70, Math.hypot(x - b.x, z - b.z)) : 0;
-    const from = 1.2, to = (f.calm > 0 ? 15 : 13) + (6.2 - 13) * near;
-    if (e <= from) return Math.min(h, bed);
-    return Math.min(h, bed + (h - bed) * smooth(from, to, e));
-  }
-
-  override height(x: number, z: number): number { return this.carve(x, z, super.height(x, z)); }
-
-  override biome(x: number, z: number, y: number, slope: number, b: Biome): void {
-    super.biome(x, z, y, slope, b);
-    const f = this.river.fix(x, z);
-    if (f && f.d < f.w + 9) {
-      const e = f.d - f.w + (valueNoise(x * 0.12, z * 0.12) - 0.5) * 5, g = 1 - smooth(1.5, 7, e), tone = valueNoise(x * 0.3, z * 0.3), keep = 1 - g;
-      b.grass = b.grass * keep + g * 0.05; b.litter *= keep; b.mud *= keep; b.snow *= keep;
-      b.dirt = b.dirt * keep + g * 0.62; b.rock = b.rock * keep + g * (0.42 + 0.18 * tone); b.sand = b.sand * keep + g * (0.22 - 0.16 * tone);
-      b.wet = b.wet * keep + g * (0.25 + 0.6 * (1 - smooth(-0.5, 2.5, f.d - f.w)));
-    }
-    if (!this.state.heyelan) {
-      const k = this.heap(x, z);
-      if (k > 0.05) { const m = Math.min(1, k); b.dirt += m * 1.8; b.rock += m * 0.5; b.grass *= 1 - m; b.litter *= 1 - m; }
-    }
-  }
-
-  /** The landslide: height of the earth that came down (m) */
-  private heap(x: number, z: number): number {
-    const s = this.slide, dx = x - s.x, dz = z - s.z;
-    if (Math.abs(dx) > 48 || Math.abs(dz) > 48) return 0;
-    const tx = Math.sin(s.heading), tz = Math.cos(s.heading), u = dx * tx + dz * tz, v = -dx * tz + dz * tx;
-    return 3.5 * Math.exp(-((u / 8.5) ** 2) - ((v / 21) ** 2)) * (0.8 + 0.4 * valueNoise(x * 0.16, z * 0.16)) + (valueNoise(x * 0.5, z * 0.5) - 0.4) * 0.6 * Math.exp(-((u / 11) ** 2) - ((v / 22) ** 2));
-  }
-
-  /** On the deck of the bridge: metres from its middle along the way, null beside it */
-  private onDeck(x: number, z: number, wide: number, long: number): number | null {
-    const b = this.bridge, dx = x - b.x, dz = z - b.z;
-    if (!this.state.kopru || dx * dx + dz * dz > 900) return null;
-    const u = dx * Math.sin(b.heading) + dz * Math.cos(b.heading), v = -dx * Math.cos(b.heading) + dz * Math.sin(b.heading);
-    return Math.abs(v) < wide && Math.abs(u) < long ? u : null;
-  }
-
-  override shape(x: number, z: number, o: NearBase): void {
-    super.shape(x, z, o);
-    const f = this.river.fix(x, z);
-    if (f && f.d < f.w + 26) {
-      o.height = this.carve(x, z, o.height);
-      o.dirtRoad *= 0.06 + 0.94 * smooth(f.w + 1, f.w + 5, f.d);
-      if (f.d < f.w + 3.4) o.waterY = f.level;
-    }
-    if (!this.state.heyelan) o.height += this.heap(x, z);
-    if (this.onDeck(x, z, 2.6, SPAN + 2) !== null) { o.dirtRoad *= 0.06; o.waterY = this.bridge.y - 5; }
-  }
-
-  /** The deck itself lies on the fine grid under the wheels. */
-  detail(x: number, z: number, h: number): number {
-    if (this.onDeck(x, z, 2.05, SPAN + 1.5) !== null) return this.bridge.y - 0.02;
-    // A ramp of earth on both sides, otherwise the end of the deck is a step
-    const u = this.onDeck(x, z, 2.6, SPAN + 8);
-    return u === null || Math.abs(u) < SPAN + 1.5 ? h : h + (this.bridge.y - 0.02 - h) * (1 - smooth(SPAN + 1.5, SPAN + 8, Math.abs(u)));
-  }
-
   protected override edge(q: TrailSection<Kind>, f: TrailFix, x: number, z: number): number {
     if (q.kind === 'ford' || q.kind === 'swamp' || q.kind === 'bridge') return 0;
-    // No bank where roads meet and where goods are set down
-    const w = this.roadAt(f.s);
-    let on = smooth(40, 62, Math.min(f.s - w.from, w.to - f.s)) * smooth(0, 12, f.s - q.from) * (1 - smooth(q.to - q.from - 12, q.to - q.from, f.s - q.from));
-    if (w.mid !== null) on *= smooth(48, 62, Math.abs(f.s - w.mid));
+    const on = this.rim(f.s) * smooth(0, 12, f.s - q.from) * (1 - smooth(q.to - q.from - 12, q.to - q.from, f.s - q.from));
     if (on <= 0) return 0;
     const side = f.lat > 0 ? 31.7 : 0, out = f.d - f.hw - 0.75, size = 0.15 + 0.18 * smooth(0.22, 0.72, valueNoise(f.s * 0.06 + side, 9.4 + side)) + 0.07 * (valueNoise(x * 0.8, z * 0.8) - 0.5);
     return on * (-0.13 * (1 - smooth(f.hw - 0.45, f.hw + 0.25, f.d)) + size * bell(out, out < 0 ? 0.55 : 1.0));
   }
 
-  override cover(x: number, z: number, y: number): number {
-    const f = this.river.fix(x, z);
-    if (f && f.d < f.w + 3) return 0;
-    if (Math.hypot(this.slide.x - x, this.slide.z - z) < 26 || Math.hypot(this.bridge.x - x, this.bridge.z - z) < 46) return 0;
-    return super.cover(x, z, y);
-  }
-  crag(x: number, z: number): boolean { return this.cover(x, z, 0) > 0 && this.campGap(x, z) > 9; }
-
-  // --- map ---------------------------------------------------------------------------------------------------------------------
-
-  override mapData(): KonyaaltiMapJson {
-    const route: number[] = [], routeW: number[] = [], routeC: number[] = [], roads: KonyaaltiMapJson['roads'] = [];
-    const cut = this.bridge;
-    for (const w of this.roads) {
-      const S = this.st.filter((p) => p.s >= w.from - 0.01 && p.s <= w.to + 0.01);
-      // The bridge is not part of the ground: its road ends at both edges of the gorge.
-      const parts = w.id === 'kopru' ? [S.filter((p) => p.s < cut.s - SPAN), S.filter((p) => p.s > cut.s + SPAN)] : [S];
-      for (const part of parts) {
-        const pts: number[] = [], ws: number[] = [], cs: number[] = [];
-        part.forEach((p, i) => { if (i % 2 && i !== part.length - 1) return; pts.push(p.x, p.y, p.z); ws.push(p.hw); cs.push(p.cb); });
-        if (!route.length) { route.push(...pts); routeW.push(...ws); routeC.push(...cs); } else roads.push({ c: 3, w: 2, pts, ws, cs });
-      }
-    }
-    const first = (id: string): number => { const w = this.roads.find((o) => o.a === id), v = w ?? this.roads.find((o) => o.b === id)!; return this.pointAt(w ? w.from + 12 : v.to - 12).heading + (w ? 0 : Math.PI); };
-    return {
-      meta: { title: this.title, source: '', originLat: 0, originLon: 0, totalKm: this.roads.reduce((v, w) => v + w.to - w.from, 0) / 1000, roadCount: this.roads.length, routeVerts: routeW.length, generatedAt: '' },
-      dem: this.dem, route, routeW, routeC, roads,
-      checkpoints: [
-        ...PLACES.map((p) => { const y = this.height(p.x, p.z); return { id: p.id, nameTr: p.name, x: p.x, y, z: p.z, headingRad: first(p.id), distKm: 0, altM: Math.round(y) }; }),
-        ...this.sites().map((p) => ({ id: p.id, nameTr: p.name, x: p.x, y: p.y, z: p.z, headingRad: p.heading, distKm: 0, altM: Math.round(p.y), bare: true as const })),
-        // Where stranded trucks are looked for
-        ...this.sections.filter((q) => q.level >= 3).map((q) => { const p = this.pointAt(q.from + 3); return { id: q.id, nameTr: q.name, x: p.x, y: p.y, z: p.z, headingRad: p.heading, distKm: 0, altM: Math.round(p.y), hidden: true as const }; })
-      ]
-    };
-  }
-
-  override decorate(group: THREE.Group, top: (x: number, z: number) => number, water: THREE.Material): { geos: THREE.BufferGeometry[]; mats: THREE.Material[]; textures: THREE.Texture[] } {
-    const d = dressRegion(this, this.pools, group, top, water);
-    this.look = d;
-    this.showState({});
-    return d;
-  }
+  /** Plants come from the ground itself; the start and finish of the course do not belong here. */
+  scenery(): { geos: THREE.BufferGeometry[]; mats: THREE.Material[]; textures: THREE.Texture[] } { return { geos: [], mats: [], textures: [] }; }
 }

@@ -4,11 +4,11 @@ import { buildValley, type Knot, type Valley } from './riverValley';
 export type Kind = 'plain' | 'ford' | 'fern' | 'roots' | 'mud' | 'rocks' | 'bed' | 'clay' | 'flow' | 'bridge' | 'whoops' | 'shelf' | 'climb' | 'bog' | 'meadow' | 'hills' | 'machine' | 'slide' | 'side' | 'terrace';
 
 /** Half width of the way per kind of stretch: mostly one truck wide */
-const widthOf: Record<Kind, number> = {
+export const widthOf: Record<Kind, number> = {
   plain: 2.1, ford: 2.2, fern: 1.65, roots: 1.7, mud: 1.6, rocks: 1.9, bed: 2.6, clay: 1.7, flow: 1.85, bridge: 1.75, whoops: 1.6, shelf: 2.0, climb: 1.75, bog: 2.8, meadow: 2.2, hills: 1.6, machine: 1.75, slide: 1.8, side: 1.5, terrace: 1.9
 };
 /** Waves along the way: height (m) and length (m) */
-const waveOf: Partial<Record<Kind, [number, number]>> = {
+export const waveOf: Partial<Record<Kind, [number, number]>> = {
   plain: [0.6, 70], fern: [1.3, 66], mud: [0.7, 66], whoops: [0.7, 84], flow: [1.5, 82], climb: [0.9, 90], meadow: [1.1, 76], hills: [3.0, 62], machine: [0.7, 80], side: [0.9, 74], clay: [0.5, 60], bog: [0.3, 90]
 };
 

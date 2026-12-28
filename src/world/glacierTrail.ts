@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { decorateGlacier } from './glacierProps';
 import type { Biome, KonyaaltiMapJson } from './konyaaltiMapWorld';
 import { valueNoise, type NearBase } from './nearGround';
-import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type CourseSpec, type TrailFix, type TrailSection } from './trailCourse';
+import type { RegionNet } from './regionNet';
+import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type CourseSpec, type Laid, type Station, type TrailFix, type TrailSection } from './trailCourse';
+import type { MapId } from './worldTypes';
 
 /**
  * The winter course: a loop of about fifteen kilometres from a camp in the snow over a ploughed pass and a windy
@@ -11,13 +13,13 @@ import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type Course
  */
 
 export type Kind = 'plain' | 'flow' | 'ruts' | 'drift' | 'pine' | 'ice' | 'plough' | 'ridge' | 'sastrugi' | 'powder' | 'lift' | 'jumps' | 'lake' | 'moraine'
-  | 'crevasse' | 'canyon' | 'firn' | 'avalanche' | 'down' | 'thaw' | 'ford' | 'slush' | 'side' | 'bob' | 'hills' | 'finish';
+  | 'crevasse' | 'canyon' | 'firn' | 'avalanche' | 'down' | 'thaw' | 'ford' | 'slush' | 'side' | 'bob' | 'hills' | 'finish' | 'bridge';
 
-const widthOf: Record<Kind, number> = {
+export const widthOf: Record<Kind, number> = {
   plain: 2.1, flow: 1.85, ruts: 1.55, drift: 1.7, pine: 1.5, ice: 1.9, plough: 2.4, ridge: 1.7, sastrugi: 1.8, powder: 1.75, lift: 1.8, jumps: 2.4, lake: 4.4, moraine: 1.85,
-  crevasse: 1.8, canyon: 2.0, firn: 1.75, avalanche: 1.85, down: 1.9, thaw: 1.6, ford: 2.2, slush: 2.6, side: 1.5, bob: 1.9, hills: 1.55, finish: 1.9
+  crevasse: 1.8, canyon: 2.0, firn: 1.75, avalanche: 1.85, down: 1.9, thaw: 1.6, ford: 2.2, slush: 2.6, side: 1.5, bob: 1.9, hills: 1.55, finish: 1.9, bridge: 2.0
 };
-const waveOf: Partial<Record<Kind, [number, number]>> = {
+export const waveOf: Partial<Record<Kind, [number, number]>> = {
   plain: [0.7, 70], flow: [1.3, 84], ruts: [0.6, 72], drift: [0.7, 90], pine: [1.1, 64], plough: [1.0, 110], ridge: [1.0, 66], sastrugi: [0.8, 95], powder: [0.7, 90], lift: [1.4, 88],
   jumps: [0.4, 110], moraine: [0.7, 60], crevasse: [0.6, 80], canyon: [0.5, 90], firn: [2.0, 62], avalanche: [0.9, 58], down: [1.7, 96], thaw: [0.7, 66], side: [1.0, 74], bob: [1.2, 88], hills: [2.8, 60], finish: [1.2, 90]
 };
@@ -98,6 +100,17 @@ const SPEC: CourseSpec<Kind> = {
     down: 0.12, thaw: 0.06, side: 0.16, bob: 0.13, hills: 0.17, finish: 0.13 },
   still: ['lake', 'ford', 'slush', 'ice'], upright: ['jumps', 'canyon', 'crevasse', 'powder', 'drift', 'bob']
 };
+/** What differs between the maps made of this winter land */
+export interface GlacierPlan {
+  course: CourseSpec<Kind> | Laid<Kind>;
+  land: (x: number, z: number) => number;
+  /** Northern edge of the fine heights */
+  z0: number;
+  /** Radius of level ground around a place of the way, 0 = the usual */
+  flat: (p: Station, kind: Kind, length: number) => number;
+}
+const WINTER: GlacierPlan = { course: SPEC, land, z0: -4100, flat: (p, k, length) => (k === 'slush' || k === 'ford' ? 58 : p.s < 90 || p.s > length - 60 ? 70 : 0) };
+
 /** Share of the usual cross-slope: on snow a truck slides down any slope, on rock it does not */
 const leanOf: Partial<Record<Kind, number>> = { ridge: 0.7, moraine: 0.7, side: 1, thaw: 0.4, avalanche: 0.3, firn: 0.25, pine: 0.35, plain: 0.3, flow: 0.9, finish: 0.3, ruts: 0.35 };
 
@@ -119,8 +132,8 @@ export interface Site { x: number; z: number; yaw: number; r: number }
 type SiteName = 'hut' | 'groomer' | 'fishing' | 'plane' | 'front' | 'serac' | 'fall';
 
 export class GlacierTrail extends TrailCourse<Kind> {
-  readonly mapId = 'buzul_parkuru' as const;
-  readonly title = 'Buzul Yaylası';
+  readonly mapId: MapId = 'buzul_parkuru';
+  readonly title: string = 'Buzul Yaylası';
   readonly dem: KonyaaltiMapJson['dem'];
   readonly pines = 21000;
   /** Trees above this height carry snow */
@@ -130,35 +143,39 @@ export class GlacierTrail extends TrailCourse<Kind> {
   readonly cracks: Crack[] = [];
   readonly drifts: Array<{ s: number; h: number; skew: number }> = [];
   readonly lakeY: number;
-  readonly sites: Record<SiteName, Site>;
+  readonly sites: Partial<Record<SiteName, Site>>;
   private readonly outer: Heights;
   private readonly inner: Heights;
   private readonly shore: Array<[number, number]> = [];
   private readonly spots: Record<'ridge' | 'sastrugi' | 'moraine' | 'glacier', Spot>;
 
-  constructor() {
-    super(SPEC);
-    const { st, length } = this;
+  private readonly z0: number;
+
+  constructor(plan = WINTER, net: RegionNet<Kind> | null = null) {
+    super(plan.course, net);
+    const { st, length } = this, { land } = plan;
+    this.z0 = plan.z0;
     const leans = st.map((p) => p.cb * (leanOf[this.sectionAt(p.s).kind] ?? 0.2));
     for (let k = 0; k < 2; k++) for (let i = 1; i + 1 < leans.length; i++) leans[i] = (leans[i - 1] + 2 * leans[i] + leans[i + 1]) / 4;
     st.forEach((p, i) => { p.cb = leans[i]; });
 
-    const at = (k: Kind, r: number): Spot => { const q = this.part(k), p = this.pointAt((q.from + q.to) / 2); return { x: p.x, z: p.z, r }; };
+    const at = (k: Kind, r: number): Spot => { const q = this.part(k); if (!q) return { x: 1e6, z: 1e6, r: 1 }; const p = this.pointAt((q.from + q.to) / 2); return { x: p.x, z: p.z, r }; };
     const g0 = at('crevasse', 0), g1 = at('firn', 0);
     this.spots = { ridge: at('ridge', 330), sastrugi: at('sastrugi', 330), moraine: at('moraine', 230), glacier: { x: (g0.x + g1.x) / 2 + 20, z: (g0.z + g1.z) / 2, r: 470 } };
     const lake = this.part('lake');
     this.lakeY = this.pointAt((lake.from + lake.to) / 2).y;
-    for (let s = lake.from + 60; s < lake.to - 55; s += 14) { const p = this.pointAt(s); this.shore.push([p.x, p.z]); }
+    // In a region the roads to the shore are steeper, so the ice ends before them
+    for (let s = lake.from + (net ? 98 : 60); s < lake.to - (net ? 94 : 55); s += 14) { const p = this.pointAt(s); this.shore.push([p.x, p.z]); }
 
     // `turn` is added to the direction of the way
-    const site = (k: Kind, frac: number, lat: number, r: number, turn: number): Site => { const q = this.part(k), p = this.pointAt(q.from + (q.to - q.from) * frac, lat); return { x: p.x, z: p.z, r, yaw: p.heading + turn }; };
+    const site = (k: Kind, frac: number, lat: number, r: number, turn: number): Site | undefined => { const q = this.part(k); if (!q || (net && k === 'ford')) return undefined; const p = this.pointAt(q.from + (q.to - q.from) * frac, lat); return { x: p.x, z: p.z, r, yaw: p.heading + turn }; };
     this.sites = {
       hut: site('powder', 0.04, 19, 14, Math.PI / 2 - 0.3), groomer: site('jumps', 0.42, -13, 9, 0.7), fishing: site('lake', 0.36, -30, 14, 0), plane: site('firn', 0.5, 17, 14, 0.5),
       front: site('moraine', 0.55, 40, 60, Math.PI / 2), serac: site('firn', 0.12, -36, 24, -Math.PI / 2), fall: site('ford', 0.5, 50, 30, Math.PI / 2)
     };
 
     this.outer = new Heights(-8000, -9300, 64, 251, land);
-    const n = 460, cell = 12, x0 = -2800, z0 = -4100, near = new Float32Array(n * n).fill(1e9), who = new Int32Array(n * n);
+    const n = 460, cell = 12, x0 = -2800, z0 = plan.z0, near = new Float32Array(n * n).fill(1e9), who = new Int32Array(n * n);
     for (const [si, p] of st.entries()) {
       const R = 9, ci = Math.round((p.x - x0) / cell), cj = Math.round((p.z - z0) / cell);
       for (let j = Math.max(0, cj - R); j <= Math.min(n - 1, cj + R); j++) for (let i = Math.max(0, ci - R); i <= Math.min(n - 1, ci + R); i++) {
@@ -170,10 +187,10 @@ export class GlacierTrail extends TrailCourse<Kind> {
       const o = Math.round((z - z0) / cell) * n + Math.round((x - x0) / cell), h = land(x, z), d = near[o];
       if (d > 108) return h;
       const p = st[who[o]], q = this.sectionAt(p.s), k = q.kind, lat = clamp((z - p.z) * p.tx - (x - p.x) * p.tz, -30, 30);
+      const wide = plan.flat(p, k, length);
       let own = p.y + p.cb * (lat + 0.35 * Math.sign(lat) * Math.max(0, Math.abs(lat) - p.hw - 2)), flat = p.hw + 7, soft = 14;
       if (k === 'lake') flat = 84 * smooth(q.from, q.from + 70, p.s) * (1 - smooth(q.to - 70, q.to, p.s)) + 10;
-      else if (k === 'slush' || k === 'ford') flat = 58;
-      else if (p.s < 90 || p.s > length - 60) flat = 70;
+      else if (wide) flat = Math.max(flat, wide);
       else if (k === 'side') flat = 20;
       // The wind keeps the ridge clear: it falls away on both sides.
       else if (k === 'ridge') { own -= 0.42 * Math.max(0, d - 9) * this.along(q, p.s, 60); flat = 46; soft = 30; }
@@ -186,6 +203,7 @@ export class GlacierTrail extends TrailCourse<Kind> {
     this.layTrees();
   }
 
+  /** First stretch of a kind; a region does not have them all */
   part(k: Kind): TrailSection<Kind> { return this.sections.find((q) => q.kind === k)!; }
 
   /** 1 inside a stretch, fading out over `r` metres at both ends */
@@ -193,7 +211,7 @@ export class GlacierTrail extends TrailCourse<Kind> {
   private canyonRise(q: TrailSection<Kind>, s: number): number { return this.along(q, s, 70) * (CANYON_H + 3 * (valueNoise(s * 0.021, 3.7) - 0.5)); }
 
   height(x: number, z: number): number {
-    const e = Math.min(x + 2700, 2650 - x, z + 4000, 1350 - z);
+    const e = Math.min(x + 2700, 2650 - x, z - this.z0 - 100, this.z0 + 5450 - z);
     if (e <= 0) return this.outer.at(x, z);
     const h = this.inner.at(x, z);
     return e >= 200 ? h : this.outer.at(x, z) + (h - this.outer.at(x, z)) * smooth(0, 200, e);
@@ -212,6 +230,7 @@ export class GlacierTrail extends TrailCourse<Kind> {
     for (const q of this.sections) {
       const len = q.to - q.from;
       if (q.kind === 'ford') {
+        if (this.net) continue;
         const p = this.pointAt((q.from + q.to) / 2), tx = Math.sin(p.heading), tz = Math.cos(p.heading);
         this.pools.push({ x: p.x, z: p.z, r: 13, level: p.y - 0.10, depth: 0.50, tx: -tz, tz: tx, long: 5 });
       } else if (q.kind === 'slush') {
@@ -232,9 +251,9 @@ export class GlacierTrail extends TrailCourse<Kind> {
     for (let s = 30, i = 0; s < this.length - 25; s += 5.5) for (const side of [-1, 1]) {
       i++;
       const q = this.sectionAt(s);
-      if (!TREES.has(q.kind) || hash(i, 1) < (q.kind === 'pine' ? 0.12 : 0.36)) continue;
+      if (this.gap(s) || !TREES.has(q.kind) || hash(i, 1) < (q.kind === 'pine' ? 0.12 : 0.36)) continue;
       const along = s + hash(i, 2) * 4, p = this.pointAt(along, side * (this.widthAt(along) + (q.kind === 'bob' ? 3.6 : 2.2) + hash(i, 3) ** 1.6 * 14)), f = this.fix(p.x, p.z);
-      if ((f && f.d < f.hw + 2) || this.pools.some((o) => this.inPool(o, p.x, p.z) > -0.1) || this.campGap(p.x, p.z) < 0 || this.shoreGap(p.x, p.z) < 6 || this.atSite(p.x, p.z)) continue;
+      if ((f && f.d < f.hw + 2) || this.pools.some((o) => this.inPool(o, p.x, p.z) > -0.1) || this.campGap(p.x, p.z) < 0 || this.shoreGap(p.x, p.z) < 6 || this.atSite(p.x, p.z) || (this.net && !this.net.free(p.x, p.z))) continue;
       this.edgeTrees.push([p.x, p.z, hash(i, 5) * 6.28, 0.7 + hash(i, 6) * 0.62]);
       if (s > anchor && q.level >= 2 && f && f.d < 12) {
         this.winchAnchors.push({ id: `tree-${i}`, position: new THREE.Vector3(p.x, this.height(p.x, p.z) + 0.9, p.z), kind: 'tree' });
@@ -243,7 +262,7 @@ export class GlacierTrail extends TrailCourse<Kind> {
     }
   }
 
-  private atSite(x: number, z: number): boolean { for (const k in this.sites) { const o = this.sites[k as SiteName]; if ((x - o.x) ** 2 + (z - o.z) ** 2 < o.r * o.r) return true; } return false; }
+  private atSite(x: number, z: number): boolean { for (const k in this.sites) { const o = this.sites[k as SiteName]!; if (o && (x - o.x) ** 2 + (z - o.z) ** 2 < o.r * o.r) return true; } return false; }
 
   /** Distance to the open camp ground, negative inside */
   campGap(x: number, z: number): number { return Math.hypot(x - 62, z - 14) - 52; }
@@ -407,7 +426,7 @@ export class GlacierTrail extends TrailCourse<Kind> {
   private edge(q: TrailSection<Kind>, f: TrailFix, x: number, z: number): number {
     const top = bankOf[q.kind];
     if (!top) return 0;
-    const on = smooth(50, 80, f.s) * (1 - smooth(this.length - 80, this.length - 50, f.s)) * smooth(q.from, q.from + 12, f.s) * (1 - smooth(q.to - 12, q.to, f.s));
+    const on = this.rim(f.s) * smooth(q.from, q.from + 12, f.s) * (1 - smooth(q.to - 12, q.to, f.s));
     if (on <= 0) return 0;
     const side = f.lat > 0 ? 31.7 : 0, size = top * (0.5 + 0.75 * smooth(0.22, 0.72, valueNoise(f.s * 0.06 + side, 9.4 + side))) + 0.09 * (valueNoise(x * 0.8, z * 0.8) - 0.5);
     const out = f.d - f.hw - 0.8;

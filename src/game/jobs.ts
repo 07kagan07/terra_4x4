@@ -7,8 +7,7 @@ import { CARGO, ROOF_KG, bedOf, cargoKind, cargoMesh, type CargoKind } from './c
 import type { Career } from './career';
 import { JobGuide } from './jobGuide';
 import { Wreck } from './wreck';
-import { ForestRegion, PROJECTS, projectDone, type Built, type Need, type Project } from '../world/forestRegion';
-import { PLACES } from '../world/regionPlan';
+import { projectDone, type Built, type Need, type Project, type RegionNet } from '../world/regionNet';
 import { ahead, loadBuilt, mergeBuilt, saveBuilt } from './regionSave';
 import type { RoomJob, RoomWork } from '../net/multiplayerTypes';
 import type { WreckNetState } from '../net/remoteWreck';
@@ -88,7 +87,7 @@ export class Jobs {
   private world: GameWorld | null = null;
   private course: TrailCourse | null = null;
   /** The course is a region with things to rebuild */
-  private region: ForestRegion | null = null;
+  private region: RegionNet | null = null;
   /** Loads brought to each repair of this map */
   built: Built = {};
   private readonly marker = new THREE.Group();
@@ -133,7 +132,7 @@ export class Jobs {
     if (this.active) this.end(p);
     this.world = world;
     this.course = course;
-    this.region = course instanceof ForestRegion ? course : null;
+    this.region = course?.net ?? null;
     this.built = this.region ? loadBuilt(world.mapId) : {};
     if (this.region?.apply(this.built)) this.d.rebuilt();
     this.guide.setWorld(world, course !== null);
@@ -163,13 +162,13 @@ export class Jobs {
   }
 
   /** Repairs of the region that still need something */
-  private wanted(): Need[] { return this.region ? PROJECTS.flatMap((p) => p.needs).filter((n) => (this.built[n.slot] ?? 0) < n.count) : []; }
+  private wanted(): Need[] { return this.region ? this.region.projects.flatMap((p) => p.needs).filter((n) => (this.built[n.slot] ?? 0) < n.count) : []; }
 
   /** For the list and the page of the region: every repair with what has been brought */
   get projects(): Array<{ p: Project; done: boolean; needs: Array<{ icon: string; name: string; have: number; count: number }> }> {
-    return this.region ? PROJECTS.map((p) => ({ p, done: projectDone(p, this.built), needs: p.needs.map((n) => { const c = cargoKind(n.cargo)!; return { icon: c.icon, name: c.name, have: Math.min(n.count, this.built[n.slot] ?? 0), count: n.count }; }) })) : [];
+    return this.region ? this.region.projects.map((p) => ({ p, done: projectDone(p, this.built), needs: p.needs.map((n) => { const c = cargoKind(n.cargo)!; return { icon: c.icon, name: c.name, have: Math.min(n.count, this.built[n.slot] ?? 0), count: n.count }; }) })) : [];
   }
-  projectOf(j: Job): Project | null { return j.aim ? PROJECTS.find((p) => p.needs.some((n) => n.slot === j.aim)) ?? null : null; }
+  projectOf(j: Job): Project | null { return j.aim && this.region ? this.region.projects.find((p) => p.needs.some((n) => n.slot === j.aim)) ?? null : null; }
 
   /** Work in a region leads in every direction, and most of it helps to rebuild something. */
   private makeThere(slot: string, id: string, aim?: string): Job | null {
@@ -181,7 +180,7 @@ export class Jobs {
     }
     // The first throws of neighbouring slots are alike
     for (let i = 0; i < 4; i++) r();
-    const all = PROJECTS.flatMap((p) => p.needs), rest = (n: Need): number => n.count - (this.built[n.slot] ?? 0), most = Math.max(0, ...this.wanted().map(rest)), left = this.wanted().filter((n) => rest(n) >= Math.min(crew, most));
+    const PLACES = R.places, all = R.projects.flatMap((p) => p.needs), rest = (n: Need): number => n.count - (this.built[n.slot] ?? 0), most = Math.max(0, ...this.wanted().map(rest)), left = this.wanted().filter((n) => rest(n) >= Math.min(crew, most));
     let need = slot[0] === 'b' ? all.find((n) => n.slot === slot) : aim !== undefined ? all.find((n) => n.slot === aim) : crew && left.length ? left[Math.floor(r() * left.length)] : undefined;
     let a = need?.from ?? '', b = need?.to ?? '';
     if (!need) {
@@ -201,12 +200,12 @@ export class Jobs {
     if (!R || !w) return;
     const next = mergeBuilt(this.built, b);
     if (!ahead(next, this.built)) return;
-    const before = this.built, ready = PROJECTS.filter((p) => projectDone(p, next) && !projectDone(p, before));
+    const before = this.built, ready = R.projects.filter((p) => projectDone(p, next) && !projectDone(p, before));
     this.built = next;
     saveBuilt(w.mapId, next);
     if (R.apply(next)) this.d.rebuilt();
     if (!ready.length) return;
-    const prize = live ? 1500 * ready.length : 0, all = PROJECTS.every((p) => projectDone(p, next));
+    const prize = live ? 1500 * ready.length : 0, all = R.projects.every((p) => projectDone(p, next));
     if (prize) this.career.earn(prize);
     this.d.sound('paid');
     // After the message about the pay

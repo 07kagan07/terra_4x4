@@ -153,7 +153,7 @@ function arch(half: number, h: number, thick: number, seed: number): THREE.Buffe
   return weather(g, thick * 0.34, 0.33, seed + 9);
 }
 
-function palm(seed: number, h: number): { trunk: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
+export function palm(seed: number, h: number): { trunk: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
   const r = rnd(seed), lean = 0.6 + r() * 1.6, a = r() * 6.28, at = (t: number): THREE.Vector3 => new THREE.Vector3(Math.cos(a) * lean * t * t, h * t, Math.sin(a) * lean * t * t), parts: Parts = [], leaves: Parts = [];
   // Rings of old leaf stalks: every other ring of the bent trunk is wider
   const stem = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([0, 0.25, 0.5, 0.75, 1].map(at)), 26, 0.15, 7, false), sp = stem.attributes.position;
@@ -217,6 +217,24 @@ export function decorateCanyon(T: CanyonTrail, group: THREE.Group, top: Top, wat
     const m = add([new THREE.CircleGeometry(p.r * 1.35, 32).rotateX(-Math.PI / 2).scale(p.long, 1, 1)], water, 'TrailWater', p.x, p.level, p.z, -Math.atan2(p.tz, p.tx));
     m.castShadow = m.receiveShadow = false;
     m.renderOrder = 5;
+  }
+
+  if (T.net) {
+    // Rock towers in pairs and an arch here and there beside the roads, never the same place twice
+    T.sections.forEach((q, i) => {
+      if (!['flow', 'plain', 'washboard', 'dunes', 'jumps', 'hills', 'wash'].includes(q.kind) || q.to - q.from < 160) return;
+      for (const [k, f] of [0.3, 0.7].entries()) {
+        const n = i * 2 + k, s = q.from + (q.to - q.from) * f, side = hash(n, 21) < 0.5 ? -1 : 1, H = 10 + hash(n, 22) * 12, R = 2.4 + hash(n, 23) * 1.6, p = T.pointAt(s, side * (T.widthAt(s) + 15 + hash(n, 24) * 18)), f0 = T.fix(p.x, p.z);
+        if (hash(n, 25) < 0.35 || (f0 && f0.d < f0.hw + R + 5) || T.campGap(p.x, p.z) < R + 4 || !T.net!.free(p.x, p.z)) continue;
+        if (hash(n, 26) < 0.22) {
+          const half = 9 + hash(n, 27) * 5, yaw = p.heading + 0.9, ends = [-1, 1].map((e) => [p.x + Math.cos(yaw) * half * 1.05 * e, p.z - Math.sin(yaw) * half * 1.05 * e]);
+          if (ends.some(([x, z]) => { const g = T.fix(x, z); return (g && g.d < g.hw + 6) || !T.net!.free(x, z); })) continue;
+          add([arch(half, half * 1.15, half * 0.2, n)], rock, 'ArchFar', p.x, top(p.x, p.z) - 1.5, p.z, yaw);
+          for (const [x, z] of ends) solid(x, z, 10, half * 0.3);
+        } else { add([tower(H + 1, R, n + 1)], rock, 'Tower', p.x, top(p.x, p.z), p.z, n); solid(p.x, p.z, H, R * 0.95); }
+      }
+    });
+    return { geos, mats, textures };
   }
 
   // --- landmarks ---
@@ -323,6 +341,7 @@ function scatter(T: CanyonTrail, group: THREE.Group, top: Top, rock: THREE.Mater
   const anchors = T.winchAnchors.map((a) => ({ a, f: T.fix(a.position.x, a.position.z)! }));
   let seed = 100;
   for (let from = 0; from < T.length; from += TILE) {
+    if (T.gap(from) && T.gap(from + TILE)) continue;
     const mid = T.pointAt(Math.min(T.length, from + TILE / 2)), lists: Record<string, THREE.Matrix4[]> = { s0: [], s1: [], b0: [], b1: [], bush: [], dead: [], post: [] };
     const put = (list: string, x: number, y: number, z: number, sx: number, sy: number, sz: number, tilt = 0.25) => {
       seed++;
@@ -331,12 +350,12 @@ function scatter(T: CanyonTrail, group: THREE.Group, top: Top, rock: THREE.Mater
     };
     const free = (x: number, z: number, room: number): boolean => {
       const f = T.fix(x, z);
-      return !(f && f.d < f.hw + room) && T.campGap(x, z) > 2 && !T.pools.some((o) => T.inPool(o, x, z) > -0.3);
+      return !(f && f.d < f.hw + room) && T.campGap(x, z) > 2 && (!T.net || T.net.free(x, z)) && !T.pools.some((o) => T.inPool(o, x, z) > -0.3);
     };
     for (let i = 0; i < 150; i++) {
       seed++;
       const s = from + hash(seed, 11) * TILE;
-      if (s < 8 || s > T.length - 8) continue;
+      if (s < 8 || s > T.length - 8 || T.gap(s)) continue;
       const kind = T.sectionAt(s).kind, sand = kind === 'dunes' || kind === 'salt', w = T.widthAt(s), a = hash(seed, 12), type = a < 0.52 ? 'stone' : a < 0.9 ? 'bush' : a < 0.985 ? 'big' : 'dead';
       if (kind === 'salt' && type !== 'stone') continue;
       if (sand && hash(seed, 13) < 0.72) continue;
@@ -389,9 +408,10 @@ function markers(T: CanyonTrail, group: THREE.Group, top: Top, paint: THREE.Mate
   geos.push(pole, cairn);
   const spots: [THREE.Matrix4[], THREE.Matrix4[]] = [[], []];
   for (let s = 24, i = 0; s < T.length; s += 27, i++) {
+    if (T.net && (T.gap(s) || T.open(s))) continue;
     const kind = T.sectionAt(s).kind, stone = kind === 'dome' || kind === 'hills' || kind === 'twist' || kind === 'steps' || kind === 'gully' || kind === 'choke' || i % 4 === 0;
     const p = T.pointAt(s, (i & 1 ? 1 : -1) * (T.widthAt(s) + 0.95)), f = T.fix(p.x, p.z);
-    if (f && f.d < f.hw + 0.6) continue;
+    if ((f && f.d < f.hw + 0.6) || (T.net && !T.net.free(p.x, p.z))) continue;
     spots[stone ? 1 : 0].push(new THREE.Matrix4().makeRotationY(i).setPosition(p.x, top(p.x, p.z) - 0.05, p.z));
   }
   for (const [k, g] of [[0, pole], [1, cairn]] as Array<[0 | 1, THREE.BufferGeometry]>) {
@@ -476,7 +496,7 @@ function wreck(p: { x: number; z: number; y: number; h: number }, paint: THREE.M
 }
 
 /** Low dark tent of woven goat hair with striped sides */
-function nomadTent(w: number): Parts {
+export function nomadTent(w: number): Parts {
   const parts: Parts = [], roof = new THREE.PlaneGeometry(w * 1.25, 4.2, 10, 8).rotateX(-Math.PI / 2), p = roof.attributes.position;
   for (let i = 0; i < p.count; i++) { const x = p.getX(i) / (w * 0.625), z = p.getZ(i) / 2.1; p.setY(i, 2.05 - 0.75 * Math.abs(z) ** 1.4 - 0.28 * Math.abs(x) ** 2 + 0.16 * Math.cos(x * 9.4) * (1 - Math.abs(z))); }
   roof.computeVertexNormals();

@@ -4,14 +4,16 @@ import type { PineAssets } from '../render/foliage';
 import type { Biome, KonyaaltiMapJson } from './konyaaltiMapWorld';
 import { valueNoise, type NearBase } from './nearGround';
 import { canyonLook, canyonPlants, decorateCanyon } from './canyonProps';
-import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type CourseSpec, type TrailFix, type TrailSection } from './trailCourse';
+import type { RegionNet } from './regionNet';
+import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type CourseSpec, type Laid, type Station, type TrailFix, type TrailSection } from './trailCourse';
+import type { MapId } from './worldTypes';
 
 /**
  * Red canyon land: a loop of about fifteen kilometres through a dry river bed, slot canyons, over bare rock, up to a
  * plateau and back through dunes and a salt pan. The way is laid first; the canyon walls are then built around it.
  */
 
-export type Kind = 'plain' | 'wash' | 'washboard' | 'slot' | 'steps' | 'side' | 'flow' | 'choke' | 'dome' | 'gully' | 'switch' | 'ford' | 'dunes' | 'salt' | 'jumps' | 'deepsand' | 'hills' | 'twist';
+export type Kind = 'plain' | 'wash' | 'washboard' | 'slot' | 'steps' | 'side' | 'flow' | 'choke' | 'dome' | 'gully' | 'switch' | 'ford' | 'dunes' | 'salt' | 'jumps' | 'deepsand' | 'hills' | 'twist' | 'bridge';
 
 /** Stretch by stretch: kind, name, level, tip, and corner points x, z, height. North is negative z. */
 const LEGS: Array<[Kind, string, 1 | 2 | 3 | 4, string, number[]]> = [
@@ -43,11 +45,11 @@ const LEGS: Array<[Kind, string, 1 | 2 | 3 | 4, string, number[]]> = [
 ];
 
 /** Half width of the way per kind of stretch: mostly one truck wide */
-const widthOf: Record<Kind, number> = {
-  plain: 1.95, wash: 1.85, washboard: 1.7, slot: 1.65, steps: 1.8, side: 1.6, flow: 1.75, choke: 2.0, dome: 1.8, gully: 1.7, switch: 1.7, ford: 2.2, dunes: 1.85, salt: 4.2, jumps: 2.2, deepsand: 1.9, hills: 1.65, twist: 1.75
+export const widthOf: Record<Kind, number> = {
+  plain: 1.95, wash: 1.85, washboard: 1.7, slot: 1.65, steps: 1.8, side: 1.6, flow: 1.75, choke: 2.0, dome: 1.8, gully: 1.7, switch: 1.7, ford: 2.2, dunes: 1.85, salt: 4.2, jumps: 2.2, deepsand: 1.9, hills: 1.65, twist: 1.75, bridge: 2.0
 };
 /** Waves along the way: height (m) and length (m) */
-const waveOf: Partial<Record<Kind, [number, number]>> = {
+export const waveOf: Partial<Record<Kind, [number, number]>> = {
   plain: [0.8, 74], wash: [0.6, 62], washboard: [0.7, 80], slot: [0.7, 58], flow: [1.6, 84], dome: [2.5, 44], gully: [0.6, 70], switch: [0.5, 52], side: [0.9, 70], dunes: [2.6, 58], jumps: [0.4, 110], deepsand: [0.7, 60], hills: [2.9, 58], choke: [0.3, 40]
 };
 
@@ -126,12 +128,29 @@ const BUTTES: Array<[number, number, number, number]> = [
   [1250, -1200, 80, 100], [-1350, -900, 90, 110], [1850, 950, 260, 180], [80, -560, 70, 95]
 ];
 
+/** What differs between the maps made of this canyon land */
+export interface CanyonPlan {
+  course: CourseSpec<Kind> | Laid<Kind>;
+  /** Table mountains: x, z, radius, height */
+  buttes: Array<[number, number, number, number]>;
+  /** Radius of level ground around a place of the way, 0 = the usual */
+  flat: (p: Station, kind: Kind, length: number) => number;
+  /** Stretch with a terrace on the edge of the plateau */
+  view?: string;
+  /** Water that has to lie at the bottom of the land: x, z, level */
+  low: Array<[number, number, number]>;
+}
+const CANYON: CanyonPlan = {
+  course: SPEC, buttes: BUTTES, view: 'Yayla Düzü', low: [],
+  flat: (p, k, length) => (p.s < 90 || p.s > length - 60 ? 96 : k === 'ford' ? 58 : 0)
+};
+
 interface Pool { x: number; z: number; r: number; level: number; depth: number; tx: number; tz: number; long: number }
 export interface Near extends TrailFix { y: number; i: number; t: number }
 
 export class CanyonTrail extends TrailCourse<Kind> {
-  readonly mapId = 'kanyon_parkuru' as const;
-  readonly title = 'Kızıl Kanyon';
+  readonly mapId: MapId = 'kanyon_parkuru';
+  readonly title: string = 'Kızıl Kanyon';
   readonly dem: KonyaaltiMapJson['dem'];
   readonly pines = 5000;
   /** No snow of its own */
@@ -156,20 +175,28 @@ export class CanyonTrail extends TrailCourse<Kind> {
   private static readonly CELL = 12;
   private static readonly N = 480;
 
-  constructor() {
-    super(SPEC);
+  private readonly buttes: CanyonPlan['buttes'];
+  private readonly low: CanyonPlan['low'];
+  /** Middle of the salt pan */
+  private readonly saltMid: [number, number];
+
+  constructor(plan = CANYON, net: RegionNet<Kind> | null = null) {
+    super(plan.course, net);
+    this.buttes = plan.buttes;
+    this.low = plan.low;
     const { st } = this, n = st.length;
     // A shelf leans out only a little: the drop beside it is frightening enough.
     st.forEach((p) => { if (this.sectionAt(p.s).kind === 'side') p.cb = Math.abs(p.cb) * 0.62; });
-    this.F = this.sides();
+    this.F = this.sides(plan.view);
     this.room = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       let b = 1e9;
       for (let j = 0; j < n; j += 2) if (Math.abs(st[j].s - st[i].s) > 190) b = Math.min(b, (st[j].x - st[i].x) ** 2 + (st[j].z - st[i].z) ** 2);
-      this.room[i] = clamp(Math.sqrt(b) * 0.47, 26, REACH);
+      this.room[i] = clamp(Math.sqrt(b) * 0.47, net ? 1 : 26, REACH);
     }
     const salt = this.sections.find((q) => q.kind === 'salt')!;
     for (const f of [0.12, 0.36, 0.62, 0.88]) { const p = this.pointAt(salt.from + (salt.to - salt.from) * f); this.pan.push([p.x, p.z]); }
+    this.saltMid = net ? [(this.pan[0][0] + this.pan[3][0]) / 2, (this.pan[0][1] + this.pan[3][1]) / 2] : [1130, 480];
     this.look = canyonLook(this.pan);
 
     // The country follows the way: high around the plateau, low around the river bed
@@ -177,11 +204,13 @@ export class CanyonTrail extends TrailCourse<Kind> {
     this.plainY = new Heights(-8200, -9200, 128, 130, (x, z) => {
       let w = 0, y = 0;
       for (const p of some) { const k = 1 / ((p.x - x) ** 2 + (p.z - z) ** 2 + 90 * 90) ** 2; w += k; y += k * p.y; }
+      for (const p of plan.low) { const k = 1 / ((p[0] - x) ** 2 + (p[1] - z) ** 2 + 90 * 90) ** 2; w += k; y += k * (p[2] + 3); }
       return y / w;
     });
     this.calm = new Heights(-4100, -4600, 64, 130, (x, z) => {
       let k = 0;
-      for (const p of some) { const kind = this.sectionAt(p.s).kind, R = kind === 'salt' ? 420 : kind === 'dunes' ? 300 : p.s < 60 || p.s > this.length - 60 ? 210 : 0; if (R) k = Math.max(k, 1 - smooth(R * 0.55, R, Math.hypot(p.x - x, p.z - z))); }
+      for (const p of some) { const kind = this.sectionAt(p.s).kind, R = kind === 'salt' ? 420 : kind === 'dunes' ? 300 : (net ? net.toEnd(p.s) < 45 : p.s < 60 || p.s > this.length - 60) ? 210 : 0; if (R) k = Math.max(k, 1 - smooth(R * 0.55, R, Math.hypot(p.x - x, p.z - z))); }
+      for (const p of plan.low) k = Math.max(k, 1 - smooth(60, 150, Math.hypot(p[0] - x, p[1] - z)));
       return k;
     });
 
@@ -198,7 +227,7 @@ export class CanyonTrail extends TrailCourse<Kind> {
       const o = Math.round((z - Z0) / CELL) * N + Math.round((x - X0) / CELL), h = this.land(x, z);
       if (who[o] < 0) return h;
       const d = Math.sqrt(near[o]), own = sum[o] / wgt[o], p = st[who[o]], kind = this.sectionAt(p.s).kind;
-      const flat = p.s < 90 || p.s > this.length - 60 ? 96 : kind === 'ford' ? 58 : 26 + 26 * valueNoise(x * 0.012 + 3.7, z * 0.012);
+      const flat = Math.min(100, plan.flat(p, kind, this.length) || 26 + 26 * valueNoise(x * 0.012 + 3.7, z * 0.012));
       return own + (h - own) * smooth(flat, Math.min(126, flat + 22 + Math.abs(h - own) * 0.55), d);
     });
     this.dem = { minX: -8000, maxX: 8000, minZ: -9000, maxZ: 7000, nx: 250, nz: 250, heights: new Array(250 * 250).fill(450) };
@@ -207,14 +236,14 @@ export class CanyonTrail extends TrailCourse<Kind> {
   }
 
   /** What lies beside the way at every station */
-  private sides(): Record<Field, Float32Array> {
-    const { st } = this, view = this.sections.find((q) => q.name === 'Yayla Düzü')!, F = {} as Record<Field, Float32Array>;
+  private sides(terrace?: string): Record<Field, Float32Array> {
+    const { st } = this, view = this.sections.find((q) => q.name === terrace), F = {} as Record<Field, Float32Array>;
     for (const k of FIELDS) F[k] = new Float32Array(st.length);
     st.forEach((p, i) => {
       const k = this.sectionAt(p.s).kind, [L, R] = WALLS[k] ?? [NONE, NONE];
       F.upL[i] = L[0]; F.footL[i] = L[1]; F.runL[i] = L[2]; F.upR[i] = R[0]; F.footR[i] = R[1]; F.runR[i] = R[2];
       F.hill[i] = HILLS[k] ?? 0;
-      if (p.s > view.from + 30 && p.s < view.from + 330) { F.upR[i] = -26; F.footR[i] = 8.5; F.runR[i] = 10; F.hill[i] = 0; }
+      if (view && p.s > view.from + 30 && p.s < view.from + 330) { F.upR[i] = -26; F.footR[i] = 8.5; F.runR[i] = 10; F.hill[i] = 0; }
       F.sandy[i] = k === 'dunes' ? 1 : k === 'wash' || k === 'deepsand' || k === 'jumps' ? 0.7 : 0;
       F.bare[i] = k === 'dome' ? 1 : k === 'hills' || k === 'twist' ? 0.8 : k === 'steps' || k === 'slot' ? 0.5 : 0;
       F.salt[i] = k === 'salt' ? 1 : 0;
@@ -233,18 +262,20 @@ export class CanyonTrail extends TrailCourse<Kind> {
     const far = Math.hypot(x, z + 800), calm = this.calm.at(clamp(x, -4000, 4000), clamp(z, -4500, 3500)) * (far < 3600 ? 1 : 0);
     const ridge = (f: number, o: number): number => 1 - Math.abs(valueNoise(x * f + o, z * f - o) * 2 - 1);
     let bump = (ridge(0.0013, 17.3) - 0.42) * 105 + (valueNoise(x * 0.0052 + 1.1, z * 0.0052) - 0.5) * 34 + (valueNoise(x * 0.017, z * 0.017 + 5.2) - 0.5) * 9;
-    for (const [bx, bz, r, h] of BUTTES) {
+    for (const [bx, bz, r, h] of this.buttes) {
       if (Math.abs(x - bx) > r * 1.6 || Math.abs(z - bz) > r * 1.6) continue;
       const d = Math.hypot(x - bx, z - bz) / r;
       if (d < 1.6) bump = Math.max(bump, h * (1 - smooth(0.25, 1.5, d + (valueNoise(x * 0.014, z * 0.014) - 0.5) * 0.5)));
     }
+    // No hollow deeper than the river near it
+    if (bump < 0 && this.low.length && far < 4000) { let d = 1e12; for (const p of this.low) d = Math.min(d, (p[0] - x) ** 2 + (p[1] - z) ** 2); bump *= smooth(200, 650, Math.sqrt(d)); }
     // Ranges on the horizon keep the end of the map out of sight.
     bump += smooth(2500, 5200, far) * (95 + 210 * ridge(0.00055, 8.1) + 60 * ridge(0.0019, 2.4));
     const mean = this.plainY.at(x, z), f = mean + bump * (1 - calm);
     let h = beds(f);
     // Nothing stands in the view from the terrace on the plateau
     const vx = Math.abs(x - 120), vz = z + 2130;
-    if (vz > 0) { const cap = 622 - 0.10 * Math.hypot(vx, vz); if (h > cap) h += (cap - h) * (1 - smooth(1.0, 1.7, vx / (vz + 260))) * (1 - smooth(1500, 2600, vz)); }
+    if (vz > 0 && !this.net) { const cap = 622 - 0.10 * Math.hypot(vx, vz); if (h > cap) h += (cap - h) * (1 - smooth(1.0, 1.7, vx / (vz + 260))) * (1 - smooth(1500, 2600, vz)); }
     return h + (mean - h) * calm;
   }
 
@@ -267,7 +298,7 @@ export class CanyonTrail extends TrailCourse<Kind> {
     let out: Near | null = null;
     for (const k of [i - 1, i]) {
       const a = S[k], b = S[k + 1];
-      if (!a || !b) continue;
+      if (!a || !b || b.s - a.s > 100) continue;
       const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz, t = clamp(((x - a.x) * dx + (z - a.z) * dz) / L, 0, 1), ex = x - a.x - dx * t, ez = z - a.z - dz * t, e = Math.hypot(ex, ez);
       if (!out || e < out.d) out = { s: a.s + (b.s - a.s) * t, d: e, hw: a.hw + (b.hw - a.hw) * t, lat: ((z - a.z) * dx - (x - a.x) * dz) / Math.sqrt(L), y: a.y + (b.y - a.y) * t, i: k, t };
     }
@@ -314,6 +345,7 @@ export class CanyonTrail extends TrailCourse<Kind> {
   }
 
   private layWater(): void {
+    if (this.net) return;
     const q = this.sections.find((v) => v.kind === 'ford')!, p = this.pointAt((q.from + q.to) / 2 + 12), tx = Math.sin(p.heading), tz = Math.cos(p.heading);
     this.pools.push({ x: p.x, z: p.z, r: 9.5, level: p.y - 0.10, depth: 0.42, tx: -tz, tz: tx, long: 3 });
   }
@@ -363,7 +395,7 @@ export class CanyonTrail extends TrailCourse<Kind> {
     b.mud = b.wet = b.litter = b.snow = 0;
     const camp = 1 - smooth(-14, 4, this.campGap(x, z));
     b.dirt += camp * 1.6; b.grass *= 1 - camp; b.rock *= 1 - camp;
-    const salt = Math.abs(x - 1130) < 800 && Math.abs(z - 480) < 600 ? this.saltAt(x, z) : 0;
+    const salt = Math.abs(x - this.saltMid[0]) < 800 && Math.abs(z - this.saltMid[1]) < 600 ? this.saltAt(x, z) : 0;
     if (salt > 0) { b.dirt += salt * 2; b.sand *= 1 - salt; b.grass *= 1 - salt; b.rock += (0.6 - b.rock) * salt; }
     const f = this.near(x, z);
     if (f && f.d < 90) {
@@ -424,9 +456,9 @@ export class CanyonTrail extends TrailCourse<Kind> {
 
   /** Wheels have worn the way down; sand and gravel lie in a bank along both sides. On bare rock there is only a little. */
   private edge(q: TrailSection<Kind>, f: TrailFix, x: number, z: number): number {
-    const soil: Record<Kind, number> = { plain: 1, wash: 1, washboard: 1, slot: 0.45, steps: 0.3, side: 0.8, flow: 1, choke: 0.5, dome: 0.12, gully: 0.8, switch: 0.9, ford: 0, dunes: 0.7, salt: 0.18, jumps: 1, deepsand: 1.2, hills: 0.25, twist: 0.2 };
+    const soil: Record<Kind, number> = { plain: 1, wash: 1, washboard: 1, slot: 0.45, steps: 0.3, side: 0.8, flow: 1, choke: 0.5, dome: 0.12, gully: 0.8, switch: 0.9, ford: 0, dunes: 0.7, salt: 0.18, jumps: 1, deepsand: 1.2, hills: 0.25, twist: 0.2, bridge: 0 };
     const next = this.sections[Math.min(this.sections.length - 1, this.sections.indexOf(q) + 1)], t = smooth(q.to - 18, q.to, f.s), much = soil[q.kind] + (soil[next.kind] - soil[q.kind]) * t;
-    const on = much * smooth(50, 80, f.s) * (1 - smooth(this.length - 80, this.length - 50, f.s));
+    const on = much * this.rim(f.s);
     if (on <= 0) return 0;
     const worn = -0.12 * (1 - smooth(f.hw - 0.45, f.hw + 0.25, f.d));
     const side = f.lat > 0 ? 31.7 : 0, size = 0.16 + 0.22 * smooth(0.22, 0.72, valueNoise(f.s * 0.06 + side, 9.4 + side)) + 0.07 * (valueNoise(x * 0.8, z * 0.8) - 0.5);

@@ -158,7 +158,7 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
   geos.push(...fall.geos);
   mats.push(...fall.mats);
   textures.push(...fall.textures);
-  const pud = mergeGeometries(t.pools.map((p) => {
+  const pud = t.pools.length === 0 ? null : mergeGeometries(t.pools.map((p) => {
     const g = new THREE.RingGeometry(0.01, p.r * 1.35, 32, 7).rotateX(-Math.PI / 2).scale(p.long, 1, 1).rotateY(-Math.atan2(p.tz, p.tx)).translate(p.x, p.level, p.z), n = g.attributes.position, f = new Float32Array(n.count * 4);
     for (let i = 0; i < n.count; i++) f.set([n.getX(i) - p.x, n.getZ(i) - p.z, p.level - top(n.getX(i), n.getZ(i)), -1], i * 4);
     g.setAttribute('aFlow', new THREE.BufferAttribute(f, 4));
@@ -175,7 +175,7 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
   for (const l of t.leafy) trees[l.kind].add(l.x, top(l.x, l.z) - 0.1, l.z, l.yaw, l.size, l.size * (0.92 + 0.2 * hash(l.x | 0, l.z | 0)), l.size, l.lean ?? 0);
   // Slumped trees around the landslide
   const sl = sec('slide')[0];
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < (sl ? 46 : 0); i++) {
     const s = sl.from + (sl.to - sl.from) * (0.12 + 0.8 * hash(i, 71)), p = t.pointAt(s, (i & 1 ? 1 : -1) * (6.5 + hash(i, 72) * 30));
     if (!t.clear(p.x, p.z, 4.5) || t.scar(p.x, p.z) < 0.15) continue;
     const size = 0.7 + hash(i, 73) * 0.5;
@@ -192,6 +192,7 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
   let id = 0;
   for (let s = 40, q = t.sectionAt(s); s < t.length - 30; s += q.kind === 'fern' ? 0.3 : 1.15) {
     q = t.sectionAt(s);
+    if (t.gap(s)) continue;
     const dense = q.kind === 'fern' ? 1 : ['bog', 'meadow', 'terrace', 'machine', 'bed'].includes(q.kind) ? 0.03 : q.kind === 'slide' || q.name === 'Çay Bahçesi' ? 0.1 : 0.34;
     for (const side of [-1, 1]) {
       id++;
@@ -211,7 +212,7 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
   bushes.build(near, [{ from: 0, parts: [[kit.bush, K.bush]], shadow: true }], 150);
 
   // --- tea ------------------------------------------------------------------------------------------------------------------
-  const tea = new Scatter(72), used = new Set<string>(), a = sec('terrace')[0].from, b = t.sections[25].to;
+  const tea = new Scatter(72), used = new Set<string>(), a = sec('terrace')[0].from, b = t.sections[t.marks.tea[1]].to;
   let tx0 = 1e9, tx1 = -1e9, tz0 = 1e9, tz1 = -1e9;
   for (let s = a; s < b; s += 20) { const p = t.pointAt(s); tx0 = Math.min(tx0, p.x - 70); tx1 = Math.max(tx1, p.x + 70); tz0 = Math.min(tz0, p.z - 70); tz1 = Math.max(tz1, p.z + 70); }
   for (let z = tz0; z < tz1; z += 2) for (let x = tx0; x < tx1; x += 2) {
@@ -235,6 +236,7 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
   geos.push(...R, pebble);
   // Mossy boulders beside the way, most of them in the boulder garden
   for (let s = 40, i = 0; s < t.length - 30; s += 2.6, i++) {
+    if (t.gap(s)) continue;
     const q = t.sectionAt(s), share = q.kind === 'rocks' ? 0.8 : q.kind === 'meadow' || q.kind === 'bog' ? 0.03 : q.kind === 'terrace' ? 0 : 0.085;
     if (hash(i, 31) > share || q.name === 'Çay Bahçesi') continue;
     const r = 0.5 + hash(i, 32) ** 2 * (q.kind === 'rocks' ? 1.7 : 1.3), p = t.pointAt(s, (hash(i, 33) < 0.5 ? -1 : 1) * (t.widthAt(s) + 0.9 + r * 1.25 + hash(i, 34) * 9));
@@ -273,7 +275,7 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
   small.build(near, [{ from: 0, parts: [[pebble, stone]] }], 58);
 
   layTimber(t, top, paint, group, add, solid, geos, (cam) => near.refresh(cam));
-  layPeople(t, top, add, solid, paint, cloth, group, textures, mats);
+  if (!t.net) layPeople(t, top, add, solid, paint, cloth, group, textures, mats);
   return { geos, mats, textures };
 }
 
@@ -321,12 +323,13 @@ function layTimber(t: RiverTrail, top: Top, paint: THREE.Material, group: THREE.
   // Marker poles, yellow and black, on alternating sides; beside the bog stout posts for the winch
   const pole = mergeGeometries([0, 1, 2, 3].map((k) => tint(new THREE.CylinderGeometry(0.035, 0.035, 0.42, 6).translate(0, 0.21 + k * 0.42, 0), k & 1 ? 0x22241f : 0xe9b51c)), false)!, spots: THREE.Matrix4[] = [];
   for (let s = 24, i = 0; s < t.length; s += 26, i++) {
+    if (t.net && (t.gap(s) || t.open(s))) continue;
     const side = i & 1 ? 1 : -1, f0 = t.valley.river.fix(t.pointAt(s).x, t.pointAt(s).z);
     // In the river the poles stand on the shore.
     let lat = t.widthAt(s) + 0.8;
     if (f0 && f0.d < f0.w) for (let k = 0; k < 24; k++) { const p = t.pointAt(s, side * lat), f = t.valley.river.fix(p.x, p.z); if (!f || f.d > f.w + 1) break; lat += 0.75; }
     const p = t.pointAt(s, side * lat), f = t.fix(p.x, p.z);
-    if ((f && f.d < f.hw + 0.5) || t.bridges.some((b) => Math.abs(b.s - s) < b.half + 1)) continue;
+    if ((f && f.d < f.hw + 0.5) || t.bridges.some((b) => Math.abs(b.s - s) < b.half + 1) || (t.net && !t.net.free(p.x, p.z))) continue;
     spots.push(new THREE.Matrix4().makeRotationY(i).setPosition(p.x, top(p.x, p.z) - 0.05, p.z));
   }
   const poles = new THREE.InstancedMesh(pole, paint, spots.length);
@@ -338,7 +341,7 @@ function layTimber(t: RiverTrail, top: Top, paint: THREE.Material, group: THREE.
   add(t.posts.flatMap(([x, z]) => [tint(new THREE.CylinderGeometry(0.13, 0.16, 2.2, 8).translate(x, top(x, z) + 0.35, z), 0x5b4533, 0.2), tint(new THREE.CylinderGeometry(0.165, 0.165, 0.12, 8).translate(x, top(x, z) + 0.8, z), 0xc8261d)]), paint, 'WinchPosts');
 
   // Logging site: stacks beside the way, stumps, a loader
-  const wood: Geo[] = [], q = t.sections[20], len = q.to - q.from;
+  const wood: Geo[] = [], q = t.sections[t.marks.logging], len = q.to - q.from;
   for (const [f, side, rows] of [[0.2, 1, 5], [0.34, -1, 4], [0.47, 1, 6], [0.6, 1, 4], [0.72, -1, 5]]) {
     const s = q.from + len * f, p = t.pointAt(s, side * (t.widthAt(s) + 5.4)), y = top(p.x, p.z), yaw = p.heading;
     for (let r = 0; r < rows; r++) for (let i = 0; i < rows + 2 - r; i++) {

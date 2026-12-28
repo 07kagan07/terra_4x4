@@ -47,29 +47,43 @@
             <button id="btn-lobby-listed" type="button" class="pill" hidden></button>
             <button id="btn-lobby-invite" type="button" class="pill">Arkadaş çağır</button>
           </div>
-          <div class="lobby-label"><b>Harita</b><span id="lobby-map-note"></span></div>
-          <div class="map-mode-row">
+          <div class="lobby-label"><b>Harita</b>
+            <span id="map-mode" class="map-mode" role="group" aria-label="Harita türü"><button type="button" data-mode="region">Açık bölge</button><button type="button" data-mode="race">Süreli parkur</button></span>
+            <span id="lobby-map-note"></span></div>
+          <div id="map-cards" class="map-mode-row" data-mode="region">
             <button type="button" class="map-card active" data-map="konyaalti_feslikan">
               <span class="mc-title">🗺️ Konyaaltı → Feslikan</span>
               <span class="mc-sub">Antalya, 37 km gerçek yol</span>
             </button>
-            <button type="button" class="map-card" data-map="orman_parkuru">
-              <span class="mc-title">🌲 Orman Parkuru</span>
-              <span class="mc-sub">Süreli tur, çamur ve kar</span>
-            </button>
-            <button type="button" class="map-card" data-map="orman_bolgesi">
+            <button type="button" class="map-card" data-mode="region" data-map="orman_bolgesi">
               <span class="mc-title">🏕️ Orman Bölgesi</span>
               <span class="mc-sub">Yük taşı, yolları birlikte aç</span>
             </button>
-            <button type="button" class="map-card" data-map="kanyon_parkuru">
+            <button type="button" class="map-card" data-mode="race" data-map="orman_parkuru">
+              <span class="mc-title">🌲 Orman Parkuru</span>
+              <span class="mc-sub">Süreli tur, çamur ve kar</span>
+            </button>
+            <button type="button" class="map-card" data-mode="region" data-map="kanyon_bolgesi">
+              <span class="mc-title">🏜️ Kanyon Bölgesi</span>
+              <span class="mc-sub">Vaha, maden ve kum denizi</span>
+            </button>
+            <button type="button" class="map-card" data-mode="race" data-map="kanyon_parkuru">
               <span class="mc-title">🏜️ Kızıl Kanyon</span>
               <span class="mc-sub">Kum, kaya ve dar boğazlar</span>
             </button>
-            <button type="button" class="map-card" data-map="buzul_parkuru">
+            <button type="button" class="map-card" data-mode="region" data-map="buzul_bolgesi">
+              <span class="mc-title">🏔️ Buzul Bölgesi</span>
+              <span class="mc-sub">Donmuş göl, buzul ve radar tepesi</span>
+            </button>
+            <button type="button" class="map-card" data-mode="race" data-map="buzul_parkuru">
               <span class="mc-title">🏔️ Buzul Yaylası</span>
               <span class="mc-sub">Donmuş göl, derin kar, buz</span>
             </button>
-            <button type="button" class="map-card" data-map="nehir_parkuru">
+            <button type="button" class="map-card" data-mode="region" data-map="nehir_bolgesi">
+              <span class="mc-title">🌧️ Vadi Bölgesi</span>
+              <span class="mc-sub">Çay köyü, yayla ve şelale</span>
+            </button>
+            <button type="button" class="map-card" data-mode="race" data-map="nehir_parkuru">
               <span class="mc-title">🌧️ Yağmur Vadisi</span>
               <span class="mc-sub">Nehir geçişleri ve balçık</span>
             </button>

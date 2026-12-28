@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { weatherSurface } from '../render/atmosphere';
 import type { Biome, KonyaaltiMapJson } from './konyaaltiMapWorld';
 import { valueNoise, type NearBase } from './nearGround';
+import type { RegionNet } from './regionNet';
 import type { MapId } from './worldTypes';
 import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type CourseSpec, type Laid, type Station, type TrailFix, type TrailSection } from './trailCourse';
 
@@ -110,13 +111,13 @@ export class ForestTrail extends TrailCourse<Kind> {
   readonly packing = { way: 0.52, pass: 0.56, drift: 0.62 };
   private readonly outer: Heights;
   private readonly inner: Heights;
-  protected readonly pools: Pool[] = [];
+  readonly pools: Pool[] = [];
   protected readonly logs: number[] = [];
 
   private readonly z0: number;
 
-  constructor(plan = FOREST) {
-    super(plan.course);
+  constructor(plan = FOREST, net: RegionNet<Kind> | null = null) {
+    super(plan.course, net);
     const { st, length } = this, { land } = plan;
     this.snowLine = plan.snowLine;
     this.z0 = plan.z0;
@@ -195,7 +196,7 @@ export class ForestTrail extends TrailCourse<Kind> {
   }
 
   /** Distance to the open camp ground, negative inside */
-  protected campGap(x: number, z: number): number { return Math.hypot(x - 62, z - 14) - 52; }
+  campGap(x: number, z: number): number { return Math.hypot(x - 62, z - 14) - 52; }
 
   /** 1 in the middle of a pool, 0 at its shore, negative outside */
   protected inPool(p: Pool, x: number, z: number): number {

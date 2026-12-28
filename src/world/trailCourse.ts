@@ -2,6 +2,7 @@ import type { Obstacle } from '../physics/tireContactTypes';
 import type { Biome, KonyaaltiMapJson, WorldTheme } from './konyaaltiMapWorld';
 import { valueNoise, type NearBase } from './nearGround';
 import type { WinchAnchor } from './testBenchTerrain';
+import type { RegionNet } from './regionNet';
 import type { MapId } from './worldTypes';
 import type * as THREE from 'three';
 
@@ -220,7 +221,8 @@ export abstract class TrailCourse<K extends string = string> implements WorldThe
   protected readonly st: Station[];
   private readonly grid = new Map<number, number[]>();
 
-  constructor(spec: CourseSpec<K> | Laid<K>) {
+  /** `net` = the network of roads when the course is a region instead of one way round */
+  constructor(spec: CourseSpec<K> | Laid<K>, readonly net: RegionNet<any> | null = null) {
     const { st, length, sections } = 'st' in spec ? spec : layCourse(spec);
     this.st = st;
     this.length = length;
@@ -231,16 +233,24 @@ export abstract class TrailCourse<K extends string = string> implements WorldThe
         if (l) l.push(i); else this.grid.set(key, [i]);
       }
     });
+    net?.bind(this);
   }
 
   abstract height(x: number, z: number): number;
   abstract biome(x: number, z: number, y: number, slope: number, b: Biome): void;
   abstract shape(x: number, z: number, out: NearBase): void;
   abstract cover(x: number, z: number, y: number): number;
+  /** Distance to the open ground of a camp or a place, negative inside */
+  abstract campGap(x: number, z: number): number;
   abstract decorate(group: THREE.Group, top: (x: number, z: number) => number, water: THREE.Material): { geos: THREE.BufferGeometry[]; mats: THREE.Material[]; textures: THREE.Texture[] };
 
   /** Room beside the way for several trucks */
   open(s: number): boolean { return s < 60; }
+
+  /** Share of the bank beside the way: none at the ends */
+  protected rim(s: number): number { return this.net ? this.net.rim(s) : smooth(50, 80, s) * (1 - smooth(this.length - 80, this.length - 50, s)); }
+  /** Between two roads of a network the count jumps */
+  gap(s: number): boolean { return this.net !== null && this.net.gap(s); }
 
   sectionAt(s: number): TrailSection<K> {
     for (const q of this.sections) if (s < q.to) return q;

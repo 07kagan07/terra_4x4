@@ -2,23 +2,34 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Obstacle } from '../physics/tireContactTypes';
 import { weatherSurface } from '../render/atmosphere';
-import type { Built, ForestRegion } from './forestRegion';
-import type { Pool } from './forestTrail';
-import { PLACES, SPAN, WORK_AT, type Place } from './regionPlan';
+import { nomadTent, palm } from './canyonProps';
+import type { CargoId } from '../game/cargo';
+import { SPAN, WORK_AT, type Built, type Look, type Place, type RegionLook, type RegionNet, type Role } from './regionNet';
 import { Nearby, rock } from './riverProps';
 import { layWater } from './riverWater';
-import { hash } from './trailCourse';
+import { hash, type TrailCourse } from './trailCourse';
 
-/** Everything to look at in the forest region: camp, village, quarry, depot, mast, signposts, and the places that are rebuilt */
+/** Everything to look at in a region: camp, village, quarry, depot, mast, signposts, and the places that are rebuilt */
 
 type Geo = THREE.BufferGeometry;
 type Top = (x: number, z: number) => number;
-type State = { kopru: boolean; heyelan: boolean; depo: boolean; kule: boolean };
-export interface RegionLook {
-  geos: Geo[]; mats: THREE.Material[]; textures: THREE.Texture[];
-  show: (s: State, built: Built) => void;
-  all: Obstacle[]; barrier: Obstacle[]; boulders: Obstacle[];
+type Pool = { x: number; z: number; r: number; level: number; depth: number; tx: number; tz: number; long: number };
+type State = Record<Role, boolean>;
+
+/** Colours and habits of building in one landscape */
+export interface RegionStyle {
+  /** Walls and roofs of the houses */
+  walls: number[]; roofs: number[];
+  /** Colour of loose rock, as a factor for red, green and blue */
+  stone: [number, number, number];
+  /** Flat roofs of clay */
+  clay?: true;
+  /** Snow lies on the roofs */
+  snow?: true;
+  /** What the course draws itself already */
+  own: { river?: true; pools?: true; poles?: true };
 }
+export const FOREST_STYLE: RegionStyle = { walls: [0xe9e2d0, 0x8a6a4a, 0xd9cdb4, 0x7a5c40], roofs: [0x8c3b2a, 0x6a3a2c, 0x9a4a34], stone: [1.35, 1.35, 1.35], own: {} };
 
 const tint = (g: Geo, hex: number): Geo => {
   const q = g.index ? g.toNonIndexed() : g, c = new THREE.Color(hex), a = new Float32Array(q.attributes.position.count * 3);
@@ -29,11 +40,12 @@ const tint = (g: Geo, hex: number): Geo => {
 };
 const box = (w: number, h: number, l: number, x: number, y: number, z: number, hex: number): Geo => tint(new THREE.BoxGeometry(w, h, l).translate(x, y + h / 2, z), hex);
 const rod = (r: number, len: number, hex: number, seg = 8): Geo => tint(new THREE.CylinderGeometry(r, r, len, seg), hex);
-/** Broken rock without moss, a little brighter than in the rainy valley */
-const stone = (seed: number, r: number): Geo => { const g = rock(seed, r > 0.6 ? 2 : 1, 0).scale(r * 1.1, r, r), q = g.index ? g.toNonIndexed() : g, c = q.attributes.color; for (let i = 0; i < c.count * 3; i++) c.array[i] *= 1.35; return q; };
+/** Broken rock without moss */
+const rubble1 = (seed: number, r: number, k: [number, number, number]): Geo => { const g = rock(seed, r > 0.6 ? 2 : 1, 0).scale(r * 1.1, r, r), q = g.index ? g.toNonIndexed() : g, c = q.attributes.color; for (let i = 0; i < c.count * 3; i++) c.array[i] *= k[i % 3]; return q; };
 const WOOD = [0x6a523c, 0x7a6046, 0x5b4533];
 
-export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, top: Top, water: THREE.Material): RegionLook {
+export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Group, top: Top, water: THREE.Material): RegionLook {
+  const S0 = net.def.style, pools = (t as unknown as { pools?: Pool[] }).pools ?? [], stone = (seed: number, r: number): Geo => rubble1(seed, r, S0.stone);
   const geos: Geo[] = [], textures: THREE.Texture[] = [];
   const paint = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
   const cloth = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }));
@@ -64,7 +76,6 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
     }
     return null;
   };
-  const place = (id: string): Place => PLACES.find((p) => p.id === id)!;
   const wood: Geo[] = [], cloths: Geo[] = [];
   /** `size` = radius kept free, `hit` = half width and half length of the thing itself */
   const put = (p: Place, a: number, dist: number, size: number, parts: Geo[], hit: [number, number, number] | null, into = wood): { x: number; z: number; y: number; yaw: number } | null => {
@@ -81,19 +92,31 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
     for (let r = 0; r < rows; r++) for (let i = 0; i < wide - r; i++) o.push(tint(new THREE.CylinderGeometry(0.26, 0.28, len, 9).rotateX(Math.PI / 2).translate((i - (wide - r - 1) / 2) * 0.55, 0.27 + r * 0.46, ((i + r) % 3) * 0.12), WOOD[(i + r) % 3]));
     return o;
   };
+  const clayHut = (w: number, l: number, h: number, wall: number): Geo[] => {
+    const o = [box(w, h + 1, l, 0, -0.7, 0, wall), box(w + 0.1, 0.18, l + 0.1, 0, h + 0.1, 0, 0x7a4a30), box(1, 2, 0.08, 0, 0.32, l / 2 + 0.02, 0x4a3423)];
+    // A low wall around the flat roof, beams sticking out below it
+    for (const e of [-1, 1]) o.push(box(0.28, 0.5, l + 0.1, e * (w / 2 - 0.09), h + 0.25, 0, wall), box(w + 0.1, 0.5, 0.28, 0, h + 0.25, e * (l / 2 - 0.09), wall), box(0.7, 0.8, 0.06, e * w * 0.32, 1.3, l / 2 + 0.02, 0x2f5f78), box(0.06, 0.7, 0.8, e * (w / 2 + 0.01), 1.4, 0, 0x2a2a2a));
+    for (let i = 0; i < 6; i++) o.push(tint(new THREE.CylinderGeometry(0.07, 0.07, 0.6, 6).rotateX(Math.PI / 2).translate((i / 5 - 0.5) * (w - 0.8), h - 0.12, l / 2 + 0.2), 0x6a4a30));
+    if (w > 5.6) o.push(box(w * 0.5, 2.2, l * 0.5, -w * 0.2, h + 0.2, -l * 0.2, wall), box(w * 0.5 + 0.1, 0.16, l * 0.5 + 0.1, -w * 0.2, h + 2.4, -l * 0.2, 0x7a4a30));
+    return o;
+  };
   const hut = (w: number, l: number, h: number, wall: number, roof: number): Geo[] => {
+    if (S0.clay) return clayHut(w, l, h, wall);
     const s = new THREE.Shape([new THREE.Vector2(-w / 2 - 0.45, 0), new THREE.Vector2(0, w * 0.42), new THREE.Vector2(w / 2 + 0.45, 0)]), gable = new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(0, w * 0.37), new THREE.Vector2(w / 2, 0)]);
     const o = [box(w + 0.3, 1.2, l + 0.3, 0, -0.75, 0, 0x7c7a74), box(w, h, l, 0, 0.4, 0, wall), tint(new THREE.ExtrudeGeometry(s, { depth: l + 1, bevelEnabled: false }).translate(0, h + 0.38, -l / 2 - 0.5), roof), tint(new THREE.ExtrudeGeometry(gable, { depth: 0.06, bevelEnabled: false }).translate(0, h + 0.4, l / 2 + 0.48), wall)];
     o.push(box(1, 2, 0.08, 0, 0.42, l / 2 + 0.02, 0x4a3423));
     for (const e of [-1, 1]) { if (w > 4) o.push(box(0.9, 0.9, 0.06, e * w * 0.32, 1.35, l / 2 + 0.02, 0x2a3640), box(1.1, 0.08, 0.1, e * w * 0.32, 1.28, l / 2 + 0.05, 0xe8e2d2)); o.push(box(0.06, 0.9, 1, e * (w / 2 + 0.01), 1.35, 0, 0x2a3640)); }
     o.push(box(0.55, 1.5, 0.55, w * 0.22, h + 0.9, -l * 0.2, 0x8a5a48));
+    if (S0.snow) { const a = Math.atan2(w * 0.42, w / 2 + 0.45), k = Math.hypot(w * 0.42, w / 2 + 0.45); for (const e of [-1, 1]) o.push(tint(new THREE.BoxGeometry(k, 0.24, l + 0.9).rotateZ(-e * a).translate(e * (w / 4 + 0.24), h + 0.48 + w * 0.21, 0), 0xe8eef4)); o.push(box(0.65, 0.16, 0.65, w * 0.22, h + 2.4, -l * 0.2, 0xe8eef4)); }
     return o;
   };
   const drum = (x: number, z: number, y: number, hex: number): Geo[] => [tint(new THREE.CylinderGeometry(0.29, 0.29, 0.88, 14).translate(x, y + 0.44, z), hex), tint(new THREE.CylinderGeometry(0.3, 0.3, 0.03, 14).translate(x, y + 0.6, z), 0x20262b)];
 
-  // --- camp ----------------------------------------------------------------------------------------------------------------------
-  {
-    const p = place('kamp');
+  // --- places --------------------------------------------------------------------------------------------------------------------
+  const full: Geo[] = [];
+  let lampAt: THREE.Vector3 | null = null;
+  const LOOKS: Record<Look, (p: Place) => void> = {
+  kamp: (p) => {
     [[0.55, 0x3f6b57], [0.9, 0xb5672a], [2.35, 0x3a5876], [3.75, 0x7c7a3c]].forEach(([a, hex]) => {
       const s = new THREE.Shape([new THREE.Vector2(-1.5, 0), new THREE.Vector2(0, 1.75), new THREE.Vector2(1.5, 0)]);
       put(p, a, 27, 2.6, [tint(new THREE.ExtrudeGeometry(s, { depth: 3.2, bevelEnabled: false }).translate(0, 0, -1.6), hex)], [1.4, 1.4, 1.6], cloths);
@@ -112,20 +135,17 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
     { const o = taken[taken.length - 1], yaw = Math.atan2(p.x - o[0], p.z - o[1]), y = top(o[0], o[1]); for (const e of [-1, 1]) solid(o[0] + Math.cos(yaw) * 3.9 * e, o[1] - Math.sin(yaw) * 3.9 * e, y, 3.4, 0, 0.1, 2.9, yaw); solid(o[0] - Math.sin(yaw) * 2.9, o[1] - Math.cos(yaw) * 2.9, y, 3.4, 0, 4, 0.1, yaw); }
     put(p, 5.2, 31, 3, stack(3, 5, 5), [1.5, 2.6, 1.6]);
     for (let i = 0; i < 3; i++) put(p, 1.55 + i * 0.09, 37, 0.8, [rod(0.045, 6.5, 0xb9bfc2).translate(0, 3.2, 0), tint(new THREE.PlaneGeometry(1.7, 1.05, 4, 1).translate(0.87, 5.8, 0), [0xc8261d, 0xf2f2ee, 0x1f5a38][i])], [0.08, 0.08, 6], cloths);
-  }
-  // --- timber camp ---------------------------------------------------------------------------------------------------------------
-  {
-    const p = place('kereste');
+  },
+  /** Timber camp */
+  kereste: (p) => {
     for (const [a, r, w] of [[0.4, 4, 7], [1.3, 3, 5], [2.4, 4, 6], [3.4, 3, 6]]) put(p, a, 22, 3.6, stack(r, w, 6.5), [w * 0.28, 3.3, r * 0.46]);
     put(p, 5.1, 24, 4.6, hut(4.6, 6, 2.5, 0x6b573f, 0x4b4038), [2.3, 3, 4]);
     const mill: Geo[] = [box(7, 0.18, 4.4, 0, 3, 0, 0x7a4a36), box(5.6, 0.7, 0.8, 0, 0.3, 0, 0x4a5358), tint(new THREE.CylinderGeometry(0.62, 0.62, 0.03, 24).rotateX(Math.PI / 2).translate(0.4, 1.15, 0), 0xc2c8cc)];
     for (const x of [-3.2, 3.2]) for (const z of [-1.9, 1.9]) mill.push(box(0.2, 3, 0.2, x, 0, z, 0x5b4533));
     put(p, 4.3, 23, 4.4, mill, [2.9, 0.7, 1.4]);
-  }
-  // --- fuel depot ----------------------------------------------------------------------------------------------------------------
-  const full: Geo[] = [];
-  {
-    const p = place('depo');
+  },
+  /** Fuel depot */
+  depo: (p) => {
     for (const a of [0.2, 0.75]) {
       const tank: Geo[] = [tint(new THREE.CylinderGeometry(1.35, 1.35, 6, 22).rotateX(Math.PI / 2).translate(0, 2.2, 0), 0xd8d6cc), tint(new THREE.CylinderGeometry(1.37, 1.37, 0.5, 22).rotateX(Math.PI / 2).translate(0, 2.2, 0), 0xc8261d)];
       for (const z of [-2, 2]) tank.push(box(2.4, 1.1, 0.4, 0, 0, z, 0x7c7a74));
@@ -134,31 +154,26 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
     put(p, 2.0, 22, 4.2, hut(4, 4.6, 2.5, 0x8d9aa0, 0x7a2f26), [2, 2.3, 4]);
     put(p, 1.35, 15, 1.4, [box(1.6, 0.18, 1, 0, 0, 0, 0x7c7a74), box(0.7, 1.7, 0.5, 0, 0.18, 0, 0xc8261d), box(0.5, 0.35, 0.03, 0, 1.3, 0.26, 0xe8ecef), box(0.16, 3.4, 0.16, -1.6, 0, 0, 0xb9bfc2), box(0.16, 3.4, 0.16, 1.6, 0, 0, 0xb9bfc2), box(5.4, 0.35, 3.6, 0, 3.4, 0, 0xe9e6dc), box(5.44, 0.14, 3.64, 0, 3.5, 0, 0xc8261d)], [1.7, 0.5, 3.4]);
     put(p, 2.75, 20, 1.6, [...drum(-0.4, 0, 0, 0x6d7276), ...drum(0.3, 0.25, 0, 0x23568c), tint(new THREE.CylinderGeometry(0.29, 0.29, 0.88, 14).rotateZ(Math.PI / 2).rotateY(0.6).translate(0.1, 0.29, 1), 0x6d7276)], [0.7, 0.7, 0.9]);
-    // Barrels that stand there once the friends have filled the depot
-    const s = spot(p, 3.4, 21, 3);
-    if (s) for (let i = 0; i < 12; i++) full.push(...drum((i % 4) * 0.66 - 1, ((i / 4) | 0) * 0.66 - 0.6, 0, i % 5 ? 0x23568c : 0xb8472b).map((g) => g.rotateY(s.yaw).translate(s.x, top(s.x, s.z), s.z)));
-  }
-  // --- village -------------------------------------------------------------------------------------------------------------------
-  {
-    const p = place('koy'), W = [0xe9e2d0, 0x8a6a4a, 0xd9cdb4, 0x7a5c40], R = [0x8c3b2a, 0x6a3a2c, 0x9a4a34];
+  },
+  /** Village */
+  koy: (p) => {
+    const W = S0.walls, R = S0.roofs;
     for (let i = 0; i < 8; i++) { const w = 5 + hash(i, 4) * 2, l = 6 + hash(i, 5) * 2.4, h = 2.7 + (i % 3 === 0 ? 2.3 : 0); put(p, i * 0.79 + 0.25, i & 1 ? 32 : 26, 5.4, hut(w, l, h, W[i & 3], R[i % 3]), [w / 2, l / 2, h + 2]); }
     put(p, 2.2, 15, 1.8, [tint(new THREE.CylinderGeometry(0.9, 1, 0.9, 16).translate(0, 0.45, 0), 0x8d8a82), box(0.14, 2.2, 0.14, -0.9, 0, 0, 0x5b4533), box(0.14, 2.2, 0.14, 0.9, 0, 0, 0x5b4533), box(2.4, 0.12, 1.3, 0, 2.2, 0, 0x6a3a2c)], [1, 1, 2.2]);
     for (let i = 0; i < 3; i++) put(p, 4.2 + i * 0.35, 20, 1.6, [tint(new THREE.ConeGeometry(1.3, 2.3, 12).translate(0, 1.15, 0), 0xc7a04b)], [1.1, 1.1, 2]);
-  }
-  // --- quarry --------------------------------------------------------------------------------------------------------------------
-  {
-    const p = place('ocak');
-    for (const [a, r] of [[0.2, 3.4], [0.65, 4.4], [1.2, 3]]) put(p, a, 26, r + 0.4, [tint(new THREE.ConeGeometry(r, r * 0.62, 18, 3).translate(0, r * 0.3 - 0.1, 0), 0x9a958a)], [r * 0.7, r * 0.7, r * 0.4]);
+  },
+  /** Quarry */
+  ocak: (p) => {
+    for (const [a, r] of [[0.2, 3.4], [0.65, 4.4], [1.2, 3]]) put(p, a, 26, r + 0.4, [tint(new THREE.ConeGeometry(r, r * 0.62, 18, 3).translate(0, r * 0.3 - 0.1, 0), (S0.stone[0] > S0.stone[2] * 1.4 ? 0xa8603e : 0x9a958a))], [r * 0.7, r * 0.7, r * 0.4]);
     for (let i = 0; i < 9; i++) { const r = 0.7 + hash(i, 7) * 1.1; put(p, i * 0.7, 29 + hash(i, 8) * 3, r, [stone(i + 20, r).rotateY(i).translate(0, r * 0.25, 0)], [Math.min(1.5, r * 0.9), Math.min(1.5, r * 0.9), r]); }
     // Excavator
     const Y = 0xd8a21c, dig: Geo[] = [box(0.55, 0.8, 3.6, -1.1, 0, 0, 0x202326), box(0.55, 0.8, 3.6, 1.1, 0, 0, 0x202326), box(2.6, 1.1, 2.9, 0, 0.85, -0.3, Y), box(1, 1.4, 1.3, -0.7, 1.9, 0.5, 0x2a3640), box(1.06, 0.08, 1.36, -0.7, 3.3, 0.5, Y), tint(new THREE.BoxGeometry(0.4, 0.5, 3.6).rotateX(-0.75).translate(0.45, 2.9, 2.2), Y), tint(new THREE.BoxGeometry(0.32, 0.4, 2.9).rotateX(0.95).translate(0.45, 2.7, 4.2), Y), box(0.9, 0.8, 0.8, 0.45, 0.8, 5.1, 0x3a3e42)];
     put(p, 2.6, 23, 4.6, dig, [1.5, 2.2, 3]);
     put(p, 4.6, 26, 4.6, hut(4.4, 5.4, 2.5, 0x8d9aa0, 0x4a5358), [2.2, 2.7, 4]);
-  }
-  // --- radio mast ----------------------------------------------------------------------------------------------------------------
-  let lampAt: THREE.Vector3 | null = null;
-  {
-    const p = place('kule'), H = 34, m: Geo[] = [], leg = (y: number) => 1.5 - (y / H) * 1.15;
+  },
+  /** Radio mast */
+  kule: (p) => {
+    const H = 34, m: Geo[] = [], leg = (y: number) => 1.5 - (y / H) * 1.15;
     for (let k = 0; k < 17; k++) {
       const y0 = k * 2, y1 = y0 + 2, a = leg(y0), b = leg(y1);
       for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
@@ -172,6 +187,63 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
     const s = put(p, 0.9, 17, 3, m, [1.7, 1.7, 34]);
     if (s) lampAt = new THREE.Vector3(s.x, s.y + H + 0.3, s.z);
     put(p, 1.7, 19, 4, hut(3.6, 4.4, 2.4, 0x8d9aa0, 0x4a5358), [1.8, 2.2, 4]);
+  },
+  /** Oasis: water, palms, tents of goat hair */
+  vaha: (p) => {
+    // Bronze green water in a ring of stones; it is part of the picture only
+    const s = spot(p, 0.6, 16, 7);
+    if (s) {
+      const y = top(s.x, s.z);
+      wood.push(tint(new THREE.CylinderGeometry(5.2, 5.2, 0.12, 30).translate(s.x, y + 0.06, s.z), 0x2f6a62));
+      for (let i = 0; i < 26; i++) wood.push(stone(i + 60, 0.4 + hash(i, 3) * 0.25).translate(s.x + Math.cos(i * 0.2417) * 5.3, y + 0.05, s.z + Math.sin(i * 0.2417) * 5.3));
+      solid(s.x, s.z, y, 0.6, 5.3);
+    }
+    for (let i = 0; i < 15; i++) {
+      const a = hash(i, 11) * 6.28, d = 13 + hash(i, 12) * 22, o = spot(p, a, d, 0.9);
+      if (!o) continue;
+      const g = palm(i + 40, 5 + hash(i, 13) * 4), y = top(o.x, o.z) - 0.15;
+      wood.push(g.trunk.translate(o.x, y, o.z));
+      cloths.push(g.leaves.translate(o.x, y, o.z));
+      solid(o.x, o.z, y, 5, 0.2);
+    }
+    for (const [a, w] of [[2.2, 6], [3.1, 5], [4.0, 5.5]]) put(p, a, 25, 4.4, nomadTent(w).map((g) => (g.index ? g.toNonIndexed() : g)), [w * 0.6, 2.1, 2], cloths);
+    put(p, 5.0, 30, 5.2, hut(6, 7, 3, S0.walls[0], S0.roofs[0]), [3, 3.5, 5]);
+    put(p, 5.7, 31, 4.6, hut(4.6, 5.4, 2.8, S0.walls[1], S0.roofs[1]), [2.3, 2.7, 4]);
+  },
+  /** Fishing village on the shore: small bright huts, boats on trestles, racks for fish */
+  balikci: (p) => {
+    [0xa83a2c, 0x2f6a86, 0xc79a34, 0x3f7a52, 0xa83a2c, 0x5a6d78].forEach((hex, i) => put(p, i * 0.95 + 0.2, i & 1 ? 27 : 22, 4.4, hut(4.2 + hash(i, 6), 5.4, 2.6, hex, S0.roofs[i % S0.roofs.length]), [2.3, 2.7, 4]));
+    for (const a of [0.7, 2.5]) {
+      const hull = new THREE.CylinderGeometry(0.95, 0.45, 5, 9, 6), P = hull.attributes.position;
+      for (let i = 0; i < P.count; i++) { const e = Math.abs(P.getY(i)) / 2.5; P.setX(i, P.getX(i) * (1 - 0.75 * e ** 2.4)); }
+      hull.computeVertexNormals();
+      put(p, a, 15, 2.8, [tint(hull.rotateX(Math.PI / 2).scale(1, 0.75, 1).translate(0, 1.15, 0), a < 1 ? 0x3a6f94 : 0xe6e0d0), box(1.9, 0.09, 5, 0, 1.55, 0, 0x7a6046), box(1.6, 0.5, 0.2, 0, 0, -1.4, 0x5b4533), box(1.6, 0.5, 0.2, 0, 0, 1.4, 0x5b4533)], [0.9, 2.4, 1.7]);
+    }
+    const rack: Geo[] = [];
+    for (const z of [-2.2, 0, 2.2]) for (const x of [-0.9, 0.9]) rack.push(tint(new THREE.CylinderGeometry(0.06, 0.07, 2.4, 6).translate(x, 1.1, z), WOOD[0]));
+    for (const x of [-0.9, 0, 0.9]) { rack.push(box(0.07, 0.07, 4.8, x, 2.2, 0, WOOD[1])); for (let i = 0; i < 13; i++) rack.push(box(0.05, 0.42, 0.13, x, 1.75, -2.2 + i * 0.36, i & 1 ? 0xb9a58c : 0x9d8b76)); }
+    put(p, 3.9, 17, 2.8, rack, [1.1, 2.5, 2.2]);
+  },
+  /** Research station: orange containers, a white dome and a dish */
+  istasyon: (p) => {
+    const can = (hex: number): Geo[] => { const o = [box(2.6, 2.6, 6.2, 0, 0.5, 0, hex), box(2.66, 0.18, 6.26, 0, 3.05, 0, S0.snow ? 0xe8eef4 : 0x4a5358), box(0.95, 2, 0.06, 0.5, 0.6, 3.12, 0xe6e0d0), box(0.06, 0.7, 1.4, 1.32, 1.6, -0.8, 0x22303a), box(0.06, 0.7, 1.4, -1.32, 1.6, 0.8, 0x22303a)]; for (const x of [-1, 1]) for (const z of [-2.6, 0, 2.6]) o.push(box(0.2, 0.6, 0.2, x, 0, z, 0x33383c)); return o; };
+    [0xc8541c, 0xb9bfc2, 0xc8541c, 0x2f5f86].forEach((hex, i) => put(p, [0.3, 1.1, 3.3, 4.2][i], 23, 4, can(hex), [1.4, 3.2, 3.2]));
+    put(p, 2.1, 24, 5, [tint(new THREE.SphereGeometry(4, 22, 10, 0, 6.3, 0, 1.62).translate(0, 0.2, 0), 0xe6eaec), tint(new THREE.TorusGeometry(4.02, 0.09, 6, 40).rotateX(Math.PI / 2).translate(0, 0.9, 0), 0xc8541c), box(1.4, 2.1, 1.2, 0, 0, 3.7, 0xc8541c)], [3.4, 3.4, 4]);
+    put(p, 5.3, 19, 2.6, [tint(new THREE.CylinderGeometry(0.2, 0.3, 3, 10).translate(0, 1.5, 0), 0x8d969d), tint(new THREE.SphereGeometry(2.1, 20, 8, 0, 6.3, 0, 0.95).rotateX(-0.9 + Math.PI).translate(0, 4.6, 0.6), 0xdfe4e6), tint(new THREE.CylinderGeometry(0.05, 0.05, 1.9, 6).rotateX(0.65).translate(0, 4.4, 1.2), 0x33383c)], [0.5, 0.5, 3]);
+  },
+  /** Huts of boards on a pasture, haystacks and a fence */
+  yayla: (p) => {
+    for (let i = 0; i < 6; i++) put(p, i * 1.02 + 0.3, i & 1 ? 29 : 23, 5, hut(5 + hash(i, 14) * 1.4, 6 + hash(i, 15), 2.5, [0x64492f, 0x5a4330, 0x74583c][i % 3], S0.roofs[i % S0.roofs.length]), [2.9, 3.4, 4]);
+    for (let i = 0; i < 4; i++) put(p, 2.9 + i * 0.3, 17, 1.6, [tint(new THREE.ConeGeometry(1.3, 2.4, 12).translate(0, 1.2, 0), 0xb59a4a), tint(new THREE.CylinderGeometry(0.05, 0.05, 3, 5).translate(0, 1.5, 0), 0x5b4533)], [1.1, 1.1, 2]);
+    for (let i = 0; i < 5; i++) { const o: Geo[] = []; for (const z of [-2, 0, 2]) o.push(box(0.12, 1.25, 0.12, 0, -0.1, z, 0x6b573f)); for (const h of [0.45, 0.85]) o.push(box(0.06, 0.1, 4.2, 0.07, h, 0, 0x7d6950)); put(p, 5.2 + i * 0.13, 34, 1.9, o.map((g) => g.rotateY(Math.PI / 2)), [2.1, 0.12, 1.2]); }
+  }
+  };
+  for (const p of net.places) {
+    LOOKS[p.look](p);
+    if (p.id !== net.projects.find((o) => o.id === 'depo')!.needs[0].to) continue;
+    // Goods that stand there once the friends have filled the depot
+    const s = spot(p, 3.4, 21, 3);
+    if (s) for (let i = 0; i < 12; i++) full.push(...drum((i % 4) * 0.66 - 1, ((i / 4) | 0) * 0.66 - 0.6, 0, i % 5 ? 0x23568c : 0xb8472b).map((g) => g.rotateY(s.yaw).translate(s.x, top(s.x, s.z), s.z)));
   }
   mesh(wood, paint, 'RegionPlaces');
   mesh(cloths, cloth, 'RegionCloth');
@@ -179,11 +251,11 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
   // --- signposts ------------------------------------------------------------------------------------------------------------------
   {
     const rows: Array<{ text: string; level: number; x: number; z: number; yaw: number }> = [];
-    for (const w of t.roads) for (const end of [0, 1]) {
+    for (const w of net.roads) for (const end of [0, 1]) {
       const s = end ? w.to - 30 : w.from + 30, side = end ? -1 : 1, p = t.pointAt(s, side * (t.widthAt(s) + 1.3)), km = (w.to - w.from) / 1000;
       const f = t.fix(p.x, p.z);
       if (f && f.d < f.hw + 0.6) continue;
-      rows.push({ text: `${PLACES.find((o) => o.id === (end ? w.a : w.b))!.name.toLocaleUpperCase('tr')}  ${km.toFixed(1)} km`, level: Math.max(...t.sections.filter((q) => q.from >= w.from - 1 && q.to <= w.to + 1).map((q) => q.level)), x: p.x, z: p.z, yaw: p.heading + (end ? 0 : Math.PI) });
+      rows.push({ text: `${net.places.find((o) => o.id === (end ? w.a : w.b))!.name.toLocaleUpperCase('tr')}  ${km.toFixed(1)} km`, level: Math.max(...net.sections.filter((q) => q.from >= w.from - 1 && q.to <= w.to + 1).map((q) => q.level)), x: p.x, z: p.z, yaw: p.heading + (end ? 0 : Math.PI) });
     }
     const c = document.createElement('canvas'), H = 64;
     c.width = 1024; c.height = H * rows.length;
@@ -217,10 +289,12 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
   // --- water and marker poles ----------------------------------------------------------------------------------------------------
   const near = new Nearby();
   group.add(near.host);
-  const w = layWater((x, y, z, m, end) => near.add(x, y, z, [0, end], [m, null], false), t.river, [], (x, z) => t.height(x, z), { x: 1e6, z: 1e6 });
-  geos.push(...w.geos);
-  mats.push(...w.mats);
-  if (pools.length) {
+  if (!S0.own.river) {
+    const w = layWater((x, y, z, m, end) => near.add(x, y, z, [0, end], [m, null], false), net.river, [], (x, z) => t.height(x, z), { x: 1e6, z: 1e6 });
+    geos.push(...w.geos);
+    mats.push(...w.mats);
+  }
+  if (pools.length && !S0.own.pools) {
     const g = mergeGeometries(pools.map((p) => new THREE.CircleGeometry(p.r * 1.35, 28).rotateX(-Math.PI / 2).scale(p.long, 1, 1).rotateY(-Math.atan2(p.tz, p.tx)).translate(p.x, p.level, p.z)), false)!, m = new THREE.Mesh(g, water);
     m.name = 'TrailWater';
     m.renderOrder = 5;
@@ -228,8 +302,10 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
     group.add(m);
   }
   const pole = mergeGeometries([0, 1, 2, 3].map((k) => tint(new THREE.CylinderGeometry(0.035, 0.035, 0.42, 6).translate(0, 0.21 + k * 0.42, 0), k & 1 ? 0xf2f2ee : 0xc8261d)), false)!, spots: THREE.Matrix4[] = [];
-  for (const r of t.roads) for (let s = r.from + 62, i = 0; s < r.to - 60; s += 38, i++) {
-    const p = t.pointAt(s, (i & 1 ? 1 : -1) * (t.widthAt(s) + 0.8)), f = t.fix(p.x, p.z), v = t.river.fix(p.x, p.z);
+  // At least one is always there: it tells where the camera is
+  if (S0.own.poles) spots.push(new THREE.Matrix4().makeScale(0, 0, 0));
+  else for (const r of net.roads) for (let s = r.from + 62, i = 0; s < r.to - 60; s += 38, i++) {
+    const p = t.pointAt(s, (i & 1 ? 1 : -1) * (t.widthAt(s) + 0.8)), f = t.fix(p.x, p.z), v = net.river.fix(p.x, p.z);
     if ((f && f.d < f.hw + 0.5) || (v && v.d < v.w + 1.5) || t.open(s)) continue;
     spots.push(new THREE.Matrix4().makeRotationY(i).setPosition(p.x, top(p.x, p.z) - 0.05, p.z));
   }
@@ -242,7 +318,7 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
   geos.push(pole);
 
   // --- the bridge ----------------------------------------------------------------------------------------------------------------
-  const B = t.bridge, along = (g: Geo): Geo => g.rotateY(B.heading).translate(B.x, B.y, B.z), bed = t.river.fix(B.x, B.z)!.level - 1.6 - B.y;
+  const B = net.bridge, along = (g: Geo): Geo => g.rotateY(B.heading).translate(B.x, B.y, B.z), bed = net.river.fix(B.x, B.z)!.level - 1.6 - B.y;
   const at = (u: number, v: number): [number, number] => [B.x + Math.sin(B.heading) * u + Math.cos(B.heading) * v, B.z + Math.cos(B.heading) * u - Math.sin(B.heading) * v];
   const abut: Geo[] = [], broken: Geo[] = [], whole: Geo[] = [], L = SPAN + 1.6;
   for (const e of [-1, 1]) {
@@ -274,7 +350,7 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
   const oldBridge = mesh(broken, paint, 'BridgeBroken'), newBridge = mesh(whole, paint, 'BridgeWhole');
 
   // --- the landslide -------------------------------------------------------------------------------------------------------------
-  const S = t.slide, rubble: Geo[] = [];
+  const S = net.slide, rubble: Geo[] = [];
   for (let i = 0; i < 17; i++) {
     const u = (hash(i, 90) - 0.5) * 13, v = (i / 16 - 0.5) * 30 + (hash(i, 91) - 0.5) * 2, r = 0.7 + hash(i, 92) ** 2 * 1.5, x = S.x + Math.sin(S.heading) * u + Math.cos(S.heading) * v, z = S.z + Math.cos(S.heading) * u - Math.sin(S.heading) * v, y = top(x, z);
     rubble.push(stone(i, r).rotateY(i * 1.7).translate(x, y + r * 0.2, z));
@@ -289,9 +365,16 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
     const p = t.pointAt(s, -(t.widthAt(s) + 2.6)), y = top(p.x, p.z);
     for (let i = 0; i < count; i++) piles.push({ slot, n: i + 1, m: mesh(make(i).map((g) => g.rotateY(p.heading).translate(p.x, y, p.z)), paint, 'Delivered') });
   };
-  pile('b0', 4, B.s - WORK_AT + 6, (i) => [0, 1, 2].map((k) => tint(new THREE.CylinderGeometry(0.2, 0.22, 4, 9).rotateX(Math.PI / 2).translate((k - 1) * 0.45, 0.2 + i * 0.38, 0), WOOD[(i + k) % 3])));
-  pile('b1', 2, B.s + WORK_AT - 6, (i) => [box(1.3, 0.5, 1.8, 0, i * 0.52, 0, i ? 0xb9b3a6 : 0xa8a294)]);
-  pile('b2', 3, S.s + WORK_AT - 6, (i) => [0, 1].flatMap((k) => drum(k * 0.65 - 0.3, i * 0.66 - 0.6, 0, i % 2 ? 0xb8472b : 0x23568c)));
+  const heapOf: Partial<Record<CargoId, (i: number) => Geo[]>> = {
+    logs: (i) => [0, 1, 2].map((k) => tint(new THREE.CylinderGeometry(0.2, 0.22, 4, 9).rotateX(Math.PI / 2).translate((k - 1) * 0.45, 0.2 + i * 0.38, 0), WOOD[(i + k) % 3])),
+    sand: (i) => [box(1.3, 0.5, 1.8, 0, i * 0.52, 0, i ? 0xb9b3a6 : 0xa8a294)],
+    barrels: (i) => [0, 1].flatMap((k) => drum(k * 0.65 - 0.3, i * 0.66 - 0.6, 0, i % 2 ? 0xb8472b : 0x23568c)),
+    crates: (i) => [box(1.1, 0.7, 1.1, i & 1 ? 0.15 : 0, i * 0.7, 0, i & 1 ? 0x8a6a44 : 0x9a7a50)]
+  };
+  for (const n of net.projects.flatMap((p) => p.needs)) {
+    const at = { 'kopru-a': B.s - WORK_AT + 6, 'kopru-b': B.s + WORK_AT - 6, 'heyelan-a': S.s - WORK_AT + 6, 'heyelan-b': S.s + WORK_AT - 6 }[n.to], make = heapOf[n.cargo];
+    if (at !== undefined && make) pile(n.slot, n.count, at, make);
+  }
   const stock = full.length ? mesh(full, paint, 'DepotStock') : null;
   const glow = new THREE.MeshBasicMaterial({ color: 0xff3a24 }), ball = new THREE.SphereGeometry(0.28, 10, 8), lamp = new THREE.Mesh(ball, glow);
   mats.push(glow);
@@ -305,7 +388,7 @@ export function dressRegion(t: ForestRegion, pools: Pool[], group: THREE.Group, 
     slide.visible = !s.heyelan;
     lamp.visible = s.kule && lampAt !== null;
     if (stock) stock.visible = s.depo;
-    for (const p of piles) p.m.visible = (built[p.slot] ?? 0) >= p.n && !(p.slot === 'b2' ? s.heyelan : s.kopru);
+    for (const p of piles) p.m.visible = (built[p.slot] ?? 0) >= p.n && !(net.projects.find((q) => q.needs.some((n) => n.slot === p.slot))!.id === 'heyelan' ? s.heyelan : s.kopru);
     for (const r of rails) { const i = all.indexOf(r); if (s.kopru && i < 0) all.push(r); else if (!s.kopru && i >= 0) all.splice(i, 1); }
   };
   return { geos, mats, textures, show, all, barrier, boulders };

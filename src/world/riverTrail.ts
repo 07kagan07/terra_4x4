@@ -5,7 +5,8 @@ import type { MapId } from './worldTypes';
 import { PLAN, SPEC, forgetValley, valley, type Kind } from './riverPlan';
 import { BASIN, FALL, Stream, bedAt, type StreamFix, type Valley } from './riverValley';
 import { dressValley } from './riverProps';
-import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type TrailFix, type TrailSection } from './trailCourse';
+import type { RegionNet } from './regionNet';
+import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type CourseSpec, type Laid, type Station, type TrailFix, type TrailSection } from './trailCourse';
 
 /**
  * The rainy valley: up along a river, through it and in it to a waterfall, over a highland pasture and back down past
@@ -23,9 +24,27 @@ export interface Leafy { x: number; z: number; yaw: number; size: number; kind: 
 /** Half the distance between the two wheel tracks and half the width of a beam */
 export const TRACK = 0.8, BEAM = 0.52;
 
+/** What differs between the maps made of this valley */
+export interface RiverPlan {
+  course: CourseSpec<Kind> | Laid<Kind>;
+  valley: () => Valley;
+  /** Northern edge of the fine heights */
+  z0: number;
+  /** Radius of level ground around a place of the way, 0 = the usual */
+  flat: (p: Station, kind: Kind, length: number) => number;
+  /** Stretches with a landscape of their own, by number; the tea gardens reach from one to another */
+  marks: { tea: [number, number]; logging: number; shelf: number; scar: number | null };
+  /** Middle of the highland pasture */
+  pasture: [number, number];
+}
+const RAINY: RiverPlan = {
+  course: SPEC, valley: () => { const v = valley(); forgetValley(); return v; }, z0: -4350, marks: { tea: [24, 25], logging: 20, shelf: 13, scar: 21 }, pasture: [1560, -2520],
+  flat: (p, k, length) => (p.s < 90 || p.s > length - 60 ? 70 : k === 'bog' ? 46 : k === 'meadow' ? 26 : k === 'side' ? 20 : 0)
+};
+
 export class RiverTrail extends TrailCourse<Kind> {
   readonly mapId: MapId = 'nehir_parkuru';
-  readonly title = 'Yağmur Vadisi';
+  readonly title: string = 'Yağmur Vadisi';
   readonly dem: KonyaaltiMapJson['dem'];
   readonly pines = 21000;
   readonly snowLine = 0;
@@ -44,18 +63,25 @@ export class RiverTrail extends TrailCourse<Kind> {
   /** Rough distance to the way */
   private readonly reach: Heights;
 
-  constructor() {
-    super(SPEC);
-    this.valley = valley();
-    forgetValley();
+  private readonly z0: number;
+  readonly marks: RiverPlan['marks'];
+  private readonly green: [number, number];
+
+  constructor(plan = RAINY, net: RegionNet<Kind> | null = null) {
+    super(plan.course, net);
+    this.valley = plan.valley();
+    this.z0 = plan.z0;
+    this.marks = plan.marks;
+    this.green = plan.pasture;
     const { land } = this.valley, { st, length } = this;
     this.layBrooks();
-    this.fitHeights();
+    // The roads of a region have their heights already
+    if (!net) this.fitHeights();
     this.outer = new Heights(-8000, -9300, 64, 251, land);
     const some = st.filter((_, i) => i % 40 === 0);
     this.reach = new Heights(-8000, -9300, 200, 81, (x, z) => { let d = 1e12; for (const p of some) d = Math.min(d, (p.x - x) ** 2 + (p.z - z) ** 2); return Math.sqrt(d); });
     // Fine heights around the course; the hillside leans gently towards it.
-    const n = 470, cell = 12, x0 = -2500, z0 = -4350, near = new Float32Array(n * n).fill(1e9), who = new Int32Array(n * n);
+    const n = 470, cell = 12, x0 = -2500, z0 = plan.z0, near = new Float32Array(n * n).fill(1e9), who = new Int32Array(n * n);
     for (const [si, p] of st.entries()) {
       const R = 9, ci = Math.round((p.x - x0) / cell), cj = Math.round((p.z - z0) / cell);
       for (let j = Math.max(0, cj - R); j <= Math.min(n - 1, cj + R); j++) for (let i = Math.max(0, ci - R); i <= Math.min(n - 1, ci + R); i++) {
@@ -63,14 +89,13 @@ export class RiverTrail extends TrailCourse<Kind> {
         if (d < near[o]) { near[o] = d; who[o] = si; }
       }
     }
-    const wideOf = (s: number): number => { const k = this.sectionAt(s).kind; return s < 90 || s > length - 60 ? 70 : k === 'bog' ? 46 : k === 'meadow' ? 26 : k === 'side' ? 20 : 0; };
     this.inner = new Heights(x0, z0, cell, n, (x, z) => {
       const o = Math.round((z - z0) / cell) * n + Math.round((x - x0) / cell), h = land(x, z);
       if (near[o] > 108) return h;
       // In and beside the river the bed decides, see height().
       const p = st[who[o]], w = this.valley.river.fix(p.x, p.z), lat = clamp((z - p.z) * p.tx - (x - p.x) * p.tz, -30, 30);
-      if (w && w.d < w.w + 5) return h;
-      const own = p.y + p.cb * (lat + 0.35 * Math.sign(lat) * Math.max(0, Math.abs(lat) - p.hw - 2)), diff = Math.abs(h - own), flat = Math.max(p.hw + 7, wideOf(p.s));
+      if (!net && w && w.d < w.w + 5) return h;
+      const own = p.y + p.cb * (lat + 0.35 * Math.sign(lat) * Math.max(0, Math.abs(lat) - p.hw - 2)), diff = Math.abs(h - own), flat = Math.max(p.hw + 7, plan.flat(p, this.sectionAt(p.s).kind, length));
       return own + (h - own) * smooth(flat, Math.min(107, flat + 14 + diff * 2.2), near[o]);
     });
     this.dem = { minX: -8000, maxX: 8000, minZ: -9300, maxZ: 6700, nx: 251, nz: 251, heights: Array.from(this.outer.v) };
@@ -98,6 +123,7 @@ export class RiverTrail extends TrailCourse<Kind> {
   }
 
   private layBrooks(): void {
+    if (this.net) { this.layLip(); return; }
     const { river, pool } = this.valley, mid = (i: number, f: number) => this.pointAt(this.sections[i].from + (this.sections[i].to - this.sections[i].from) * f);
     const by = (k: Kind, n: number) => this.sections.map((q, i) => i).filter((i) => this.sections[i].kind === k)[n];
     const across = (i: number, f: number, e: number, r: number): Array<[number, number]> => { const p = mid(i, f), tx = Math.sin(p.heading), tz = Math.cos(p.heading); return [-r, -r * 0.35, r * 0.35, r].map((v) => [p.x - tz * v * e, p.z + tx * v * e]); };
@@ -113,8 +139,12 @@ export class RiverTrail extends TrailCourse<Kind> {
       const p = mid(g, f), tx = Math.sin(p.heading), tz = Math.cos(p.heading), { land } = this.valley, down = land(p.x - tz * 40, p.z + tx * 40) < land(p.x + tz * 40, p.z - tx * 40) ? 1 : -1;
       this.stream(across(g, f, down, 62), 0.8, (s, whole) => 2.0 * smooth(0, 34, s) * (1 - smooth(whole - 34, whole, s)) - 0.05);
     }
-    // Above the waterfall
-    const ux = -pool.tx, uz = -pool.tz, at = (r: number, o: number): [number, number] => [pool.x + ux * r - uz * o, pool.z + uz * r + ux * o];
+    this.layLip();
+  }
+
+  /** The stream above the waterfall */
+  private layLip(): void {
+    const { pool } = this.valley, ux = -pool.tx, uz = -pool.tz, at = (r: number, o: number): [number, number] => [pool.x + ux * r - uz * o, pool.z + uz * r + ux * o];
     const up = this.stream([at(460, 60), at(330, -30), at(210, 24), at(110, -8), at(BASIN + 14, 0), at(BASIN + 1.5, 0)], 3.2, () => 1.2);
     // Its last metres lie exactly on the lip.
     const lip = pool.level + FALL;
@@ -169,7 +199,7 @@ export class RiverTrail extends TrailCourse<Kind> {
 
   /** Hill with the river, the brooks and the waterfall cut into it */
   height(x: number, z: number): number {
-    const e = Math.min(x + 2380, 3020 - x, z + 4230, 1170 - z);
+    const e = Math.min(x + 2380, 3020 - x, z - this.z0 - 120, this.z0 + 5520 - z);
     let h = this.outer.at(x, z);
     if (e > 0) h += (this.inner.at(x, z) - h) * smooth(0, 200, e);
     return this.carve(x, z, this.terraced(x, z, h));
@@ -179,7 +209,8 @@ export class RiverTrail extends TrailCourse<Kind> {
   private carve(x: number, z: number, h: number, onWay = false): number {
     const { river, pool } = this.valley, dx = x - pool.x, dz = z - pool.z, r = dx * dx + dz * dz;
     if (r < 130 * 130 && !onWay) h = this.cliff(x, z, Math.sqrt(r), h);
-    const f = river.fix(x, z);
+    // In a region the net cuts the bed of the river
+    const f = this.net ? null : river.fix(x, z);
     if (f && f.d < f.w + 18) { const b = bedAt(f, x, z); h = b + (h - b) * smooth(f.w + 6, f.w + 18, f.d); }
     for (const b of this.brooks) {
       const g = b.fix(x, z);
@@ -216,7 +247,7 @@ export class RiverTrail extends TrailCourse<Kind> {
   /** 1 in the tea gardens, 0 outside and on the way itself */
   teaAt(x: number, z: number): number {
     if (!this.teaBox) {
-      const a = this.sections[24].from + 20, b = this.sections[25].to - 60;
+      const a = this.sections[this.marks.tea[0]].from + 20, b = this.sections[this.marks.tea[1]].to - 60;
       let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
       for (const p of this.st) if (p.s >= a && p.s <= b) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
       this.teaBox = [x0 - 70, x1 + 70, z0 - 70, z1 + 70, a, b];
@@ -239,14 +270,15 @@ export class RiverTrail extends TrailCourse<Kind> {
 
   /** Open pasture around the huts */
   pasture(x: number, z: number): number {
-    const d = Math.hypot((x - 1560) / 1.0, (z + 2520) / 1.25);
+    const d = Math.hypot((x - this.green[0]) / 1.0, (z - this.green[1]) / 1.25);
     return 1 - smooth(330, 430, d + (valueNoise(x * 0.012, z * 0.012) - 0.5) * 160);
   }
 
   private readonly slip: number[] = [];
   /** The scar of the landslide: 1 where the grass is gone, 0 outside */
   scar(x: number, z: number): number {
-    if (!this.slip.length) { const q = this.sections[21], len = q.to - q.from; for (let s = q.from + len * 0.14; s < q.from + len * 0.88; s += 9) { const p = this.pointAt(s); this.slip.push(p.x, p.z); } }
+    if (this.marks.scar === null) return 0;
+    if (!this.slip.length) { const q = this.sections[this.marks.scar], len = q.to - q.from; for (let s = q.from + len * 0.14; s < q.from + len * 0.88; s += 9) { const p = this.pointAt(s); this.slip.push(p.x, p.z); } }
     let d = 1e9;
     for (let i = 0; i < this.slip.length; i += 2) d = Math.min(d, (this.slip[i] - x) ** 2 + (this.slip[i + 1] - z) ** 2);
     return 1 - smooth(27, 47, Math.sqrt(d) + (valueNoise(x * 0.05, z * 0.05) - 0.5) * 34);
@@ -255,7 +287,7 @@ export class RiverTrail extends TrailCourse<Kind> {
   private site: { x: number; z: number } | null = null;
   /** The felled area around the logging site */
   felled(x: number, z: number): number {
-    const p = this.site ??= this.pointAt((this.sections[20].from + this.sections[20].to) / 2);
+    const p = this.site ??= this.pointAt((this.sections[this.marks.logging].from + this.sections[this.marks.logging].to) / 2);
     return 1 - smooth(130, 165, Math.hypot(x - p.x, z - p.z) + (valueNoise(x * 0.02, z * 0.02) - 0.5) * 60);
   }
 
@@ -283,7 +315,7 @@ export class RiverTrail extends TrailCourse<Kind> {
   clear(x: number, z: number, r: number, water = 2.5): boolean {
     const f = this.fix(x, z);
     if (f && f.d < f.hw + r) return false;
-    if (this.campGap(x, z) < r - 1) return false;
+    if (this.campGap(x, z) < r - 1 || (this.net && !this.net.free(x, z))) return false;
     const w = this.valley.river.fix(x, z);
     if (w && w.d < w.w + water) return false;
     const p = this.valley.pool;
@@ -296,6 +328,7 @@ export class RiverTrail extends TrailCourse<Kind> {
     let i = 0, anchor = 0;
     for (let s = 34; s < this.length - 30; s += 4.6) for (const side of [-1, 1]) {
       i++;
+      if (this.gap(s)) continue;
       const k = this.sectionAt(s), open = k.kind === 'meadow' || k.kind === 'bog' ? 0.93 : k.kind === 'machine' ? 0.86 : k.kind === 'terrace' || k.kind === 'slide' || (k.kind === 'flow' && k.name === 'Çay Bahçesi') ? 0.9 : k.kind === 'hills' ? 0.6 : k.kind === 'fern' ? 0.12 : 0.24;
       if (hash(i, 1) < open) continue;
       const along = s + hash(i, 2) * 4, lat = side * (this.widthAt(along) + 2.3 + hash(i, 3) ** 1.6 * 14), p = this.pointAt(along, lat);
@@ -316,6 +349,7 @@ export class RiverTrail extends TrailCourse<Kind> {
     // A second row of broad-leaved trees further back, so the spruce forest is not all there is
     for (let s = 30; s < this.length - 20; s += 7) for (const side of [-1, 1]) {
       i++;
+      if (this.gap(s)) continue;
       const lat = side * (14 + hash(i, 3) * 34), p = this.pointAt(s + hash(i, 2) * 6, lat), f = this.fix(p.x, p.z);
       if ((f && f.d < 13) || hash(i, 1) > this.cover(p.x, p.z) * 0.9 || !this.clear(p.x, p.z, 3) || this.scar(p.x, p.z) > 0.3) continue;
       const size = 0.85 + hash(i, 6) * 0.6, h = this.height(p.x, p.z);
@@ -340,7 +374,7 @@ export class RiverTrail extends TrailCourse<Kind> {
     b.grass = 0.62 + patch * 0.35; b.litter = 0.26 * (1 - patch); b.dirt = 0.05; b.rock = rocky * 1.1; b.sand = b.snow = 0;
     const bog = smooth(0.68, 0.80, valueNoise(x * 0.034 + 41.7, z * 0.034 - 13.2)) * (1 - smooth(0.12, 0.24, slope));
     b.mud = bog * 1.1; b.wet = 0.12 + bog * 0.7;
-    const past = y > 640 ? this.pasture(x, z) : 0;
+    const past = y > 640 || this.net ? this.pasture(x, z) : 0;
     if (past > 0) { b.litter *= 1 - past; b.mud *= 1 - past; b.wet *= 1 - past * 0.7; b.grass += past * 0.3; }
     // Slopes nobody gets to are drawn without trees, so they take the dark tone of a wood seen from above.
     if (y > 560) { const k = smooth(1100, 1700, this.reach.at(x, z)) * (1 - rocky); b.grass += (0.8 - b.grass) * k; b.litter += (0.3 - b.litter) * k; b.dirt *= 1 - k; b.mud *= 1 - k; b.wet += (1 - b.wet) * k; }
@@ -425,7 +459,7 @@ export class RiverTrail extends TrailCourse<Kind> {
 
   /** The way is worn down by wheels, and the digger that cut it left the soil in a bank along both sides. */
   private edge(q: TrailSection<Kind>, f: TrailFix, x: number, z: number): number {
-    let on = smooth(50, 80, f.s) * (1 - smooth(this.length - 80, this.length - 50, f.s));
+    let on = this.rim(f.s);
     for (const b of this.bridges) on *= smooth(b.half - 1, b.half + 5, Math.abs(f.s - b.s));
     if (q.kind === 'bog') on *= 1 - this.strength(q, f, 9);
     if (q.kind === 'shelf') on *= 1 - this.strength(q, f, 9) * 0.6;
@@ -475,7 +509,7 @@ export class RiverTrail extends TrailCourse<Kind> {
   /** 1 or -1: the side of the way that lies lower */
   get shelfSide(): number {
     if (!this.shelfDown) {
-      const q = this.sections[13], { land } = this.valley;
+      const q = this.sections[this.marks.shelf], { land } = this.valley;
       let d = 0;
       for (let s = q.from; s < q.to; s += 10) { const a = this.pointAt(s, 14), b = this.pointAt(s, -14); d += land(b.x, b.z) - land(a.x, a.z); }
       this.shelfDown = d >= 0 ? 1 : -1;

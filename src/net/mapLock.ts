@@ -1,7 +1,7 @@
 import type { MapId } from '../world/worldTypes';
 
 /** Same list as in server/mapLock.mjs, which has the last word */
-const LOCKED: readonly MapId[] = ['kanyon_parkuru', 'buzul_parkuru', 'nehir_parkuru'];
+const LOCKED: readonly MapId[] = ['kanyon_parkuru', 'buzul_parkuru', 'nehir_parkuru', 'kanyon_bolgesi', 'buzul_bolgesi', 'nehir_bolgesi'];
 const STORE = 'terra_map_code';
 
 /** Asks for the code of the maps that are not open to everybody yet. The server checks it; it is never part of the game's files. */
