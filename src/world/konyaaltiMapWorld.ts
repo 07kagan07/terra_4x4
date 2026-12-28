@@ -210,6 +210,12 @@ export interface WorldTheme {
   readonly winchAnchors: WinchAnchor[];
   readonly obstacles: Obstacle[];
   readonly edgeTrees: Array<[number, number, number, number]>;
+  /** Own ground colours, see GroundMaterialOptions.look */
+  readonly look?: string;
+  /** Width (m) over which the ground beside the way runs up to it; missing = wider with the difference in height */
+  readonly shoulder?: number;
+  /** Other plants in place of the pines */
+  plants?(tex: GameTextures['foliage']): PineAssets;
   height(x: number, z: number): number;
   biome(x: number, z: number, y: number, slope: number, b: Biome): void;
   shape(x: number, z: number, out: NearBase): void;
@@ -638,11 +644,12 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.mid = new MidGround(this.near.describeMid, this.near.uniforms.uNRect);
     // Chunks and dirt tracks are replaced by the ring wherever that lies
     const cut = { ...this.near.uniforms, uNRect: { value: this.mid.rect } };
-    const midMat = createGroundMaterial('mid', tex.ground, { mid: this.mid.uniforms });
+    const look = theme?.look;
+    const midMat = createGroundMaterial('mid', tex.ground, { mid: this.mid.uniforms, look });
     this.mid.material = midMat;
-    const nearMat = createGroundMaterial('near', tex.ground, { near: this.near.uniforms });
+    const nearMat = createGroundMaterial('near', tex.ground, { near: this.near.uniforms, look });
     this.near.material = nearMat;
-    this.terrainMat = createGroundMaterial('chunk', tex.ground, { near: cut });
+    this.terrainMat = createGroundMaterial('chunk', tex.ground, { near: cut, look });
     this.grass = createGrassField(tex.foliage, this.near.uniforms, GRASS_TUFTS);
     this.near.mesh.add(this.grass);
     this.grassFar = createGrassField(tex.foliage, this.mid.uniforms, GRASS_FAR_TUFTS, { cell: MG_CELL, size: 136, n: MG_N });
@@ -661,7 +668,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       primary: makeRoadMat(-6),
       oneway: makeRoadMat(-4),
       village: makeRoadMat(-3, true),
-      dirt: createGroundMaterial('chunk', tex.ground, { near: cut, farCut: this.backdropCut })
+      dirt: createGroundMaterial('chunk', tex.ground, { near: cut, farCut: this.backdropCut, look })
     };
 
     this.ownedMats.push(this.roadMats.dirt);
@@ -687,7 +694,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     const houseGeo = buildVillageHouseGeo();
     const ghGeo = buildGreenhouseGeo();
     const palmGeo = buildPalmTreeGeo(), palmFar = buildPalmTreeGeo(true);
-    this.pine = createPineAssets(renderer, tex.foliage, theme !== null, theme?.snowLine);
+    this.pine = theme?.plants?.(tex.foliage) ?? createPineAssets(renderer, tex.foliage, theme !== null, theme?.snowLine);
     const cragGeo = buildCragGeo();
     const guardGeo = buildGuardrailGeo();
     this.ownedGeos.push(aptGeo, houseGeo, ghGeo, palmGeo, palmFar, this.pine.trunk, this.pine.canopy, this.pine.far, cragGeo, guardGeo);
@@ -698,7 +705,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     houseMat.customProgramCacheKey = () => 'village-house';
     const ghMat = new THREE.MeshStandardMaterial({ color: 0xe6ebee, roughness: 0.36, metalness: 0.08 });
     const foliageMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide });
-    const cragMat = createGroundMaterial('rock', tex.ground);
+    const cragMat = createGroundMaterial('rock', tex.ground, { look });
     const guardMat = new THREE.MeshStandardMaterial({ color: 0x9aa4af, metalness: 0.72, roughness: 0.38 });
     this.ownedMats.push(aptMat, houseMat, ghMat, foliageMat, cragMat, guardMat, this.pine.trunkMat, this.pine.canopyMat, this.pine.farMat);
     for (const m of [aptMat, houseMat, ghMat, foliageMat, guardMat]) weatherSurface(m);
@@ -1675,7 +1682,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       const py = s.ay + (s.by - s.ay) * t + bank;
       const elevDiff = Math.abs(py - demY);
       // Cuttings and embankments get wider with their height instead of ending in a cliff at the kerb.
-      const rShoulder = clamp(elevDiff * 1.35, Math.min(8.5, 1.65 * s.halfWidth), 13.5);
+      const rShoulder = this.theme?.shoulder ?? clamp(elevDiff * 1.35, Math.min(8.5, 1.65 * s.halfWidth), 13.5);
       if (d > s.halfWidth + rShoulder + 4.0) continue;
 
       // Elevation-aware gating prevents stacked switchbacks from hijacking each other
@@ -2050,7 +2057,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     geo.computeVertexNormals();
 
     // Cut out where every streamed chunk is present, so coarse triangles never slice through the real ground.
-    const mat = createGroundMaterial('chunk', ground, { near: { ...this.near.uniforms, uNRect: { value: this.backdropCut } } });
+    const mat = createGroundMaterial('chunk', ground, { near: { ...this.near.uniforms, uNRect: { value: this.backdropCut } }, look: this.theme?.look });
     const backdrop = new THREE.Mesh(geo, mat);
     backdrop.name = 'DistantBackdrop';
     backdrop.renderOrder = 4;
@@ -2570,7 +2577,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       const wx = x0 + r(1.37) * TERRAIN_CHUNK_SIZE, wz = z0 + r(4.91) * TERRAIN_CHUNK_SIZE;
       const s = this.evalHeightAndSurface(wx, wz);
       const h = s.height, roadGap = s.roadDist - s.roadHw;
-      if (h < 2.4 || roadGap < 3.8) continue;
+      if (h < 2.4 || roadGap < 3.8 || (this.theme && this.theme.cover(wx, wz, h) < 0)) continue;
       if (this.plan && this.plan.urban(wx, wz) > 0.25) {
         if (this.streetGap(wx, wz) < 4 || this.plan.houseGap(wx, wz) < 2.4 || this.plan.areaAt(wx, wz)) continue;
       } else if (this.plan && this.plan.houseGap(wx, wz) < 2) continue;
