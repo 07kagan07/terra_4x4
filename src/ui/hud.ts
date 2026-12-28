@@ -1,4 +1,4 @@
-import { TRAIL_SPAWNS } from '../world/forestTrail';
+import { COURSES } from '../world/courses';
 import { VehicleHookEnd, VehiclePhysics, VehicleWinchMode } from '../physics/vehiclePhysics';
 import { DriveMode, VehicleId, VEHICLE_SPECS } from '../vehicles/specs';
 import { SOIL_PROFILES, type SurfaceType } from '../physics/terramechanics';
@@ -88,7 +88,7 @@ const HUD_LEVELS: HudLevel[] = ['full', 'min', 'off'];
 const HUD_LABELS: Record<HudLevel, string> = { full: 'tam', min: 'sade', off: 'gizli' };
 const HUD_KEY = 'terra_hud_v1';
 
-const SPAWNS: Record<MapId, Array<[string, string]>> = {
+const SPAWNS: Partial<Record<MapId, Array<[string, string]>>> = {
   konyaalti_feslikan: [
     ['konyaalti', '🏖️ Konyaaltı Atatürk Blv'],
     ['bogacay', '🌉 Boğaçay Köprüsü / Hurma'],
@@ -98,7 +98,6 @@ const SPAWNS: Record<MapId, Array<[string, string]>> = {
     ['orman_gecidi', '🌲 Karçukuru / Sedir Geçidi'],
     ['feslikan', '⛰️ Feslikan Yaylası']
   ],
-  orman_parkuru: TRAIL_SPAWNS,
   proving_ground: [
     ['bog', '🌊 Çok Cıvık Bataklık'],
     ['mud', '🟤 Yapışkan Çamur'],
@@ -112,6 +111,7 @@ const SPAWNS: Record<MapId, Array<[string, string]>> = {
     ['pad', '📐 Düz Zemin & PSI']
   ]
 };
+const spawnsOf = (map: MapId): Array<[string, string]> => COURSES[map]?.spawns ?? SPAWNS[map] ?? [];
 
 export class OffroadHud {
   private hudLevel: { out: HudLevel; cab: HudLevel } = { out: 'full', cab: 'min' };
@@ -558,12 +558,12 @@ export class OffroadHud {
   }
 
   private renderSpawnOptionsForMap(mapId: MapId): void {
-    const items = SPAWNS[mapId];
+    const items = spawnsOf(mapId);
 
     this.selectedSpawn = items[0][0];
     if (this.elSpawnPickLabel) {
       this.elSpawnPickLabel.textContent =
-        mapId === 'orman_parkuru' ? 'Başlangıç (🟢 kolay → 🔴 çok zor)' : mapId === 'proving_ground' ? 'Test istasyonu' : 'Başlangıç';
+        COURSES[mapId] ? 'Başlangıç (🟢 kolay → 🔴 çok zor)' : mapId === 'proving_ground' ? 'Test istasyonu' : 'Başlangıç';
     }
 
     this.elSpawnSelect?.replaceChildren(...items.map(([id, label]) => new Option(label, id)));
@@ -572,7 +572,7 @@ export class OffroadHud {
   }
 
   syncTeleportDropdown(mapId: MapId, items?: Array<[string, string]>, activeId?: string): void {
-    const list = items ?? SPAWNS[mapId];
+    const list = items ?? spawnsOf(mapId);
 
     if (this.elSelectTeleport) {
       this.elSelectTeleport.textContent = '';

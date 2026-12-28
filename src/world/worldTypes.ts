@@ -2,7 +2,7 @@ import type * as THREE from 'three';
 import type { HeightQueryWorld } from '../physics/tireContactTypes';
 import type { WinchAnchor, ProvingGroundSpawn } from './testBenchTerrain';
 
-export type MapId = 'proving_ground' | 'konyaalti_feslikan' | 'orman_parkuru';
+export type MapId = 'proving_ground' | 'konyaalti_feslikan' | 'orman_parkuru' | 'kanyon_parkuru' | 'buzul_parkuru' | 'nehir_parkuru';
 
 export interface WorldBounds {
   minX: number;

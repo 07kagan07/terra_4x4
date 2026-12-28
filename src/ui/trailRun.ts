@@ -1,4 +1,4 @@
-import type { ForestTrail, TrailSection } from '../world/forestTrail';
+import type { TrailCourse, TrailSection } from '../world/trailCourse';
 
 export interface TrailRival { name: string; color: string; s: number; time: number; done: boolean }
 type Phase = 'free' | 'ready' | 'run' | 'done';
@@ -20,7 +20,7 @@ export class TrailRun {
   private readonly root: HTMLDivElement;
   private readonly el: Record<'name' | 'level' | 'tip' | 'time' | 'best' | 'bar' | 'rivals', HTMLElement>;
 
-  constructor(readonly trail: ForestTrail, private readonly say: (msg: string, level: 'warn' | 'danger' | 'success', ms: number) => void) {
+  constructor(readonly trail: TrailCourse, private readonly say: (msg: string, level: 'warn' | 'danger' | 'success', ms: number) => void) {
     this.gates = [...trail.sections.slice(1).map((q) => q.from), trail.length - 12];
     this.root = document.createElement('div');
     this.root.className = 'trail-panel hidden';
@@ -32,6 +32,8 @@ export class TrailRun {
 
   show(on: boolean): void { this.root.classList.toggle('hidden', !on); }
 
+  dispose(): void { this.root.remove(); }
+
   /** Called when the truck was put somewhere: only the start line begins a timed run. */
   placed(spawnId: string): void {
     this.phase = spawnId === 'kamp' ? 'ready' : 'free';
@@ -41,7 +43,7 @@ export class TrailRun {
     this.missed = 0;
   }
 
-  private key(vehicle: string): string { return `offroad.trail.v2.${vehicle}`; }
+  private key(vehicle: string): string { return this.trail.mapId === 'orman_parkuru' ? `offroad.trail.v2.${vehicle}` : `offroad.trail.${this.trail.mapId}.v1.${vehicle}`; }
   private best(vehicle: string): { total: number; splits: number[] } | null {
     try { const b = JSON.parse(localStorage.getItem(this.key(vehicle)) ?? 'null'); return b && Number.isFinite(b.total) && Array.isArray(b.splits) ? b : null; } catch { return null; }
   }

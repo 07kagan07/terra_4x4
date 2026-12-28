@@ -90,7 +90,7 @@ function sendJson(ws, payload) {
   }
 }
 
-const MAPS = ['proving_ground', 'konyaalti_feslikan', 'orman_parkuru'];
+const MAPS = ['proving_ground', 'konyaalti_feslikan', 'orman_parkuru', 'kanyon_parkuru', 'buzul_parkuru', 'nehir_parkuru'];
 function sanitizeMap(map) {
   return MAPS.includes(map) ? map : null;
 }

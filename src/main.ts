@@ -9,7 +9,7 @@ import {
 } from './world/testBenchTerrain';
 import { KonyaaltiFeslikanWorld, KonyaaltiMapJson } from './world/konyaaltiMapWorld';
 import type { CityJson } from './world/cityPlan';
-import { ForestTrail } from './world/forestTrail';
+import { COURSES } from './world/courses';
 import { TrailRun } from './ui/trailRun';
 import { viewTarget } from './render/foliage';
 import type { GameWorld, MapId } from './world/worldTypes';
@@ -807,7 +807,7 @@ class OffroadProvingGroundApp {
     if (this.activeMapId === 'konyaalti_feslikan') {
       return spawnId === 'caglarca' || spawnId === 'orman_gecidi' ? '4H' : this.physics.spec.defaultMode;
     }
-    if (this.activeMapId === 'orman_parkuru') return '4H';
+    if (COURSES[this.activeMapId]) return '4H';
     return spawnId === 'pad' ? this.physics.spec.defaultMode : '4L';
   }
 
@@ -836,15 +836,18 @@ class OffroadProvingGroundApp {
 
     // Load real 1:1 Antalya Konyaaltı -> Feslikan Yaylası map JSON (cached after first fetch!)
     this.isLoadingMap = true;
-    const trailMap = mapId === 'orman_parkuru';
-    this.hud.showAlert(trailMap ? '🌲 Orman Parkuru hazırlanıyor...' : '🗺️ Antalya Konyaaltı → Feslikan (1:1 • 37 km) haritası yükleniyor...', 'success', 8000);
+    const course = COURSES[mapId], trailMap = course !== undefined;
+    this.hud.showAlert(course ? `${course.label} hazırlanıyor...` : '🗺️ Antalya Konyaaltı → Feslikan (1:1 • 37 km) haritası yükleniyor...', 'success', 8000);
     try {
-      if (trailMap && !this.trailWorldInstance) {
+      if (course && this.trailWorldInstance?.mapId !== mapId) {
         await new Promise((r) => setTimeout(r, 30)); // lets the message appear first
-        const trail = new ForestTrail();
+        const trail = course.make(), old = this.trailWorldInstance;
         this.trailWorldInstance = new KonyaaltiFeslikanWorld(trail.mapData(), this.renderer, this.textures, null, trail);
         this.trailWorldInstance.setGrassDensity(this.grassDensity);
         this.scene.add(this.trailWorldInstance.group);
+        // Only one course is kept: each takes a lot of memory.
+        if (old) { this.scene.remove(old.group); old.dispose(); }
+        this.trailRun?.dispose();
         this.trailRun = new TrailRun(trail, (m, l, ms) => this.hud.showAlert(m, l, ms));
       }
       if (!trailMap && !this.konyaaltiDataCache) {
@@ -1200,7 +1203,7 @@ class OffroadProvingGroundApp {
 
   /** The forest course is one truck wide: others line up along the way instead of beside it. False where there is room. */
   private queueOnTrail(ahead: number, x = this.physics.position.x, z = this.physics.position.z): boolean {
-    const trail = this.activeMapId === 'orman_parkuru' ? this.trailRun?.trail : null, f = trail?.fix(x, z);
+    const trail = COURSES[this.activeMapId] ? this.trailRun?.trail : null, f = trail?.fix(x, z);
     if (!trail || !f || f.d > 8 || f.s < 60) return false;
     const p = trail.pointAt(Math.min(trail.length, Math.max(0, f.s + ahead)));
     this.physics.resetAt(p.x, p.z, p.heading, this.world);
@@ -2226,7 +2229,7 @@ class OffroadProvingGroundApp {
       }
       ns.fl = flags;
       ns.ax = this.physics.axles.broken;
-      if (this.activeMapId === 'orman_parkuru' && this.trailRun) ns.tr = this.trailRun.report();
+      if (COURSES[this.activeMapId] && this.trailRun) ns.tr = this.trailRun.report();
       else delete ns.tr;
       this.mp.sendState(ns);
 
@@ -2305,7 +2308,7 @@ class OffroadProvingGroundApp {
         this.hud.update(this.physics, ctrl.handbrake, this.lightsOn);
         this.syncWinchStripHud();
       }
-      if (this.activeMapId === 'orman_parkuru') this.trailRun?.update(simDt, this.interpPos.x, this.interpPos.z, this.activeVehicleId, () => (this.mp.isConnected() ? this.remotePlayers.getTrailRivals() : []));
+      if (COURSES[this.activeMapId]) this.trailRun?.update(simDt, this.interpPos.x, this.interpPos.z, this.activeVehicleId, () => (this.mp.isConnected() ? this.remotePlayers.getTrailRivals() : []));
       if (this.activeMapId !== 'proving_ground') {
         this.gpsTimer += rawDt;
         if (this.gpsTimer >= 0.10) {
