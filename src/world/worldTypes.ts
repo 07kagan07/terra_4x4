@@ -3,7 +3,7 @@ import type * as THREE from 'three';
 import type { HeightQueryWorld } from '../physics/tireContactTypes';
 import type { WinchAnchor, ProvingGroundSpawn } from './testBenchTerrain';
 
-export type MapId = 'proving_ground' | 'konyaalti_feslikan' | 'orman_parkuru' | 'kanyon_parkuru' | 'buzul_parkuru' | 'nehir_parkuru';
+export type MapId = 'proving_ground' | 'konyaalti_feslikan' | 'orman_parkuru' | 'kanyon_parkuru' | 'buzul_parkuru' | 'nehir_parkuru' | 'orman_bolgesi';
 
 export interface WorldBounds {
   minX: number;
@@ -27,6 +27,18 @@ export interface MapNavCheckpoint {
   altM: number;
 }
 
+/** A road between two places of a region */
+export interface NavWay {
+  a: string;
+  b: string;
+  /** x and z in turn */
+  pts: number[];
+  /** The same road in pieces with their level, 1 easy .. 4 very hard */
+  parts: Array<{ level: number; pts: number[] }>;
+  /** Closed until something has been repaired; null = always open */
+  shut: (() => boolean) | null;
+}
+
 export interface MapNavData {
   bounds: WorldBounds;
   routePts: Float32Array;
@@ -34,6 +46,8 @@ export interface MapNavData {
   checkpoints: MapNavCheckpoint[];
   coastline?: number[][];
   waterways?: Array<{ w: number; pts: number[] }>;
+  /** A network of roads instead of one way */
+  ways?: NavWay[];
 }
 
 export interface GameWorld extends HeightQueryWorld {
@@ -41,6 +55,10 @@ export interface GameWorld extends HeightQueryWorld {
   readonly group: THREE.Group;
   readonly spawns: Record<string, ProvingGroundSpawn>;
   readonly winchAnchors: WinchAnchor[];
+  /** Where trucks are mended; every starting point if missing */
+  readonly stations?: Record<string, ProvingGroundSpawn>;
+  /** Lays the ground around a place anew after something was rebuilt */
+  rebuildGround?(x: number, z: number): void;
   flushRutUpdates(): void;
   resetSoilDeformation(): void;
   updateStreaming?(pos: THREE.Vector3, forceImmediate?: boolean): void;

@@ -50,14 +50,21 @@ export interface CourseSpec<K extends string> {
   /** Kinds without any cross-slope. 'side' leans hard, 'flow' has banked bends, the rest leans a little. */
   upright: K[];
   snowLine?: number;
+  /** Part of a road network: both ends lie exactly on their points at these heights, and it is driven both ways. */
+  pin?: [number, number];
+  /** The way runs dead straight around this distance, as a bridge needs it */
+  straight?: number;
+  /** Height of the level stretches, by number; the mean of the land if missing */
+  levels?: Record<number, number>;
 }
 
 /** `hw` half width of the way, `cb` cross-slope: rise per metre towards positive `lat` */
-interface Station { x: number; z: number; y: number; s: number; tx: number; tz: number; hw: number; cb: number }
+export interface Station { x: number; z: number; y: number; s: number; tx: number; tz: number; hw: number; cb: number }
 
 /** Lays the way through the land: position, height, cross-slope and width every few metres. */
-export function layCourse<K extends string>(spec: CourseSpec<K>): { st: Station[]; length: number; sections: TrailSection<K>[] } {
-  const { loop: LOOP, plan: PLAN, land, widthOf, waveOf, gentle, upTo } = spec, SNOW_LINE = spec.snowLine ?? 1e6, still = new Set<string>(spec.still), upright = new Set<string>(spec.upright);
+export interface Laid<K extends string> { st: Station[]; length: number; sections: TrailSection<K>[] }
+export function layCourse<K extends string>(spec: CourseSpec<K>): Laid<K> {
+  const { loop: LOOP, plan: PLAN, land, widthOf, waveOf, gentle, upTo } = spec, SNOW_LINE = spec.snowLine ?? 1e6, still = new Set<string>(spec.still), upright = new Set<string>(spec.upright), pin = spec.pin;
   // Smooth curve through the corner points, then points at equal distances
   const P: Array<[number, number]> = [], n = LOOP.length / 2, at = (i: number): [number, number] => [LOOP[clamp(i, 0, n - 1) * 2], LOOP[clamp(i, 0, n - 1) * 2 + 1]];
   for (let i = 0; i + 1 < n; i++) {
@@ -70,15 +77,24 @@ export function layCourse<K extends string>(spec: CourseSpec<K>): { st: Station[
   P.push(at(n - 1));
   // Small bends that a digger would leave around big trees
   const st: Station[] = [];
+  const whole = pin ? P.reduce((v, p, i) => (i ? v + Math.hypot(p[0] - P[i - 1][0], p[1] - P[i - 1][1]) : 0), 0) : Infinity;
   let run = 0, next = 0;
   for (let i = 0; i + 1 < P.length; i++) {
     const [ax, az] = P[i], [bx, bz] = P[i + 1], l = Math.hypot(bx - ax, bz - az);
     while (next <= run + l) {
-      const t = (next - run) / l, w = Math.min(1, next / 120), tx = (bx - ax) / l, tz = (bz - az) / l, o = (valueNoise(next * 0.013, 5.5) - 0.5) * 26 * w;
+      const t = (next - run) / l, w = Math.min(1, next / 120, (whole - next) / 120), tx = (bx - ax) / l, tz = (bz - az) / l, o = (valueNoise(next * 0.013, 5.5) - 0.5) * 26 * w;
       st.push({ x: ax + (bx - ax) * t - tz * o, z: az + (bz - az) * t + tx * o, y: 0, s: next, tx, tz, hw: CAMP_W, cb: 0 });
       next += STEP;
     }
     run += l;
+  }
+  if (pin) { const [x, z] = P[P.length - 1], l = st[st.length - 1]; if (Math.hypot(l.x - x, l.z - z) < 2) st.pop(); st.push({ ...l, x, z }); }
+  if (spec.straight !== undefined) {
+    const m = Math.round(spec.straight / STEP), k = Math.round(16 / STEP), a = st[m - k], b = st[m + k], l = Math.hypot(b.x - a.x, b.z - a.z), cx = (a.x + b.x) / 2, cz = (a.z + b.z) / 2, tx = (b.x - a.x) / l, tz = (b.z - a.z) / l;
+    for (const p of st) {
+      const d = p.s - spec.straight, w = 1 - smooth(22, 75, Math.abs(d));
+      if (w > 0) { p.x += (cx + tx * d - p.x) * w; p.z += (cz + tz * d - p.z) * w; }
+    }
   }
   let s = 0;
   for (let i = 0; i < st.length; i++) {
@@ -100,10 +116,11 @@ export function layCourse<K extends string>(spec: CourseSpec<K>): { st: Station[
   blur(60);
   // Water needs level ground: these stretches keep one height and the way on both sides adapts.
   const fixed = kinds.map((k) => still.has(k));
-  for (const q of sections) if (still.has(q.kind)) {
-    const own = st.map((p, i) => i).filter((i) => kinds[i] === q.kind && st[i].s >= q.from && st[i].s < q.to), mean = own.reduce((v, i) => v + y[i], 0) / own.length;
+  for (const [n, q] of sections.entries()) if (still.has(q.kind)) {
+    const own = st.map((p, i) => i).filter((i) => kinds[i] === q.kind && st[i].s >= q.from && st[i].s < q.to), mean = spec.levels?.[n] ?? own.reduce((v, i) => v + y[i], 0) / own.length;
     for (const i of own) y[i] = mean;
   }
+  if (pin) st.forEach((p, i) => { if (p.s < 25 || p.s > s - 25) { fixed[i] = true; y[i] = pin[p.s < 25 ? 0 : 1]; } });
   for (let k = 0; k < 4000; k++) {
     let bad = 0;
     for (let i = 0; i + 1 < y.length; i++) {
@@ -128,7 +145,10 @@ export function layCourse<K extends string>(spec: CourseSpec<K>): { st: Station[
     let bad = 0;
     for (let i = 0; i + 1 < y.length; i++) {
       const slick = smooth(SNOW_LINE - 60, SNOW_LINE + 10, y[i]), g = Math.min(upTo[kinds[i]] ?? 0.19, 0.30 - 0.19 * slick);
-      const over = y[i + 1] - y[i] - g * (st[i + 1].s - st[i].s);
+      const rise = y[i + 1] - y[i], over = rise - g * (st[i + 1].s - st[i].s);
+      // The other way round this is uphill, too.
+      const back = pin ? -rise - g * (st[i + 1].s - st[i].s) : 0;
+      if (back > 1e-3) { const a = fixed[i] ? 0 : fixed[i + 1] ? 1 : 0.5; y[i] -= back * a; if (!fixed[i + 1]) y[i + 1] += back * (1 - a); bad = Math.max(bad, back); }
       if (over > 1e-3) { const a = fixed[i] ? 0 : fixed[i + 1] ? 1 : 0.5; y[i] += over * a; if (!fixed[i + 1]) y[i + 1] -= over * (1 - a); bad = Math.max(bad, over); }
     }
     if (bad < 0.01) break;
@@ -200,8 +220,8 @@ export abstract class TrailCourse<K extends string = string> implements WorldThe
   protected readonly st: Station[];
   private readonly grid = new Map<number, number[]>();
 
-  constructor(spec: CourseSpec<K>) {
-    const { st, length, sections } = layCourse(spec);
+  constructor(spec: CourseSpec<K> | Laid<K>) {
+    const { st, length, sections } = 'st' in spec ? spec : layCourse(spec);
     this.st = st;
     this.length = length;
     this.sections = sections;
@@ -218,6 +238,9 @@ export abstract class TrailCourse<K extends string = string> implements WorldThe
   abstract shape(x: number, z: number, out: NearBase): void;
   abstract cover(x: number, z: number, y: number): number;
   abstract decorate(group: THREE.Group, top: (x: number, z: number) => number, water: THREE.Material): { geos: THREE.BufferGeometry[]; mats: THREE.Material[]; textures: THREE.Texture[] };
+
+  /** Room beside the way for several trucks */
+  open(s: number): boolean { return s < 60; }
 
   sectionAt(s: number): TrailSection<K> {
     for (const q of this.sections) if (s < q.to) return q;
@@ -251,7 +274,8 @@ export abstract class TrailCourse<K extends string = string> implements WorldThe
     let out: TrailFix | null = null;
     for (const i of [best - 1, best]) {
       const a = S[i], b = S[i + 1];
-      if (!a || !b) continue;
+      // Between two roads of a network the count jumps
+      if (!a || !b || b.s - a.s > 100) continue;
       const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz, t = clamp(((x - a.x) * dx + (z - a.z) * dz) / L, 0, 1), ex = x - a.x - dx * t, ez = z - a.z - dz * t, d = Math.hypot(ex, ez);
       if (!out || d < out.d) out = { s: a.s + (b.s - a.s) * t, d, hw: a.hw + (b.hw - a.hw) * t, lat: ((z - a.z) * dx - (x - a.x) * dz) / Math.sqrt(L) };
     }

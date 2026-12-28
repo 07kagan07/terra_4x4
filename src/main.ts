@@ -11,6 +11,7 @@ import {
 import { KonyaaltiFeslikanWorld, KonyaaltiMapJson } from './world/konyaaltiMapWorld';
 import type { CityJson } from './world/cityPlan';
 import { COURSES } from './world/courses';
+import { regionPage } from './ui/regionPage';
 import { Career } from './game/career';
 import { CareWatch } from './game/care';
 import { TruckExtras } from './game/cargo';
@@ -378,7 +379,16 @@ class OffroadProvingGroundApp {
       where: (id) => this.remotePlayers.getPeerPosition(id),
       wreckOf: (id) => this.remotePlayers.getWreck(id),
       others: () => this.remotePlayers.getColliders(),
-      changed: () => { this.syncExtras(); this.workPanel?.refresh(); }
+      changed: () => { this.syncExtras(); this.workPanel?.refresh(); },
+      rebuilt: () => {
+        const p = this.physics, { x, y, z } = p.position;
+        this.world.rebuildGround?.(x, z);
+        // Whoever stood in the river below stands on the new bridge now, instead of being thrown up by it
+        if (!this.driving || this.world.sampleGround(x, z).height < y + 0.4) return;
+        const f = new THREE.Vector3(0, 0, 1).applyQuaternion(p.quaternion);
+        p.resetAt(x, z, Math.atan2(f.x, f.z), this.world);
+        this.syncInterpToCurrent();
+      }
     });
     this.ghost = new Ghost(this.scene);
     this.photo = new PhotoMode({
@@ -407,6 +417,7 @@ class OffroadProvingGroundApp {
         this.audio.playAxle('repair', 0);
       }
     });
+    this.workPanel.addTab('region', 'Bölge', () => regionPage(this.jobs), () => this.jobs.projects.length > 0);
     this.workPanel.addTab('records', 'Rekorlar', () => {
       const box = document.createElement('div'), note = document.createElement('p'), map = this.activeMapId, course = COURSES[map];
       note.className = 'work-note';
@@ -423,7 +434,7 @@ class OffroadProvingGroundApp {
       note.textContent = `${course.label} • ${this.mp.roomCode ? `${this.mp.roomCode} odasının en iyileri` : 'senin en iyilerin (odada herkesinki görünür)'}${this.ghost.bestTime ? ` • Hayalet: ${clock(this.ghost.bestTime)}` : ''}`;
       box.append(note, this.records.table(this.boardRoom, map, this.hud.getLocalPlayerName(), clock), ghost);
       return box;
-    });
+    }, () => !COURSES[this.activeMapId]?.region);
     document.getElementById('btn-work')?.addEventListener('click', (e) => { (e.currentTarget as HTMLElement).blur(); this.workPanel.toggle(); });
 
     this.audio = new OffroadSoundEngine();
@@ -1111,7 +1122,7 @@ class OffroadProvingGroundApp {
       this.provingGroundWorld.group.visible = false;
       const next = (trailMap ? this.trailWorldInstance : this.konyaaltiWorldInstance)!;
       for (const w of [this.konyaaltiWorldInstance, this.trailWorldInstance]) if (w) w.group.visible = w === next;
-      this.trailRun?.show(trailMap);
+      this.trailRun?.show(trailMap && !course?.region);
       this.world = next;
       this.activeMapId = mapId;
       this.camera.near = 0.4;
@@ -1122,7 +1133,7 @@ class OffroadProvingGroundApp {
       }
       this.remotePlayers.setWorld(this.world);
       this.winchVisuals.setWorld(this.world);
-      this.ghost.load(course ? mapId : null);
+      this.ghost.load(course && !course.region ? mapId : null);
       this.jobs.setWorld(this.world, course ? this.trailRun!.trail : null, this.physics);
       await this.warmUpShaders();
       this.gpsMiniMap.setNavData(next.getMapNavData());
@@ -1531,7 +1542,7 @@ class OffroadProvingGroundApp {
   /** The forest course is one truck wide: others line up along the way instead of beside it. False where there is room. */
   private queueOnTrail(ahead: number, x = this.physics.position.x, z = this.physics.position.z): boolean {
     const trail = COURSES[this.activeMapId] ? this.trailRun?.trail : null, f = trail?.fix(x, z);
-    if (!trail || !f || f.d > 8 || f.s < 60) return false;
+    if (!trail || !f || f.d > 8 || trail.open(f.s)) return false;
     const p = trail.pointAt(Math.min(trail.length, Math.max(0, f.s + ahead)));
     this.physics.resetAt(p.x, p.z, p.heading, this.world);
     this.syncInterpToCurrent();
@@ -2482,7 +2493,7 @@ class OffroadProvingGroundApp {
     at.heading = Math.atan2(this._fwd.x, this._fwd.z);
     at.speed = this.physics.velocity.length();
     at.rearLock = this.physics.rearDiffLock;
-    this.axleWatch.update(simDt, this.physics.axles, at, this.world.spawns, !this.garageOpen);
+    this.axleWatch.update(simDt, this.physics.axles, at, this.world.stations ?? this.world.spawns, !this.garageOpen);
     const f = this.friend;
     f.d = Infinity;
     if (this.mp.isConnected()) for (const q of this.remotePlayers.getPeerSummaries(this.interpPos)) {
@@ -2491,7 +2502,7 @@ class OffroadProvingGroundApp {
     }
     this.condition.level = !this.mp.mayControlRoom() && this.roomDamage !== null ? this.roomDamage : this.input.settings.damage;
     this.condition.update(this.garageOpen ? 0 : simDt, this.physics, this.garageOpen ? 0 : this.physics.impactSpeed);
-    this.care.update(simDt, this.physics, at.heading, this.world.spawns, !this.garageOpen);
+    this.care.update(simDt, this.physics, at.heading, this.world.stations ?? this.world.spawns, !this.garageOpen);
     if (!this.garageOpen) this.jobs.update(simDt, this.physics, this.activeVehicleId, this.physics.impactSpeed, at.heading);
     if (!this.garageOpen && this.driving && simDt > 0) this.stats.update(simDt, this.physics, this.condition, this.jobs);
     this.impactFelt = Math.max(this.impactFelt * Math.exp(-rawDt * 14), this.physics.impactSpeed);
@@ -2591,7 +2602,7 @@ class OffroadProvingGroundApp {
       ns.up = packUpgrades(this.career.has(this.activeVehicleId));
       ns.cg = this.jobs.cargoOnBoard?.id;
       ns.wr = this.jobs.wreck?.report();
-      if (COURSES[this.activeMapId] && this.trailRun) ns.tr = this.trailRun.report();
+      if (this.trailRun && COURSES[this.activeMapId] && !COURSES[this.activeMapId]!.region) ns.tr = this.trailRun.report();
       else delete ns.tr;
       this.mp.sendState(ns);
 
@@ -2674,7 +2685,7 @@ class OffroadProvingGroundApp {
         this.hud.setFuel(this.condition.level > 0 ? this.condition.fuel / this.condition.tank : null);
         this.syncWinchStripHud();
       }
-      if (COURSES[this.activeMapId]) this.trailRun?.update(simDt, this.interpPos.x, this.interpPos.z, this.activeVehicleId, () => (this.mp.isConnected() ? this.remotePlayers.getTrailRivals() : []));
+      if (COURSES[this.activeMapId] && !COURSES[this.activeMapId]!.region) this.trailRun?.update(simDt, this.interpPos.x, this.interpPos.z, this.activeVehicleId, () => (this.mp.isConnected() ? this.remotePlayers.getTrailRivals() : []));
       if (this.activeMapId !== 'proving_ground') {
         this.gpsTimer += rawDt;
         if (this.gpsTimer >= 0.10) {

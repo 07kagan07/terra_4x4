@@ -368,7 +368,7 @@ export function createGroundMaterial(
   if (grid) { defines.G_GRID = ''; defines.NCELL = kind === 'near' ? '0.1875' : (1 / 6).toFixed(9); }
   if (opts.fine) { defines.G_FINE = ''; defines.FINE_N = '160'; }
   mat.defines = { ...mat.defines, ...defines };
-  const key = `ground-${kind}-${Object.keys(defines).join('')}${opts.look ?? ''}`;
+  const key = `ground-${kind}-${Object.keys(defines).join('')}${opts.look ?? ''}${opts.region ?? ''}`;
   mat.customProgramCacheKey = () => key;
   mat.userData.fineVariant = () => createGroundMaterial(kind, tex, { ...opts, fine: true });
 

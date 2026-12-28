@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameWorld } from '../world/worldTypes';
+import { RoadNet } from './roadNet';
 
 interface Spot { x: number; z: number }
 /** Shows the way to the goal of a job: the line for the maps and a sign over the goal. */
@@ -17,6 +18,8 @@ export class JobGuide {
   private S: number[] = [];
   /** Only one way round, the end leads on to the start */
   private loop = false;
+  /** Roads in every direction instead of one way */
+  private net: RoadNet | null = null;
   private readonly sign = document.createElement('div');
   private readonly signText = document.createElement('b');
   private readonly signDist = document.createElement('span');
@@ -33,7 +36,8 @@ export class JobGuide {
   setWorld(world: GameWorld, loop: boolean): void {
     this.world = world;
     this.X = []; this.Z = []; this.S = [];
-    const R = world.getMapNavData?.().routePts;
+    const nav = world.getMapNavData?.(), R = nav?.routePts;
+    this.net = nav?.ways ? new RoadNet(nav.ways) : null;
     if (R) for (let i = 0; i + 2 < R.length; i += 3) {
       const n = this.X.length, d = n ? Math.hypot(R[i] - this.X[n - 1], R[i + 2] - this.Z[n - 1]) : 0;
       if (n && d < 0.01) continue;
@@ -86,15 +90,20 @@ export class JobGuide {
 
   /** Metres to drive between two places */
   distance(a: Spot, b: Spot): number {
+    if (this.net) { const r = this.net.route(a, b); return r.len + r.off; }
     if (this.X.length < 2) return Math.hypot(a.x - b.x, a.z - b.z);
     const p = this.project(a), q = this.project(b);
     return Math.abs(this.along(p.s, q.s)) + (p.d > 15 ? p.d : 0) + (q.d > 15 ? q.d : 0);
   }
 
+  /** Hardest level on the best way between two places */
+  level(a: Spot, b: Spot): number { return this.net?.route(a, b).level ?? 1; }
+
   /** The whole way for the large map, x and z in turn */
   path(a: Spot, b: Spot): number[] {
     const out = [a.x, a.z];
-    if (this.X.length > 1) {
+    if (this.net) out.push(...this.net.route(a, b).pts);
+    else if (this.X.length > 1) {
       const p = this.project(a), way = this.along(p.s, this.project(b).s), step = Math.max(12, Math.abs(way) / 900);
       for (let s = 0; s < Math.abs(way); s += step) { const e = this.at(p.s + Math.sign(way) * s); out.push(e.x, e.z); }
     }
@@ -112,7 +121,19 @@ export class JobGuide {
     const direct = Math.hypot(goal.x - truck.x, goal.z - truck.z);
     this.line = [truck.x, truck.z];
     this.left = direct;
-    if (this.X.length > 1) {
+    if (this.net) {
+      const r = this.net.route(truck, goal), P = r.pts;
+      this.left = Math.max(direct, r.len + r.off);
+      if (r.len > 18) {
+        // A point a little ahead on the way shows where to steer
+        let run = 0, far = r.off > 15 ? 4 : 22;
+        aim = { x: P[0], z: P[1] };
+        for (let i = 0; i < P.length && run < 1500; i += 2) {
+          if (i) { const l = Math.hypot(P[i] - P[i - 2], P[i + 1] - P[i - 1]); if (far > 0 && l > 0) { const t = Math.min(1, far / l); aim = { x: P[i - 2] + (P[i] - P[i - 2]) * t, z: P[i - 1] + (P[i + 1] - P[i - 1]) * t }; far -= l; } run += l; }
+          this.line.push(P[i], P[i + 1]);
+        }
+      }
+    } else if (this.X.length > 1) {
       const p = this.project(truck), q = this.project(goal), way = this.along(p.s, q.s), dir = way < 0 ? -1 : 1, len = Math.abs(way);
       this.left = Math.max(direct, len + (p.d > 15 ? p.d : 0) + (q.d > 15 ? q.d : 0));
       // Close to the goal the ring itself is the best sign

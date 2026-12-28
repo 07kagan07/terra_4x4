@@ -1,3 +1,4 @@
+import { LEVEL_COLOURS } from './bigMap';
 import type { MapNavData } from '../world/worldTypes';
 
 export interface GpsFriendMarker {
@@ -12,6 +13,8 @@ export interface GpsHudStats {
   remainingKm: number;
   progressPct: number;
   landmarkName: string;
+  /** In a region: metres to the nearest place, instead of the rest of the way */
+  nearM?: number;
 }
 
 export class GpsMiniMap {
@@ -178,8 +181,21 @@ export class GpsMiniMap {
 
     const maxSq = (viewRadiusM + 180) * (viewRadiusM + 180);
 
+    // Roads of a region by level; closed places stay open gaps
+    for (const way of nav.ways ?? []) {
+      if (way.shut?.()) continue;
+      for (const p of way.parts) {
+        if (!p.pts.some((v, i) => !(i & 1) && (v - px) ** 2 + (p.pts[i + 1] - pz) ** 2 <= maxSq)) continue;
+        ctx.strokeStyle = LEVEL_COLOURS[p.level];
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        for (let i = 0; i < p.pts.length; i += 2) ctx.lineTo(toScreenX(p.pts[i], p.pts[i + 1]), toScreenY(p.pts[i], p.pts[i + 1]));
+        ctx.stroke();
+      }
+    }
+
     // Draw nearby OSM roads
-    for (let r = 0; r < nav.roads.length; r++) {
+    for (let r = 0; r < (nav.ways ? 0 : nav.roads.length); r++) {
       const road = nav.roads[r];
       const pts = road.pts;
       if (pts.length < 6) continue;
@@ -223,7 +239,7 @@ export class GpsMiniMap {
 
     // Draw bold glowing primary Konyaaltı -> Feslikan route spine
     const rp = nav.routePts;
-    if (rp.length >= 6) {
+    if (rp.length >= 6 && !nav.ways) {
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 3.2;
       ctx.lineJoin = 'round';
@@ -302,7 +318,7 @@ export class GpsMiniMap {
       const d = Math.hypot(dx, dy);
       const maxR = W * 0.43;
       if (d > maxR) {
-        if (i !== nextCpIdx) continue;
+        if (i !== nextCpIdx || nav.ways) continue;
         sx = W * 0.5 + (dx / d) * maxR;
         sy = H * 0.5 + (dy / d) * maxR;
       }
@@ -369,7 +385,7 @@ export class GpsMiniMap {
     ctx.arc(W * 0.5, H * 0.5, W * 0.485, 0, Math.PI * 2);
     ctx.stroke();
 
-    if (progressPct > 0) {
+    if (progressPct > 0 && !nav.ways) {
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
@@ -395,6 +411,7 @@ export class GpsMiniMap {
     }
 
     return {
+      nearM: nav.ways ? Math.sqrt(bestCpD2) : undefined,
       altM: Math.round(py),
       remainingKm,
       progressPct,

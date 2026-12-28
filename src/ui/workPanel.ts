@@ -28,7 +28,7 @@ export class WorkPanel {
   private readonly body: HTMLElement;
   private readonly money: HTMLElement;
   private readonly tabs: HTMLElement;
-  private readonly extra = new Map<string, () => HTMLElement>();
+  private readonly extra = new Map<string, { make: () => HTMLElement; when: () => boolean }>();
 
   constructor(private readonly d: Deps) {
     this.root.className = 'overlay hidden';
@@ -55,13 +55,13 @@ export class WorkPanel {
     window.addEventListener('keydown', (e) => { if (e.code === 'Escape' && this.open) this.toggle(false); });
   }
 
-  addTab(id: string, label: string, make: () => HTMLElement): void {
+  addTab(id: string, label: string, make: () => HTMLElement, when = (): boolean => true): void {
     const b = document.createElement('button');
     b.type = 'button';
     b.dataset.tab = id;
     b.textContent = label;
     this.tabs.appendChild(b);
-    this.extra.set(id, make);
+    this.extra.set(id, { make, when });
   }
 
   toggle(on = !this.open, tab?: string): void {
@@ -75,15 +75,19 @@ export class WorkPanel {
     if (!this.open) return;
     const { career, jobs } = this.d, v = this.d.vehicle();
     this.money.textContent = lira(career.money);
-    for (const b of this.tabs.querySelectorAll<HTMLElement>('button')) b.classList.toggle('active', b.dataset.tab === this.tab);
+    if (this.extra.get(this.tab)?.when() === false) this.tab = 'jobs';
+    for (const b of this.tabs.querySelectorAll<HTMLElement>('button')) {
+      b.classList.toggle('active', b.dataset.tab === this.tab);
+      b.hidden = this.extra.get(b.dataset.tab!)?.when() === false;
+    }
     const page = this.extra.get(this.tab);
-    if (page) { this.body.replaceChildren(page()); return; }
+    if (page) { this.body.replaceChildren(page.make()); return; }
     if (this.tab === 'jobs') {
       const a = jobs.active;
       if (!jobs.list.length) { this.body.innerHTML = '<p class="work-note">Test alanında iş yok. İşler Konyaaltı haritasında ve parkurlarda seni bekliyor.</p>'; return; }
       this.body.innerHTML = `${a ? `<div class="work-now"><span>Şu anki iş: <b>${a.cargo?.icon ?? '🆘'} ${a.fromName} → ${a.toName}</b> • ${lira(a.pay)}${jobs.teamNote ? `<br><small></small>` : ''}</span>${jobs.phase === 'go' ? `<button type="button" class="dt-btn active" data-start>${a.cargo ? 'Yükün yanına git' : 'Yakınına git'}</button>` : ''}<button type="button" class="dt-btn danger" data-cancel>${jobs.teamNote ? 'İşten ayrıl' : 'İşi bırak'}</button></div>` : `<ol class="work-how"><li><b>İş seç</b>Aşağıdan birine tıkla</li><li><b>Yükü al</b>Haritada sarı yolu izle, halkada dur</li><li><b>Teslim et</b>Yine sarı yolu izle, halkada dur, paranı al</li></ol>`}
         <div class="work-list">${[...jobs.list].sort((p, q) => jobs.away(p, this.d.here()) - jobs.away(q, this.d.here())).map((j) => `<button type="button" class="work-job" data-take="${j.id}"${jobs.state(j).can ? '' : ' disabled'}><span class="wj-i">${j.cargo?.icon ?? '🆘'}</span>
-          <span class="wj-t"><b>${j.cargo?.name ?? 'Mahsur kalan aracı kurtar'}${j.crew ? `<em>👥 ${j.crew} kişilik</em>` : ''}</b><small>${j.kind === 'rescue' ? j.fromName : `${j.fromName} → ${j.toName}`}</small><small>${a?.id === j.id ? '' : `${j.cargo ? 'Yük' : 'Araç'} ${farText(jobs.away(j, this.d.here()))} ileride • `}${j.cargo ? 'taşıma' : 'çekme'} ${farText(j.km * 1000)} • ${LEVEL[j.level]}${j.cargo ? ` • ${j.kg} kg` : ''}</small><small data-who="${j.id}"></small></span><strong>${lira(j.pay)}</strong></button>`).join('')}</div>
+          <span class="wj-t"><b>${j.cargo?.name ?? 'Mahsur kalan aracı kurtar'}${j.crew ? `<em>👥 ${j.crew} kişilik</em>` : ''}${j.aim ? `<em>${jobs.projectOf(j)?.icon} onarım</em>` : ''}</b><small>${j.kind === 'rescue' ? j.fromName : `${j.fromName} → ${j.toName}`}</small><small>${a?.id === j.id ? '' : `${j.cargo ? 'Yük' : 'Araç'} ${farText(jobs.away(j, this.d.here()))} ileride • `}${j.cargo ? 'taşıma' : 'çekme'} ${farText(j.km * 1000)} • ${LEVEL[j.level]}${j.cargo ? ` • ${j.kg} kg` : ''}</small><small data-who="${j.id}"></small></span><strong>${lira(j.pay)}</strong></button>`).join('')}</div>
         <p class="work-note">Yük uzaktaysa işi al, sonra burada <b>Yükün yanına git</b> düğmesine bas. Sert darbede yük zarar görür, devrilirse düşer. Odada işler <b>birlikte</b> yapılır, herkes aynı parayı alır. <b>👥 Kişilik</b> işlerde herkes yalnız kendi yükünü götürür, tek başına bitmez.</p>`;
       // Names of players are text, never markup
       const note = this.body.querySelector('.work-now small');

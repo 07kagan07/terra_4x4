@@ -82,6 +82,8 @@ export interface RoomJob {
   gave: string[];
   /** Places left */
   open: number;
+  /** The repair its goods are for */
+  aim?: string;
   /** Whose game moves the stranded truck, and whether it is on the rope */
   owner: string | null;
   tow: boolean;
@@ -93,6 +95,8 @@ export interface RoomWork {
   day: string;
   /** How often each slot of the list has been worked off */
   gens: Record<string, number>;
+  /** Loads brought to the repairs of a region */
+  built?: Record<string, number>;
   drivers: number;
   jobs: RoomJob[];
 }

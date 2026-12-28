@@ -4,20 +4,20 @@ import { weatherSurface } from '../render/atmosphere';
 import type { Biome, KonyaaltiMapJson } from './konyaaltiMapWorld';
 import { valueNoise, type NearBase } from './nearGround';
 import type { MapId } from './worldTypes';
-import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type CourseSpec, type TrailFix, type TrailSection } from './trailCourse';
+import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type CourseSpec, type Laid, type Station, type TrailFix, type TrailSection } from './trailCourse';
 
 /**
  * The forest course: a loop of about twelve kilometres from a camp in the valley over a snowy pass and back, laid out
  * in code. Everything that makes a stretch easy or hard is part of the ground itself, so the tyres feel it.
  */
 
-type Kind = 'plain' | 'mud' | 'whoops' | 'ruts' | 'rocks' | 'flow' | 'climb' | 'snow' | 'deepsnow' | 'icedown' | 'twist' | 'ford' | 'logs' | 'swamp' | 'jumps' | 'side' | 'hills';
+export type Kind = 'plain' | 'mud' | 'whoops' | 'ruts' | 'rocks' | 'flow' | 'climb' | 'snow' | 'deepsnow' | 'icedown' | 'twist' | 'ford' | 'logs' | 'swamp' | 'jumps' | 'side' | 'hills' | 'bridge';
 /** Half width of the way per kind of stretch: mostly one truck wide */
-const widthOf: Record<Kind, number> = {
-  plain: 2.1, mud: 1.55, whoops: 1.5, ruts: 1.55, rocks: 1.9, flow: 1.85, climb: 1.6, snow: 1.65, deepsnow: 1.75, icedown: 1.7, twist: 1.7, ford: 2.2, logs: 1.65, swamp: 2.9, jumps: 2.3, side: 1.45, hills: 1.5
+export const widthOf: Record<Kind, number> = {
+  plain: 2.1, mud: 1.55, whoops: 1.5, ruts: 1.55, rocks: 1.9, flow: 1.85, climb: 1.6, snow: 1.65, deepsnow: 1.75, icedown: 1.7, twist: 1.7, ford: 2.2, logs: 1.65, swamp: 2.9, jumps: 2.3, side: 1.45, hills: 1.5, bridge: 2.0
 };
 /** Waves along the way: height (m) and length (m) */
-const waveOf: Partial<Record<Kind, [number, number]>> = {
+export const waveOf: Partial<Record<Kind, [number, number]>> = {
   plain: [0.8, 70], mud: [0.8, 66], whoops: [0.7, 80], ruts: [0.6, 70], flow: [1.5, 82], climb: [0.7, 48], snow: [1.3, 72], deepsnow: [0.8, 84], side: [1.0, 74], hills: [3.0, 60], jumps: [0.5, 110]
 };
 /** Snow lies above this height */
@@ -83,29 +83,48 @@ const SPEC: CourseSpec<Kind> = {
 
 // --- the course as a theme of the open world ------------------------------------------------------------------------------
 
-interface Pool { x: number; z: number; r: number; level: number; depth: number; tx: number; tz: number; long: number }
+/** What differs between the maps made of this forest */
+export interface ForestPlan {
+  course: CourseSpec<Kind> | Laid<Kind>;
+  land: (x: number, z: number) => number;
+  snowLine: number;
+  /** Northern edge of the fine heights */
+  z0: number;
+  /** Radius (m) of level ground around a place of the way, 0 = none */
+  flat: (p: Station, kind: Kind, length: number) => number;
+}
+const FOREST: ForestPlan = {
+  course: SPEC, land, snowLine: SNOW_LINE, z0: -4100,
+  flat: (p, k, length) => (k === 'swamp' ? 62 : k === 'ford' ? 58 : p.s < 90 || p.s > length - 60 ? 70 : k === 'side' ? 20 : 0)
+};
+
+export interface Pool { x: number; z: number; r: number; level: number; depth: number; tx: number; tz: number; long: number }
 
 export class ForestTrail extends TrailCourse<Kind> {
   readonly mapId: MapId = 'orman_parkuru';
-  readonly title = 'Orman Parkuru';
+  readonly title: string = 'Orman Parkuru';
   readonly dem: KonyaaltiMapJson['dem'];
   readonly pines = 21000;
-  readonly snowLine = SNOW_LINE;
+  readonly snowLine: number;
   /** Share of loose snow on the way; the rest is trodden hard */
   readonly packing = { way: 0.52, pass: 0.56, drift: 0.62 };
   private readonly outer: Heights;
   private readonly inner: Heights;
-  private readonly pools: Pool[] = [];
-  private readonly logs: number[] = [];
+  protected readonly pools: Pool[] = [];
+  protected readonly logs: number[] = [];
 
-  constructor() {
-    super(SPEC);
-    const { st, length } = this;
+  private readonly z0: number;
+
+  constructor(plan = FOREST) {
+    super(plan.course);
+    const { st, length } = this, { land } = plan;
+    this.snowLine = plan.snowLine;
+    this.z0 = plan.z0;
     this.outer = new Heights(-8000, -9300, 64, 251, land);
     // Fine heights around the course; the hillside leans gently towards it, wider where water has to lie level.
-    const n = 460, cell = 12, x0 = -2800, z0 = -4100, near = new Float32Array(n * n).fill(1e9), ny = new Float32Array(n * n), wide = new Float32Array(n * n), who = new Int32Array(n * n);
+    const n = 460, cell = 12, x0 = -2800, z0 = plan.z0, near = new Float32Array(n * n).fill(1e9), ny = new Float32Array(n * n), wide = new Float32Array(n * n), who = new Int32Array(n * n);
     for (const [si, p] of st.entries()) {
-      const k = this.sectionAt(p.s).kind, w = k === 'swamp' ? 62 : k === 'ford' ? 58 : p.s < 90 || p.s > length - 60 ? 70 : k === 'side' ? 20 : 0, R = 9;
+      const k = this.sectionAt(p.s).kind, w = plan.flat(p, k, length), R = 9;
       const ci = Math.round((p.x - x0) / cell), cj = Math.round((p.z - z0) / cell);
       for (let j = Math.max(0, cj - R); j <= Math.min(n - 1, cj + R); j++) for (let i = Math.max(0, ci - R); i <= Math.min(n - 1, ci + R); i++) {
         const d = Math.hypot(x0 + i * cell - p.x, z0 + j * cell - p.z), o = j * n + i;
@@ -127,13 +146,13 @@ export class ForestTrail extends TrailCourse<Kind> {
   }
 
   height(x: number, z: number): number {
-    const e = Math.min(x + 2700, 2650 - x, z + 4000, 1350 - z);
+    const e = Math.min(x + 2700, 2650 - x, z - this.z0 - 100, this.z0 + 5450 - z);
     if (e <= 0) return this.outer.at(x, z);
     const h = this.inner.at(x, z);
     return e >= 200 ? h : this.outer.at(x, z) + (h - this.outer.at(x, z)) * smooth(0, 200, e);
   }
 
-  private layWater(): void {
+  protected layWater(): void {
     for (const q of this.sections) {
       const mid = (q.from + q.to) / 2, len = q.to - q.from;
       if (q.kind === 'ford') {
@@ -151,7 +170,7 @@ export class ForestTrail extends TrailCourse<Kind> {
     }
   }
 
-  private layTrees(): void {
+  protected layTrees(): void {
     const put = (s: number, lat: number, i: number) => {
       const p = this.pointAt(s, lat), f = this.fix(p.x, p.z);
       if (f && f.d < f.hw + 1.9) return;
@@ -176,16 +195,16 @@ export class ForestTrail extends TrailCourse<Kind> {
   }
 
   /** Distance to the open camp ground, negative inside */
-  private campGap(x: number, z: number): number { return Math.hypot(x - 62, z - 14) - 52; }
+  protected campGap(x: number, z: number): number { return Math.hypot(x - 62, z - 14) - 52; }
 
   /** 1 in the middle of a pool, 0 at its shore, negative outside */
-  private inPool(p: Pool, x: number, z: number): number {
+  protected inPool(p: Pool, x: number, z: number): number {
     const dx = x - p.x, dz = z - p.z, u = (dx * p.tx + dz * p.tz) / p.long, v = -dx * p.tz + dz * p.tx;
     return 1 - Math.hypot(u, v) / p.r - (valueNoise(x * 0.17, z * 0.17) - 0.5) * 0.35;
   }
 
-  private snowAt(x: number, z: number, y: number): number {
-    return smooth(SNOW_LINE - 25, SNOW_LINE + 55, y + (valueNoise(x * 0.013, z * 0.013) - 0.5) * 90 + (valueNoise(x * 0.09, z * 0.09) - 0.5) * 26);
+  protected snowAt(x: number, z: number, y: number): number {
+    return smooth(this.snowLine - 25, this.snowLine + 55, y + (valueNoise(x * 0.013, z * 0.013) - 0.5) * 90 + (valueNoise(x * 0.09, z * 0.09) - 0.5) * 26);
   }
 
   biome(x: number, z: number, y: number, slope: number, b: Biome): void {
@@ -252,7 +271,7 @@ export class ForestTrail extends TrailCourse<Kind> {
   }
 
   /** The way is worn down by wheels, and the digger that cut it left the soil in a bank along both sides. */
-  private edge(q: TrailSection<Kind>, f: TrailFix, x: number, z: number): number {
+  protected edge(q: TrailSection<Kind>, f: TrailFix, x: number, z: number): number {
     // Water, logs and the two ends keep level ground
     const flat = (k: Kind): boolean => k === 'ford' || k === 'swamp' || k === 'logs';
     if (flat(q.kind)) return 0;
@@ -321,7 +340,7 @@ export class ForestTrail extends TrailCourse<Kind> {
   cover(x: number, z: number, y: number): number {
     if (this.campGap(x, z) < 3 || this.pools.some((p) => Math.abs(p.x - x) < 90 && Math.abs(p.z - z) < 90 && this.inPool(p, x, z) > -0.35)) return 0;
     const stand = valueNoise(x * 0.009 + 5.5, z * 0.009);
-    return (0.40 + stand * 0.75) * (1 - smooth(1090, 1210, y) * 0.75);
+    return (0.40 + stand * 0.75) * (1 - smooth(this.snowLine + 150, this.snowLine + 270, y) * 0.75);
   }
 
   // --- things to look at --------------------------------------------------------------------------------------------------

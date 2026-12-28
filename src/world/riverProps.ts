@@ -29,7 +29,7 @@ const trunk = (len: number, r0: number, r1: number, hex: number, seg = 8): Geo[]
 const WOOD = [0x5b4533, 0x6a523c, 0x4d3b2b, 0x735c45];
 
 /** Boulder with moss where rain stays */
-function rock(seed: number, detail: number, moss: number): Geo {
+export function rock(seed: number, detail: number, moss: number): Geo {
   const g = new THREE.IcosahedronGeometry(1, detail), p = g.attributes.position, c = new Float32Array(p.count * 3), v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
@@ -52,7 +52,7 @@ function rock(seed: number, detail: number, moss: number): Geo {
 }
 
 /** Keeps only what is near the camera in the scene: thousands of idle objects would cost time in every frame and at the start. */
-class Nearby {
+export class Nearby {
   readonly host = new THREE.Group();
   private readonly cells: Array<{ x: number; y: number; z: number; from: number[]; levels: Array<THREE.Object3D | null>; now: number }> = [];
   private readonly at = new THREE.Vector3(1e9, 0, 0);

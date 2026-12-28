@@ -18,7 +18,7 @@ import { APRON, CityPlan, KERB, walkWidth, type CityJson } from './cityPlan';
 import { CityBuildings } from './cityBuildings';
 import { PROP_LIMITS, createPropModels, type PropKind } from './cityProps';
 import { buildSquare, createFlatMaterial, type CitySquare, type StreetPiece, type StreetWorld } from './cityStreets';
-import type { MapId, GameWorld, MapNavCheckpoint, MapNavData, MapRoadPolyline, WorldBounds } from './worldTypes';
+import type { MapId, GameWorld, MapNavCheckpoint, MapNavData, MapRoadPolyline, NavWay, WorldBounds } from './worldTypes';
 
 export interface KonyaaltiMapJson {
   meta: {
@@ -44,7 +44,7 @@ export interface KonyaaltiMapJson {
   routeW?: number[];
   /** Cross-slope per route vertex: rise per metre towards the right-hand normal (-tz, tx); 0 = level */
   routeC?: number[];
-  roads: Array<{ c: number; w: number; ow?: 1; name?: string; pts: number[] }>;
+  roads: Array<{ c: number; w: number; ow?: 1; name?: string; pts: number[]; /** Half width and cross-slope per point */ ws?: number[]; cs?: number[] }>;
   buildings?: number[];
   waterways?: Array<{ w: number; pts: number[] }>;
   coastline?: number[][];
@@ -57,6 +57,10 @@ export interface KonyaaltiMapJson {
     headingRad: number;
     distKm: number;
     altM: number;
+    /** Only a place to be set down, without a sign */
+    hidden?: true;
+    /** On the maps, but without a road sign */
+    bare?: true;
   }>;
 }
 
@@ -217,6 +221,8 @@ export interface WorldTheme {
   readonly edgeTrees: Array<[number, number, number, number]>;
   /** Own ground colours, see GroundMaterialOptions.look */
   readonly look?: string;
+  /** GLSL condition on the world position `p`: only there the fine ground is drawn, elsewhere the land under it shows (bridges) */
+  readonly fineWhere?: string;
   /** Width (m) over which the ground beside the way runs up to it; missing = wider with the difference in height */
   readonly shoulder?: number;
   /** Other plants in place of the pines */
@@ -226,6 +232,10 @@ export interface WorldTheme {
   height(x: number, z: number): number;
   biome(x: number, z: number, y: number, slope: number, b: Biome): void;
   shape(x: number, z: number, out: NearBase): void;
+  /** Roads of a region, for the maps and the guide */
+  readonly ways?: NavWay[];
+  /** Starting points where trucks are mended; all if missing */
+  stations?(): string[];
   /** Share of tree places with a tree; below 0 no crag stands there either */
   cover(x: number, z: number, y: number): number;
   /** False where no crag may stand */
@@ -655,12 +665,13 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.near = new NearGround((x, z, out) => this.evalNear(x, z, out), 1, true, theme !== null);
     if (theme?.detail) this.near.detail = (x, z, h, d) => theme.detail!(x, z, h, d);
     this.mid = new MidGround(this.near.describeMid, this.near.uniforms.uNRect);
+    this.mid.patched = !!theme?.fineWhere;
     // Chunks and dirt tracks are replaced by the ring wherever that lies
     const cut = { ...this.near.uniforms, uNRect: { value: this.mid.rect } };
-    const look = theme?.look;
-    const midMat = createGroundMaterial('mid', tex.ground, { mid: this.mid.uniforms, look, lush: theme?.lush });
+    const look = theme?.look, region = theme?.fineWhere;
+    const midMat = createGroundMaterial('mid', tex.ground, { mid: this.mid.uniforms, look, region, lush: theme?.lush });
     this.mid.material = midMat;
-    const nearMat = createGroundMaterial('near', tex.ground, { near: this.near.uniforms, look, lush: theme?.lush });
+    const nearMat = createGroundMaterial('near', tex.ground, { near: this.near.uniforms, look, region, lush: theme?.lush });
     this.near.material = nearMat;
     this.terrainMat = createGroundMaterial('chunk', tex.ground, { near: cut, look, lush: theme?.lush });
     this.grass = createGrassField(tex.foliage, this.near.uniforms, GRASS_TUFTS);
@@ -836,7 +847,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
           const prev = vList[vList.length - 1];
           vDist += Math.hypot(x - prev.x, z - prev.z);
         }
-        vList.push({ x, y: this.streetLevel(x, y, z), z, hw: r.w, v: vDist, ln: r.c >= 2 ? 0 : lanes });
+        vList.push({ x, y: this.streetLevel(x, y, z), z, hw: r.ws?.[i / 3] ?? r.w, cb: r.cs?.[i / 3] ?? 0, v: vDist, ln: r.c >= 2 ? 0 : lanes });
       }
       if (vList.length < 2) continue;
 
@@ -862,6 +873,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
         z: cp.z,
         headingRad: cp.headingRad
       };
+      if (cp.hidden) continue;
       this.navCheckpoints.push({
         id: cp.id,
         nameTr: cp.nameTr,
@@ -2075,8 +2087,20 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       roads: this.navRoads,
       checkpoints: this.navCheckpoints,
       coastline: this.coastline,
-      waterways: this.waterways
+      waterways: this.waterways,
+      ways: this.theme?.ways
     };
+  }
+
+  get stations(): Record<string, ProvingGroundSpawn> {
+    const own = this.theme?.stations?.();
+    return own ? Object.fromEntries(Object.entries(this.spawns).filter(([id]) => own.includes(id))) : this.spawns;
+  }
+
+  rebuildGround(x: number, z: number): void {
+    this.obstacleCenter.set(1e9, 1e9);
+    this.near.recenter(x, z, true);
+    this.mid.recenter(x, z, true);
   }
 
   private buildDistantBackdropAndWater(ground: GameTextures['ground']): void {
@@ -2232,6 +2256,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.ownedMats.push(postMat, metalSideMat);
 
     for (const cp of checkpoints) {
+      if (cp.hidden || cp.bare) continue;
       // Forward = (sin(h), cos(h)), Up = (0, 1, 0) => True RIGHT = fwd x up = (-cos(h), 0, sin(h))!
       const rightX = -Math.cos(cp.headingRad);
       const rightZ = Math.sin(cp.headingRad);
@@ -2250,7 +2275,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       pR.position.set(1.3, 1.375, -0.09);
       signGrp.add(pL, pR);
 
-      const tex = createCheckpointSignTexture(cp.nameTr, `${cp.distKm.toFixed(1)} km • ${cp.altM} m`);
+      const tex = createCheckpointSignTexture(cp.nameTr, this.theme?.ways ? `${cp.altM} m` : `${cp.distKm.toFixed(1)} km • ${cp.altM} m`);
       this.ownedTextures.push(tex);
       const faceMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.08 });
       this.ownedMats.push(faceMat);

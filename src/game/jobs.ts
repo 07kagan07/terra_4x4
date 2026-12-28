@@ -7,6 +7,9 @@ import { CARGO, ROOF_KG, bedOf, cargoKind, cargoMesh, type CargoKind } from './c
 import type { Career } from './career';
 import { JobGuide } from './jobGuide';
 import { Wreck } from './wreck';
+import { ForestRegion, PROJECTS, projectDone, type Built, type Need, type Project } from '../world/forestRegion';
+import { PLACES } from '../world/regionPlan';
+import { ahead, loadBuilt, mergeBuilt, saveBuilt } from './regionSave';
 import type { RoomJob, RoomWork } from '../net/multiplayerTypes';
 import type { WreckNetState } from '../net/remoteWreck';
 
@@ -24,6 +27,8 @@ export interface Job {
   level: number;
   pay: number;
   kg: number;
+  /** Counter of the repair these goods are for */
+  aim?: string;
 }
 type Phase = 'go' | 'load' | 'haul' | 'lost' | 'unload' | 'tow' | 'help';
 interface Spot { x: number; z: number }
@@ -37,6 +42,8 @@ export interface JobDeps {
   where: (id: string) => Spot | null;
   wreckOf: (id: string) => WreckNetState | null;
   changed: () => void;
+  /** Something was rebuilt: the ground has to be laid anew */
+  rebuilt: () => void;
   /** Trucks of the others, wrecks included */
   others: () => ReadonlyArray<{ position: Spot }>;
 }
@@ -80,6 +87,10 @@ export class Jobs {
   private spill = 0;
   private world: GameWorld | null = null;
   private course: TrailCourse | null = null;
+  /** The course is a region with things to rebuild */
+  private region: ForestRegion | null = null;
+  /** Loads brought to each repair of this map */
+  built: Built = {};
   private readonly marker = new THREE.Group();
   private pile: THREE.Mesh | null = null;
   private dropped: THREE.Mesh | null = null;
@@ -122,6 +133,9 @@ export class Jobs {
     if (this.active) this.end(p);
     this.world = world;
     this.course = course;
+    this.region = course instanceof ForestRegion ? course : null;
+    this.built = this.region ? loadBuilt(world.mapId) : {};
+    if (this.region?.apply(this.built)) this.d.rebuilt();
     this.guide.setWorld(world, course !== null);
     this.offer();
     if (this.work) this.sync(this.work, p);
@@ -131,16 +145,76 @@ export class Jobs {
   private offer(): void {
     if (!this.world) return;
     const crowd = this.work?.drivers ?? 1, slots = ['h0', 'h1', 'h2', 'r0'];
+    if (this.region) slots.splice(2, 1, ...this.wanted().map((n) => n.slot));
     // Enough for everybody: four people can also be two crews of two
     for (let i = 0; i < Math.max(2, crowd >> 1); i++) slots.push(`d${i}`);
     for (let i = 0; i < Math.max(1, crowd >> 2); i++) slots.push(`q${i}`);
-    for (const o of this.work?.jobs ?? []) { const s = o.id.slice(0, 2); if (!slots.includes(s)) slots.push(s); }
-    const old = new Map([...this.list, ...(this.active ? [this.active] : [])].map((o) => [o.id, o]));
-    this.list = slots.map((s) => { const id = `${s}-${this.gens[s] ?? 0}`; return old.get(id) ?? this.make(s, id); }).filter((o): o is Job => o !== null);
+    for (const o of this.work?.jobs ?? []) { const s = o.id.slice(0, 2); if (!slots.includes(s) && s[0] !== 'b') slots.push(s); }
+    // A repair changes ways and needs, so a region throws its jobs anew; only the one at hand stays
+    const old = new Map([...(this.region ? [] : this.list), ...(this.active ? [this.active] : [])].map((o) => [o.id, o]));
+    const get = (s: string, id: string, aim?: string): Job | null => { const o = old.get(id); return o && (aim === undefined || o.aim === aim) ? o : this.make(s, id, aim); };
+    this.list = slots.map((s) => {
+      const id = `${s}-${(s[0] === 'b' ? this.built : this.gens)[s] ?? 0}`, there = this.work?.jobs.find((o) => o.id === id);
+      return get(s, id, there?.aim);
+    }).filter((o): o is Job => o !== null);
+    // Work that others began while the count was lower goes on
+    for (const o of this.work?.jobs ?? []) if (!this.list.some((j) => j.id === o.id)) { const j = get(o.id.slice(0, 2), o.id, o.aim); if (j) this.list.push(j); }
     this.d.changed();
   }
 
-  private make(slot: string, id: string): Job | null {
+  /** Repairs of the region that still need something */
+  private wanted(): Need[] { return this.region ? PROJECTS.flatMap((p) => p.needs).filter((n) => (this.built[n.slot] ?? 0) < n.count) : []; }
+
+  /** For the list and the page of the region: every repair with what has been brought */
+  get projects(): Array<{ p: Project; done: boolean; needs: Array<{ icon: string; name: string; have: number; count: number }> }> {
+    return this.region ? PROJECTS.map((p) => ({ p, done: projectDone(p, this.built), needs: p.needs.map((n) => { const c = cargoKind(n.cargo)!; return { icon: c.icon, name: c.name, have: Math.min(n.count, this.built[n.slot] ?? 0), count: n.count }; }) })) : [];
+  }
+  projectOf(j: Job): Project | null { return j.aim ? PROJECTS.find((p) => p.needs.some((n) => n.slot === j.aim)) ?? null : null; }
+
+  /** Work in a region leads in every direction, and most of it helps to rebuild something. */
+  private makeThere(slot: string, id: string, aim?: string): Job | null {
+    const R = this.region!, w = this.world!, r = rng(`${w.mapId}-${this.day}-${id}`), crew = slot[0] === 'd' ? 2 : slot[0] === 'q' ? 4 : 0, S = R.sections;
+    if (slot[0] === 'r') {
+      const hard = S.filter((q) => q.level >= 3 && q.kind !== 'ford'), q = hard[Math.floor(r() * hard.length)], way = R.roadAt((q.from + q.to) / 2), mid = R.pointAt((q.from + q.to) / 2);
+      const ends = [way.a, way.b].map((e) => w.spawns[e]), to = this.guide.distance(mid, ends[0]) < this.guide.distance(mid, ends[1]) ? ends[0] : ends[1], km = this.guide.distance(mid, to) / 1000;
+      return { id, crew, kind: 'rescue', cargo: null, from: q.id, to: to.id, fromName: q.name, toName: to.nameTr, km, level: q.level, kg: 0, pay: Math.round((900 + km * 1800 + q.level * 250) / 10) * 10 };
+    }
+    // The first throws of neighbouring slots are alike
+    for (let i = 0; i < 4; i++) r();
+    const all = PROJECTS.flatMap((p) => p.needs), rest = (n: Need): number => n.count - (this.built[n.slot] ?? 0), most = Math.max(0, ...this.wanted().map(rest)), left = this.wanted().filter((n) => rest(n) >= Math.min(crew, most));
+    let need = slot[0] === 'b' ? all.find((n) => n.slot === slot) : aim !== undefined ? all.find((n) => n.slot === aim) : crew && left.length ? left[Math.floor(r() * left.length)] : undefined;
+    let a = need?.from ?? '', b = need?.to ?? '';
+    if (!need) {
+      const n = PLACES.length, i = Math.floor(r() * n), k = (i + 1 + Math.floor(r() * (n - 1))) % n;
+      a = PLACES[i].id;
+      b = PLACES[k].id;
+    }
+    const from = w.spawns[a], to = w.spawns[b], cargo = need ? cargoKind(need.cargo)! : CARGO[('hdq'.indexOf(slot[0]) * 3 + Number(slot[1]) + Number(id.slice(3))) % CARGO.length];
+    const km = this.guide.distance(from, to) / 1000, level = this.guide.level(from, to), kg = level >= 3 ? Math.min(300, cargo.kg) : cargo.kg, share = crew === 4 ? 2.2 : crew ? 1.7 : 1;
+    const pay = Math.round((150 + km * (150 + 110 * level) * (0.8 + kg / 1200) * (1 + cargo.fragile * 0.15)) * share * (need ? 1.2 : 1) / 10) * 10;
+    return { id, crew, kind: 'haul', cargo, from: a, to: b, fromName: from.nameTr, toName: to.nameTr, km, level, pay, kg, aim: need?.slot };
+  }
+
+  /** Takes over what is known about the repairs, tells when something is finished, and hands on what the room does not know. */
+  private learn(b: unknown, live: boolean): void {
+    const R = this.region, w = this.world;
+    if (!R || !w) return;
+    const next = mergeBuilt(this.built, b);
+    if (!ahead(next, this.built)) return;
+    const before = this.built, ready = PROJECTS.filter((p) => projectDone(p, next) && !projectDone(p, before));
+    this.built = next;
+    saveBuilt(w.mapId, next);
+    if (R.apply(next)) this.d.rebuilt();
+    if (!ready.length) return;
+    const prize = live ? 1500 * ready.length : 0, all = PROJECTS.every((p) => projectDone(p, next));
+    if (prize) this.career.earn(prize);
+    this.d.sound('paid');
+    // After the message about the pay
+    window.setTimeout(() => this.d.alert(`${ready[0].icon} ${ready[0].done}${prize ? ` Ödül: +${prize.toLocaleString('tr')} ₺` : ''}${all ? ' 🎉 Bölgenin tamamı onarıldı!' : ''}`, 'success', 8000), live ? 3500 : 0);
+  }
+
+  private make(slot: string, id: string, aim?: string): Job | null {
+    if (this.region) return this.makeThere(slot, id, aim);
     const w = this.world!, spots = Object.values(w.spawns), r = rng(`${w.mapId}-${this.day}-${id}`), S = this.course?.sections, crew = slot[0] === 'd' ? 2 : slot[0] === 'q' ? 4 : 0;
     if (slot[0] === 'r') {
       if (!S) return null;
@@ -178,7 +252,7 @@ export class Jobs {
   take(id: string, p: VehiclePhysics): void {
     const j = this.list.find((o) => o.id === id);
     if (!j || !this.world || !this.state(j).can) return;
-    if (this.work) { this.d.send({ a: 'take', id, day: this.day }); return; }
+    if (this.work) { this.d.send({ a: 'take', id, day: this.day, aim: j.aim }); return; }
     if (this.active) this.end(p);
     this.begin(j, p);
   }
@@ -225,6 +299,8 @@ export class Jobs {
       this.wreck = new Wreck(this.scene, this.world!, p, p.spec.id === 'jimny' ? 'jimny' : s[0] as VehicleId, s[1], s[3], Math.atan2(2 * (s[4] * s[6] + s[7] * s[5]), 1 - 2 * (s[4] ** 2 + s[5] ** 2)));
     } else if (this.course) {
       const q = this.course.sections.find((o) => o.id === j.from)!, course = this.course, spots = [0.4, 0.25, 0.55, 0.7, 0.1].map((f) => course.pointAt(q.from + (q.to - q.from) * f, 0.5));
+      // In a region it may have to be pulled back the way it came
+      if (this.region) { const to = this.world!.spawns[j.to], a = course.pointAt(q.from), b = course.pointAt(q.to); if (this.guide.distance(a, to) < this.guide.distance(b, to)) for (const o of spots) o.heading += Math.PI; }
       // Somebody else may be busy with the same rescue
       const others = this.d.others(), at = spots.find((o) => others.every((c) => Math.hypot(c.position.x - o.x, c.position.z - o.z) > 8)) ?? spots[0];
       // The little one cannot pull two tons through sand
@@ -251,11 +327,15 @@ export class Jobs {
     }
     const T = this.d.team();
     if (!this.world || w.map !== this.world.mapId || !T) return;
+    if (this.region) {
+      this.learn(w.built, !joined);
+      if (ahead(this.built, w.built ?? {})) this.d.send({ a: 'bring', built: this.built });
+    }
     this.mine = w.jobs.find((o) => o.members.includes(T.id)) ?? null;
     if (joined && mine && !this.mine && w.gens[mine.id.slice(0, 2)] === undefined && (w.day === this.day || !w.jobs.length)) {
       // Begun before the room was there, or before the server forgot it
       this.grace = performance.now() + 4000;
-      this.d.send({ a: 'take', id: mine.id, day: this.day });
+      this.d.send({ a: 'take', id: mine.id, day: this.day, aim: mine.aim });
       if (carrying) this.d.send({ a: 'load' });
       return;
     }
@@ -526,7 +606,8 @@ export class Jobs {
     const j = this.active!, q = (0.35 + 0.65 * this.health) * (j.cargo && this.kg < j.kg ? 0.6 : 1);
     if (!this.work) {
       this.paid(p, j.id, q, 1);
-      this.gens = { ...this.gens, [j.id.slice(0, 2)]: Number(j.id.slice(3)) + 1 };
+      if (j.id[0] !== 'b') this.gens = { ...this.gens, [j.id.slice(0, 2)]: Number(j.id.slice(3)) + 1 };
+      if (j.aim) this.learn({ [j.aim]: (this.built[j.aim] ?? 0) + 1 }, true);
       this.offer();
       return;
     }
@@ -562,7 +643,7 @@ export class Jobs {
     const j = this.active;
     if (j?.id !== id) return;
     // Jobs for a crew are priced for it already
-    const sum = Math.round(j.pay * q * (n > 1 && !j.crew ? 1.5 : 1));
+    const sum = Math.round(j.pay * q * (n > 1 && !j.crew ? 1.5 : 1) * (this.region?.bonus ?? 1));
     this.end(p);
     this.finished++;
     this.career.earn(sum, true);

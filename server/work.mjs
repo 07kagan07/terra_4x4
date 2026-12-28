@@ -1,16 +1,17 @@
 /**
  * The jobs of a room; several can run side by side. Kinds by the first letter of the id:
- * h = goods for any number of people, r = stranded truck, d and q = goods for exactly two or four people, where
+ * h = goods for any number of people, b = the same for a repair of the region (`built` counts what has arrived), r = stranded truck, d and q = goods for exactly two or four people, where
  * everybody can bring only one load, so nobody can do it alone. All who work on a job are paid the same when it is done.
  * A stranded truck is moved by one player's game (`owner`).
  */
 const LEFT_GRACE_MS = 20000;
 const MAX_LOADS = 8;
 /** slot, kind, generation: a finished job makes room for the next one in its slot */
-const ID = /^(([hrdq])\d)-(\d{1,6})$/;
-const CREW = { h: 0, r: 0, d: 2, q: 4 };
+const ID = /^(([hrdqb])\d)-(\d{1,6})$/;
+const CREW = { h: 0, b: 0, r: 0, d: 2, q: 4 };
 
-export const newWork = () => ({ day: new Date().toISOString().slice(0, 10), gens: {}, jobs: new Map() });
+export const newWork = () => ({ day: new Date().toISOString().slice(0, 10), gens: {}, built: {}, jobs: new Map() });
+const NEED = /^b\d$/;
 
 const onRoad = (p) => p.driving || p.lastState !== null;
 const drivers = (room) => [...room.peers.values()].filter(onRoad);
@@ -21,12 +22,12 @@ const places = (job) => (job.crew ? job.crew - job.done - people(job).filter((m)
 const loaded = (job) => job.carry.size + [...job.away.values()].filter((m) => m.carry).length;
 
 export function workView(room) {
-  const { day, gens, jobs } = room.work;
+  const { day, gens, built, jobs } = room.work;
   return {
-    map: room.map, day, gens, drivers: drivers(room).length,
+    map: room.map, day, gens, built, drivers: drivers(room).length,
     jobs: [...jobs.values()].map((j) => ({
       id: j.id, kind: j.kind, crew: j.crew, by: j.by, need: j.need, done: j.done, open: places(j), carry: [...j.carry],
-      members: [...j.members.keys()], gave: [...j.members].filter(([, m]) => m.gave).map(([id]) => id), owner: j.owner, tow: j.tow
+      members: [...j.members.keys()], gave: [...j.members].filter(([, m]) => m.gave).map(([id]) => id), owner: j.owner, tow: j.tow, aim: j.aim
     }))
   };
 }
@@ -47,7 +48,8 @@ function settle(room, say) {
       say({ t: 'work_paid', id: job.id, q: Math.round((job.sum / job.done) * 1000) / 1000, n: job.members.size });
       W.jobs.delete(job.id);
       const [, slot, , gen] = ID.exec(job.id);
-      W.gens[slot] = Number(gen) + 1;
+      if (job.aim) W.built[job.aim] = Math.min(999, (W.built[job.aim] ?? 0) + job.done);
+      if (!NEED.test(slot)) W.gens[slot] = Number(gen) + 1;
     }
   }
   say({ t: 'work', w: workView(room) });
@@ -71,6 +73,11 @@ function takeOut(job, client) {
 
 export function onWork(room, client, msg, say) {
   const W = room.work, job = jobOf(room, client.id), me = job?.members.get(client.id);
+  if (msg.a === 'bring') {
+    // Every player keeps the progress and brings it back; the highest count wins
+    if (msg.built && typeof msg.built === 'object') for (const [k, v] of Object.entries(msg.built).slice(0, 10)) if (NEED.test(k) && Number.isInteger(v) && v > 0 && v < 1000) W.built[k] = Math.max(W.built[k] ?? 0, v);
+    return settle(room, say);
+  }
   if (!onRoad(client)) return settle(room, say);
   switch (msg.a) {
     case 'take': {
@@ -81,13 +88,13 @@ export function onWork(room, client, msg, say) {
       if (!there) {
         // Work begun before the room, or before the server was restarted, goes on in it
         if (!Object.keys(W.gens).length && !W.jobs.size && /^\d{4}-\d\d-\d\d$/.test(msg.day)) W.day = msg.day;
-        W.gens[slot] ??= Number(gen);
-        if (W.gens[slot] !== Number(gen) || W.day !== msg.day) break;
+        if (kind !== 'b') W.gens[slot] ??= Number(gen);
+        if ((kind === 'b' ? W.built[slot] ?? 0 : W.gens[slot]) !== Number(gen) || W.day !== msg.day) break;
       }
       if (job) { takeOut(job, client); refit(job); }
       client.declined = null;
       if (there) { there.members.set(client.id, { gave: false }); refit(there); break; }
-      const next = { id: msg.id, kind: kind === 'r' ? 'rescue' : 'haul', crew, by: client.id, need: crew || 1, done: 0, sum: 0, carry: new Set(), members: new Map([[client.id, { gave: false }]]), away: new Map(), owner: kind === 'r' ? client.id : null, tow: false };
+      const next = { id: msg.id, kind: kind === 'r' ? 'rescue' : 'haul', crew, by: client.id, need: crew || 1, done: 0, sum: 0, carry: new Set(), members: new Map([[client.id, { gave: false }]]), away: new Map(), owner: kind === 'r' ? client.id : null, tow: false, aim: kind === 'b' ? slot : typeof msg.aim === 'string' && NEED.test(msg.aim) ? msg.aim : undefined };
       W.jobs.set(next.id, next);
       fill(room, next);
       break;

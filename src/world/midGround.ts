@@ -57,6 +57,9 @@ export class MidGround {
   private fullUpload = true;
 
   /** `describe` fills one vertex; indices are world position / MG_CELL. */
+  /** The near patch leaves a part of its square to this ring, so nothing under it may be skipped */
+  patched = false;
+
   constructor(private readonly describe: (ix: number, iz: number, out: MidCell) => void, private readonly hole: { value: THREE.Vector3 }) {
     this.texH = new THREE.DataTexture(this.heights, MG_N, MG_N, THREE.RGFormat, THREE.FloatType);
     this.texH.minFilter = this.texH.magFilter = THREE.NearestFilter;
@@ -141,7 +144,7 @@ export class MidGround {
     const h = this.hole.value, B = (MG_N / BLOCKS) * MG_CELL;
     this.blocks.forEach((m, i) => {
       const x0 = this.ox * MG_CELL + (i % BLOCKS) * B, z0 = this.oz * MG_CELL + ((i / BLOCKS) | 0) * B;
-      m.visible = !(x0 > h.x - h.z && x0 + B < h.x + h.z && z0 > h.y - h.z && z0 + B < h.y + h.z);
+      m.visible = this.patched || !(x0 > h.x - h.z && x0 + B < h.x + h.z && z0 > h.y - h.z && z0 + B < h.y + h.z);
     });
   }
 

@@ -97,7 +97,7 @@ function sendJson(ws, payload) {
   }
 }
 
-const MAPS = ['proving_ground', 'konyaalti_feslikan', 'orman_parkuru', 'kanyon_parkuru', 'buzul_parkuru', 'nehir_parkuru'];
+const MAPS = ['proving_ground', 'konyaalti_feslikan', 'orman_parkuru', 'kanyon_parkuru', 'buzul_parkuru', 'nehir_parkuru', 'orman_bolgesi'];
 function sanitizeMap(map) {
   return MAPS.includes(map) ? map : null;
 }
@@ -487,6 +487,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           if (room.hostId === client.id && map && map !== room.map && (client.mayAll || !isLocked(map))) {
             room.map = map;
             room.work.jobs.clear();
+            room.work.built = {};
             // Whoever does not know the code cannot come along
             if (isLocked(map)) for (const p of [...room.peers.values()]) if (!p.mayAll) { removeClientFromRoom(p); refuseMap(p); }
             broadcastRoom(room, { t: 'room_map', map });

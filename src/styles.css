@@ -90,9 +90,8 @@ html, body, #app {
 .brand-header h1 { margin: 0; font-size: 22px; letter-spacing: 0.8px; }
 .brand-header h1 b { color: var(--accent); }
 
-.vehicle-selector, .map-mode-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.vehicle-selector { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.vehicle-card .vc-name, .vehicle-card .vc-spec { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.vehicle-selector, .map-mode-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.vehicle-card .vc-name, .vehicle-card .vc-spec, .map-card span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
 .vehicle-card, .map-card {
   display: flex;
@@ -2005,7 +2004,7 @@ input[type="text"]:focus {
   .vc-make, .vc-drive, .mc-sub { display: none; }
   .vc-name { font-size: 15px; margin: 0; }
   .vehicle-card .color-dots { margin-top: 5px; gap: 6px; }
-  .map-card { padding: 9px 10px; }
+  .map-card { padding: 8px 10px; }
   .map-card .mc-title { font-size: 13px; }
 }
 
@@ -2265,3 +2264,8 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
   .board-table td:first-child { max-width: 82px; }
   .board-dot { width: 8px; height: 8px; margin-right: 4px; }
 }
+
+/* Region: what is being rebuilt */
+.rg-need { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
+.rg-need i { flex: 1; max-width: 150px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.rg-need u { display: block; height: 100%; background: #ffb02e; }

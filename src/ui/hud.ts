@@ -583,7 +583,7 @@ export class OffroadHud {
     this.selectedSpawn = items[0][0];
     if (this.elSpawnPickLabel) {
       this.elSpawnPickLabel.textContent =
-        COURSES[mapId] ? 'Başlangıç (🟢 kolay → 🔴 çok zor)' : mapId === 'proving_ground' ? 'Test istasyonu' : 'Başlangıç';
+        COURSES[mapId]?.region ? 'Nereden başlayalım' : COURSES[mapId] ? 'Başlangıç (🟢 kolay → 🔴 çok zor)' : mapId === 'proving_ground' ? 'Test istasyonu' : 'Başlangıç';
     }
 
     this.elSpawnSelect?.replaceChildren(...items.map(([id, label]) => new Option(label, id)));
@@ -619,8 +619,8 @@ export class OffroadHud {
 
   updateGpsStats(stats: GpsHudStats): void {
     if (this.elGpsLandmark) this.elGpsLandmark.textContent = stats.landmarkName;
-    if (this.elGpsAlt) this.elGpsAlt.textContent = `${stats.altM} m • %${stats.progressPct}`;
-    if (this.elGpsRem) this.elGpsRem.textContent = `${stats.remainingKm.toFixed(1)} km`;
+    if (this.elGpsAlt) this.elGpsAlt.textContent = stats.nearM === undefined ? `${stats.altM} m • %${stats.progressPct}` : `${stats.altM} m`;
+    if (this.elGpsRem) this.elGpsRem.textContent = `${((stats.nearM ?? stats.remainingKm * 1000) / 1000).toFixed(1)} km`;
   }
 
   openGarage(): void {
