@@ -6,6 +6,8 @@ import { newWork, onWork, workBack, workJoined, workLeft, workView } from './wor
 
 const MAX_ROOM_PLAYERS = 8;
 const HEARTBEAT_MS = 15000;
+/** So long without a word: a connection of the same player that is taken for dead. A game sends 20 times a second. */
+const GHOST_MS = 800;
 const CHAT_COOLDOWN_MS = 400;
 const HORN_COOLDOWN_MS = 600;
 const SOIL_RESET_COOLDOWN_MS = 2000;
@@ -318,6 +320,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
       /** Was on the road already when it came in */
       driving: false,
       key: null,
+      heardMs: Date.now(),
       /** Job this player has walked away from */
       declined: null,
       lastChatMs: 0,
@@ -339,7 +342,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
 
     ws.on('message', (raw, isBinary) => {
       client.isAlive = true;
-      const now = Date.now();
+      const now = client.heardMs = Date.now();
       client.budget = Math.min(MESSAGES_PER_S * 2, client.budget + ((now - client.budgetMs) / 1000) * MESSAGES_PER_S);
       client.budgetMs = now;
       if (client.budget < 1) return;
@@ -382,7 +385,9 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
         case 'join': {
           const targetCode = normalizeRoomCode(msg.room);
           let room = rooms.get(targetCode);
-          if (room && !room.peers.has(client.id) && room.peers.size >= MAX_ROOM_PLAYERS) {
+          // The old, silent connection of somebody who comes back: behind a proxy it takes long until it is known to be dead
+          const key = sanitizeKey(msg.key), ghost = room && key && msg.again === true ? [...room.peers.values()].find((p) => p !== client && p.key === key && Date.now() - p.heardMs > GHOST_MS) : null;
+          if (room && !room.peers.has(client.id) && room.peers.size - (ghost ? 1 : 0) >= MAX_ROOM_PLAYERS) {
             sendJson(ws, {
               t: 'error',
               code: 'ROOM_FULL',
@@ -398,6 +403,18 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             return;
           }
 
+          if (ghost) {
+            const alone = room.peers.size === 1;
+            removeClientFromRoom(ghost);
+            if (alone) {
+              // The room stays for the one who is just coming back
+              rooms.set(targetCode, room);
+              workLeft(room, ghost, () => {});
+              room.hostId = client.id;
+            }
+            ghost.ws.terminate();
+          }
+
           // Leave any previous room cleanly first
           removeClientFromRoom(client);
           room = rooms.get(targetCode);
@@ -408,7 +425,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           client.lastState = null;
           client.ready = msg.ready === true;
 
-          const key = sanitizeKey(msg.key), founder = room && key !== null && key === room.founderKey;
+          const founder = room && key !== null && key === room.founderKey;
           const fresh = !room;
           if (!room) {
             room = { code: targetCode, started: false, work: newWork(), peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null, laps: new Map(), listed: targetCode === 'GENEL' || msg.listed === true };
