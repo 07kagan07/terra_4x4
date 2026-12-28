@@ -148,7 +148,7 @@ export function createPineAssets(renderer: THREE.WebGLRenderer, tex: FoliageText
     }
     return g;
   });
-  const leafy = { side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0.55 };
+  const leafy = { side: THREE.DoubleSide, alphaToCoverage: true, roughness: 1, metalness: 0, envMapIntensity: 0.55 };
   const pine = {
     trunk,
     canopy,
@@ -187,14 +187,39 @@ function snowyFoliage(mat: THREE.MeshStandardMaterial, line: number): void {
   mat.customProgramCacheKey = () => 'foliage-snow';
 }
 
-/** Double-sided cards normally flip their normal on the back face, which would undo the crown shading. */
+/**
+ * Double-sided cards normally flip their normal on the back face, which would undo the crown shading. Every tree gets its
+ * own shade of green, the foot of the crown is darker, and needles between the eye and the sun let some of it through.
+ */
 function smoothFoliageNormals(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
   mat.onBeforeCompile = (s) => {
-    s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTree;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vTree = vec3(1.0);
+        #ifdef USE_INSTANCING
+        vec2 th = fract(sin(vec2(dot(instanceMatrix[3].xz, vec2(12.99, 78.23)), dot(instanceMatrix[3].xz, vec2(39.35, 11.14)))) * 4375.85);
+        vTree = mix(vec3(0.80, 0.90, 0.92), vec3(1.20, 1.06, 0.84), th.x) * (0.80 + 0.36 * th.y);
+        #endif
+        vTree *= 0.70 + 0.30 * smoothstep(0.5, 9.0, position.y);`);
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTree;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= vTree;')
+      .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${THROUGH}`);
   };
   mat.customProgramCacheKey = () => 'foliage';
   return weatherSurface(mat, 'leaf');
 }
+
+/** Sunlight through thin leaves. `directLight` still holds the sun, which three.js adds last, with its shadow. */
+export const THROUGH = /* glsl */ `
+  #if NUM_DIR_LIGHTS > 0
+  {
+    float turned = saturate(0.5 - 0.5 * dot(geometryNormal, directLight.direction)), against = saturate(-dot(geometryViewDir, directLight.direction));
+    reflectedLight.directDiffuse += directLight.color * material.diffuseColor * vec3(1.15, 1.05, 0.45) * RECIPROCAL_PI * turned * (0.25 + 0.9 * against * against);
+  }
+  #endif`;
 
 /**
  * Grass that lives entirely on the GPU: every tuft owns a fixed slot in the toroidal near-ground grid, reads its
@@ -222,7 +247,7 @@ export function createGrassField(tex: FoliageTextures, near: Pick<NearUniforms, 
   geo.setAttribute('aSlot', new THREE.InstancedBufferAttribute(slot, 4));
   geo.instanceCount = count;
 
-  const mat = new THREE.MeshStandardMaterial({ map: tex.grassCard, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0.7 });
+  const mat = new THREE.MeshStandardMaterial({ map: tex.grassCard, alphaTest: 0.36, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0.7 });
   const time = { value: 0 };
   mat.userData.time = time;
   weatherSurface(mat, 'leaf');
