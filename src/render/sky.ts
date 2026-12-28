@@ -10,9 +10,9 @@ uniform float uTime; uniform float uLinear; uniform sampler2D uNoise;
 varying vec3 vDir;
 // uSkyP: warm haze around the sun, sun disc, stars, moon.  uCloudP: cover threshold, opacity, haze that hides the sky
 float n2(vec2 p) { return texture2D(uNoise, p / 256.0).r; }
-float fbm(vec2 p) {
+float fbm(vec2 p, int n) {
   float s = 0.0, a = 0.5;
-  for (int i = 0; i < 5; i++) { s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; }
+  for (int i = 0; i < n; i++) { s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; }
   return s;
 }
 float starField(vec3 d) {
@@ -36,9 +36,9 @@ void main() {
   }
   if (d.y > 0.02) {
     vec2 p = d.xz / (d.y + 0.14) * 3.1 + uTime * vec2(0.010, 0.004);
-    float f = fbm(p);
+    float f = fbm(p, 5);
     float cover = smoothstep(uCloudP.x, uCloudP.x + 0.22, f);
-    float lit = fbm(p + uSun.xz * 0.35);
+    float lit = fbm(p + uSun.xz * 0.35, 3) + 0.047;
     float shade = clamp(0.62 + (f - lit) * 3.2, 0.0, 1.0);
     vec3 cloud = mix(uCloudDark, uCloudLit, shade);
     cloud += uWarm * pow(sd, 10.0) * uSkyP.x * 0.6;
@@ -61,7 +61,8 @@ void main() {
     col = pow(clamp(col, 0.0, 1.0), vec3(2.2)) * 1.25;
     col += vec3(1.0, 0.88, 0.70) * smoothstep(0.985, 0.999, sd) * 18.0;
   }
-  gl_FragColor = vec4(col, 1.0);
+  // A little noise: the smooth evening sky would show steps otherwise
+  gl_FragColor = vec4(col + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, 1.0);
 }`;
 
 function noiseTexture(): THREE.DataTexture {

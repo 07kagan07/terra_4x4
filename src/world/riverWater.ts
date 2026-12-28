@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ATMO } from '../render/atmosphere';
+import { ATMO, HAZE, HAZE_GLSL } from '../render/atmosphere';
 import { WATER_LIGHT } from './waterShader';
 import { smooth } from './trailCourse';
 import type { Stream } from './riverValley';
@@ -7,14 +7,15 @@ import type { Stream } from './riverValley';
 /** Clear mountain water: the gravel shows through where it is shallow, ripples and foam run with the stream. */
 
 const LIGHT = /* glsl */ `
-uniform vec3 uLit; uniform vec3 uSunC; uniform vec3 uFogC; uniform vec2 uFogA; uniform vec4 uWake[10]; uniform vec2 uWakeT; uniform vec3 uSunW; uniform vec4 uWx2;
+uniform vec3 uLit; uniform vec3 uSunC; uniform vec3 uFogC; uniform vec2 uFogA; uniform vec3 uSkyZ; uniform vec4 uWake[10]; uniform vec2 uWakeT; uniform vec3 uSunW; uniform vec4 uWx2;
 float h21(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 float vn(vec2 p) { vec2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f); return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + 1.0), f.x), f.y); }
-vec3 haze(vec3 c, float d) { float k = 0.00028 + uFogA.x; return mix(c, mix(vec3(0.745, 0.815, 0.875) * uLit, uFogC, uFogA.y), clamp(1.0 - exp(-k * k * d * d), 0.0, 1.0)); }`;
+${HAZE_GLSL}
+vec3 haze(vec3 c, vec3 p) { return airHaze(c, p - cameraPosition, 0.00022 + uFogA.x, mix(vec3(0.745, 0.815, 0.875) * uLit, uFogC, uFogA.y)); }`;
 
 function waterMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { ...WATER_LIGHT, uSunW: ATMO.uSunW, uWx2: ATMO.uWx2 },
+    uniforms: { ...WATER_LIGHT, ...HAZE, uSunW: ATMO.uSunW, uWx2: ATMO.uWx2 },
     transparent: true, depthWrite: false,
     vertexShader: /* glsl */ `
       attribute vec4 aFlow; varying vec4 vFlow; varying vec3 vP; varying float vD;
@@ -49,11 +50,11 @@ function waterMaterial(): THREE.ShaderMaterial {
         vec3 N = normalize(vec3(-s.x, 1.0, -s.y)), V = normalize(cameraPosition - vP), R = reflect(-V, N);
         float fr = 0.03 + 0.97 * pow(1.0 - max(0.0, dot(N, V)), 4.5);
         // Near the horizon the wooded slopes are mirrored, above them the sky
-        vec3 sky = mix(vec3(0.17, 0.25, 0.15), mix(vec3(0.78, 0.84, 0.86), vec3(0.56, 0.70, 0.84), smoothstep(0.3, 0.9, R.y)), smoothstep(0.10, 0.34, R.y));
+        vec3 sky = mix(vec3(0.17, 0.25, 0.15) * uLit, mix(uFogC, uSkyZ, smoothstep(0.2, 1.0, R.y) * 0.65), smoothstep(0.10, 0.34, R.y));
         vec3 body = mix(vec3(0.34, 0.42, 0.33), vec3(0.10, 0.25, 0.23), smoothstep(0.1, 0.95, depth));
         // Bog water: brown and murky, without any current
         body = mix(body, vec3(0.17, 0.13, 0.075), still);
-        vec3 col = mix(body, sky, clamp(fr * 0.9, 0.0, 0.9)) * uLit;
+        vec3 col = mix(body * uLit, sky, clamp(fr * 0.9, 0.0, 0.9));
         col += uSunC * vec3(1.0, 0.93, 0.80) * pow(max(0.0, dot(N, normalize(uSunW + V))), 260.0) * 1.6;
         // Foam in rapids, along the shore and behind the wheels
         float n = vn(vec2(q.x * 1.7, q.y * 0.8)) * 0.6 + vn(vec2(q.x * 4.3 + 3.0, q.y * 2.3)) * 0.4;
@@ -65,7 +66,7 @@ function waterMaterial(): THREE.ShaderMaterial {
         foam *= 1.0 - still * 0.9;
         float a = mix(0.24 + still * 0.3, 0.90, smoothstep(0.0, 0.85 - still * 0.5, depth));
         a = clamp(a + fr * 0.75 + foam, 0.0, 0.97) * smoothstep(-0.015, 0.05, depth);
-        gl_FragColor = vec4(haze(col, vD), a);
+        gl_FragColor = vec4(haze(col, vP), a);
       }`
   });
 }
@@ -73,18 +74,18 @@ function waterMaterial(): THREE.ShaderMaterial {
 /** Falling water, on a sheet whose uv runs across and down (m) */
 function fallMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { ...WATER_LIGHT, uSunW: ATMO.uSunW, uWx2: ATMO.uWx2 },
+    uniforms: { ...WATER_LIGHT, ...HAZE, uSunW: ATMO.uSunW, uWx2: ATMO.uWx2 },
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    vertexShader: 'attribute vec3 aFall; varying vec3 vF; varying float vD; void main() { vF = aFall; vec4 m = modelViewMatrix * vec4(position, 1.0); vD = -m.z; gl_Position = projectionMatrix * m; }',
+    vertexShader: 'attribute vec3 aFall; varying vec3 vF; varying vec3 vP; void main() { vF = aFall; vec4 m = modelViewMatrix * vec4(position, 1.0); vP = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * m; }',
     fragmentShader: /* glsl */ `
       ${LIGHT}
-      varying vec3 vF; varying float vD; // across (m), down (m), share of the width -1..1
+      varying vec3 vF; varying vec3 vP; // across (m), down (m), share of the width -1..1
       void main() {
         float t = uWakeT.x, y = vF.y - t * 7.0 - vF.y * vF.y * 0.02;
         float n = vn(vec2(vF.x * 2.6, y * 0.55)) * 0.55 + vn(vec2(vF.x * 6.7 + 9.0, y * 1.1)) * 0.45, strand = vn(vec2(vF.x * 1.1, vF.y * 0.05 + 4.0));
         float a = smoothstep(0.18, 0.62, n * 0.75 + strand * 0.55) * (1.0 - smoothstep(0.55, 1.0, abs(vF.z) + (n - 0.5) * 0.5));
         vec3 col = mix(vec3(0.60, 0.72, 0.74), vec3(0.95, 0.98, 1.0), smoothstep(0.3, 0.8, n)) * uLit;
-        gl_FragColor = vec4(haze(col, vD), a * 0.93);
+        gl_FragColor = vec4(haze(col, vP), a * 0.93);
       }`
   });
 }

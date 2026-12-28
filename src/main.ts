@@ -38,6 +38,7 @@ import { TerrainParticleSystem } from './effects/particles';
 import { OffroadSoundEngine } from './audio/soundEngine';
 import { loadGameTextures, type GameTextures } from './render/groundLayers';
 import { installLightCulling } from './render/lightCulling';
+import { installSunShadow } from './render/sunShadow';
 import { ResolutionGovernor } from './render/resolutionGovernor';
 import { InputManager } from './controls/inputManager';
 import type { PadAction } from './controls/controlSettings';
@@ -342,7 +343,7 @@ class OffroadProvingGroundApp {
     this.renderer.debug.checkShaderErrors = new URLSearchParams(window.location.search).has('debug');
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = THREE.CustomToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -2754,6 +2755,7 @@ function showStartupError(err: unknown): void {
 }
 
 installLightCulling();
+installSunShadow();
 void loadGameTextures().then((textures) => {
   const app = new OffroadProvingGroundApp(textures);
   if (new URLSearchParams(window.location.search).has('debug')) {

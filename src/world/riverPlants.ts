@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { weatherSurface } from '../render/atmosphere';
-import { seeThrough } from '../render/foliage';
+import { seeThrough, THROUGH } from '../render/foliage';
 
 /** Leaves, ferns and tea drawn in code */
 
@@ -68,8 +68,8 @@ const teaWall = (g: CanvasRenderingContext2D, r: () => number): void => {
 
 /** Double-sided cards normally flip their normal on the back face, which would undo the crown shading. */
 export function leafMaterial(map: THREE.Texture, alphaTest: number, see = false): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest, side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0.55 });
-  m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'); };
+  const m = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0.55 });
+  m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;').replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${THROUGH}`); };
   m.customProgramCacheKey = () => 'foliage-valley';
   weatherSurface(m, 'leaf');
   return see ? seeThrough(m) : m;
