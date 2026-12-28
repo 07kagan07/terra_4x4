@@ -1,3 +1,4 @@
+import type { CityTraffic } from './cityTraffic';
 import type * as THREE from 'three';
 import type { HeightQueryWorld } from '../physics/tireContactTypes';
 import type { WinchAnchor, ProvingGroundSpawn } from './testBenchTerrain';
@@ -44,6 +45,8 @@ export interface GameWorld extends HeightQueryWorld {
   resetSoilDeformation(): void;
   updateStreaming?(pos: THREE.Vector3, forceImmediate?: boolean): void;
   updateWater?(timeSec: number, sunDir: THREE.Vector3): void;
+  /** Moving cars of the town */
+  readonly traffic?: CityTraffic | null;
   getMapNavData?(): MapNavData;
   dispose?(): void;
 }

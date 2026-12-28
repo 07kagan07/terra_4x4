@@ -98,6 +98,8 @@ export class MultiplayerClient {
   /** Map the room is on; the host's choice */
   roomMap: MapId | null = null;
   hostId: string | null = null;
+  /** Clock of the server minus the clock of this computer (ms) */
+  clockOffset = 0;
   private pendingRoom = 'GENEL';
   private pendingProfile: { name: string; vehicleId: VehicleId; color: string } = {
     name: 'Sürücü',
@@ -418,6 +420,7 @@ export class MultiplayerClient {
       case 'welcome': {
         this.localId = String(msg.id);
         this.localSlot = Number(msg.slot) || 0;
+        if (typeof msg.now === 'number') this.clockOffset = msg.now - Date.now();
         this.lanUrl = typeof msg.lanUrl === 'string' ? msg.lanUrl : null;
         const room = String(msg.room);
         const peers = Array.isArray(msg.peers) ? (msg.peers as PeerWithState[]) : [];

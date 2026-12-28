@@ -24,7 +24,7 @@ const paint = (g: THREE.BufferGeometry, hex: number, y0Shade = 1): THREE.BufferG
   for (const k of Object.keys(q.attributes)) if (!['position', 'normal', 'uv', 'color', 'aLamp'].includes(k)) q.deleteAttribute(k);
   return q;
 };
-const box = (w: number, h: number, d: number, x: number, y: number, z: number, hex: number, ry = 0, rx = 0): THREE.BufferGeometry =>
+export const box = (w: number, h: number, d: number, x: number, y: number, z: number, hex: number, ry = 0, rx = 0): THREE.BufferGeometry =>
   paint(new THREE.BoxGeometry(w, h, d).rotateX(rx).rotateY(ry).translate(x, y, z), hex);
 const tube = (r0: number, r1: number, h: number, x: number, y: number, z: number, hex: number, seg = 7): THREE.BufferGeometry =>
   paint(new THREE.CylinderGeometry(r1, r0, h, seg).translate(x, y + h / 2, z), hex);
@@ -136,7 +136,7 @@ function leafTexture(): THREE.CanvasTexture {
 }
 
 /** Saloon or hatchback from a side profile; glass is dark in the vertex colours, so the instance colour only tints paint. */
-function car(van: boolean): THREE.BufferGeometry {
+export function car(van: boolean): THREE.BufferGeometry {
   const L = van ? 4.7 : 4.3, W = van ? 1.86 : 1.76, prof = (pts: number[][], w: number, hex: number, taper: number): THREE.BufferGeometry => {
     const s = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y))), g = new THREE.ExtrudeGeometry(s, { depth: w, bevelEnabled: false, steps: 1 });
     g.translate(0, 0, -w / 2);
@@ -162,7 +162,7 @@ function car(van: boolean): THREE.BufferGeometry {
   return merge(parts);
 }
 
-function farCar(van: boolean): THREE.BufferGeometry {
+export function farCar(van: boolean): THREE.BufferGeometry {
   const L = van ? 4.7 : 4.3, W = van ? 1.86 : 1.76, h = van ? 1.74 : 1.42;
   return merge([
     box(W, 0.6, L, 0, 0.66, 0, 0xffffff), box(W * 0.9, h - 0.95, van ? 3.3 : 2.0, 0, (h + 0.93) / 2, van ? -0.5 : -0.25, 0x15191d), box(W * 0.8, 0.05, van ? 3 : 1.4, 0, h + 0.02, van ? -0.5 : -0.3, 0xffffff),

@@ -1,3 +1,4 @@
+import { CityTraffic, type TrafficLight, type TrafficRoad } from './cityTraffic';
 import * as THREE from 'three';
 import { SurfaceType } from '../physics/terramechanics';
 import type { GroundSample, Obstacle } from '../physics/tireContactTypes';
@@ -825,6 +826,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       this.setMiters(sub);
       const ribbon = this.weldToRoads(sub);
       this.registerPolyVerts(sub, r.c, false);
+      if (this.plan && r.c <= 2 && lanes !== -1) this.trafficRoads.push({ roadClass: r.c, lanes, pts: sub });
 
       const bucket: RoadBucketKind =
         r.c === 3 ? 'dirt' : r.c === 2 ? 'village' : r.ow === 1 ? 'oneway' : 'primary';
@@ -856,6 +858,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.buildCheckpointSigns(data.checkpoints);
 
     if (this.plan) this.buildCity();
+    if (city) this.buildTraffic(city, primaryVerts);
     if (theme) {
       const own = theme.decorate(this.group, (x, z) => { this.evalNear(x, z, this._probe); return this._probe.height; }, this.waterCtrl.material);
       this.ownedGeos.push(...own.geos);
@@ -1105,6 +1108,36 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       };
       this.cityPools.set(kind, { near: shadow ? pool(Math.min(max, 160), true) : null, far: pool(max, false), max, reach });
     }
+  }
+
+  traffic: CityTraffic | null = null;
+  private trafficRoads: TrafficRoad[] = [];
+
+  private buildTraffic(city: CityJson, main: PolyVertex[]): void {
+    const b = this.plan!.bounds, inside = (p: PolyVertex) => p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1;
+    const roads: TrafficRoad[] = [];
+    // The surveyed main road changes between two-way and one half of a divided road.
+    const cut = (r: TrafficRoad, ln: (p: PolyVertex) => number) => {
+      let run: PolyVertex[] = [], lanes = 0;
+      const flush = () => { if (run.length > 1) roads.push({ roadClass: r.roadClass, lanes, pts: run }); run = []; };
+      for (const p of r.pts as PolyVertex[]) {
+        if (!inside(p)) { flush(); continue; }
+        if (run.length && ln(p) !== lanes) { run.push(p); flush(); }
+        lanes = ln(p);
+        run.push(p);
+      }
+      flush();
+    };
+    cut({ roadClass: 0, lanes: 2, pts: main }, (p) => p.ln || 2);
+    for (const r of this.trafficRoads) cut(r, () => r.lanes);
+    this.trafficRoads = [];
+    const lights: TrafficLight[] = [];
+    for (const [cx, cz, on] of city.crossings) {
+      const r = on ? this.nearestStreet(cx / 10, cz / 10) : null;
+      if (r && r.d <= r.hw + 1 && !lights.some((l) => Math.hypot(l.x - r.x, l.z - r.z) < 5)) lights.push(r);
+    }
+    this.traffic = new CityTraffic(roads, lights, (x, z) => this.topAt(x, z));
+    this.group.add(this.traffic.group);
   }
 
   private streamCity(x: number, z: number, now: boolean): void {
@@ -1975,6 +2008,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.grass.visible = this.grassFar.visible = fraction > 0;
   }
 
+  private fixedObstacles = 0;
+
   /** Trees, buildings and guardrails around the vehicle; the list is refreshed every few metres. */
   obstaclesNear(x: number, z: number): ReadonlyArray<Obstacle> {
     if (Math.hypot(x - this.obstacleCenter.x, z - this.obstacleCenter.y) > 6) {
@@ -1998,6 +2033,11 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       }
       add(this.guardObstacles);
       if (this.theme) add(this.theme.obstacles);
+      this.fixedObstacles = out.length;
+    }
+    if (this.traffic) {
+      this.obstacleList.length = this.fixedObstacles;
+      for (const o of this.traffic.near()) this.obstacleList.push(o);
     }
     return this.obstacleList;
   }
@@ -2005,7 +2045,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   updateWater(timeSec: number, sunDir: THREE.Vector3): void {
     for (const g of [this.grass, this.grassFar]) (g.material as THREE.Material).userData.time.value = timeSec;
     this.waterCtrl.update(timeSec, sunDir);
-    this.cityTime.value = timeSec;
+    this.cityTime.value = this.traffic ? this.traffic.time % 4400 : timeSec;
   }
 
   getMapNavData(): MapNavData {
@@ -2842,6 +2882,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     for (const rt of this.roadTiles.values()) this.disposeRoadTile(rt);
     this.roadTiles.clear();
     this.cityHouses?.dispose();
+    this.traffic?.dispose();
     disposeRoadTextures();
     for (const s of this.squares.values()) { s.mesh?.geometry.dispose(); s.near?.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
     for (const c of this.balconies.values()) c.mesh?.geometry.dispose();

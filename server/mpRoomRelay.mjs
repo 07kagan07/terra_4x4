@@ -373,6 +373,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             wx: room.wx,
             slow: room.slow,
             dmg: room.dmg,
+            now: Date.now(),
             lanUrl,
             peers: existingPeers,
             winchLinks: Array.from(room.winchLinks.values())

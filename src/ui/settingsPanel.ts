@@ -104,6 +104,7 @@ export class SettingsPanel {
     this.addSlider('cab', { key: 'fov', label: 'Kokpit görüş açısı', min: 42, max: 78, step: 1, text: (v) => `${Math.round(v)}°`, get: () => st.cockpitFov, set: (v) => { st.cockpitFov = v; } });
     this.addSlider('car', { key: 'axle', label: 'Aks kırılması', min: 0, max: 2, step: 0.25, text: (v) => (v === 0 ? 'Kapalı' : v < 1 ? 'Seyrek' : v === 1 ? 'Gerçekçi' : 'Sık'), get: () => st.axleWear, set: (v) => { st.axleWear = v; } });
     this.addSlider('car', { key: 'dmg', label: 'Yakıt ve hasar', min: 0, max: 2, step: 0.25, text: (v) => (v === 0 ? 'Kapalı' : v < 1 ? 'Hafif' : v === 1 ? 'Gerçekçi' : 'Hassas'), get: () => st.damage, set: (v) => { st.damage = v; this.onDamage?.(); } });
+    this.addSlider('car', { key: 'traf', label: 'Şehir trafiği', min: 0, max: 1, step: 0.25, text: (v) => (v === 0 ? 'Kapalı' : v < 0.5 ? 'Sakin' : v < 1 ? 'Orta' : 'Yoğun'), get: () => st.traffic, set: (v) => { st.traffic = v; } });
     this.addSlider('keys', { key: 'ksteer', label: 'Direksiyon hızı', min: 0.4, max: 2, step: 0.1, text: speed, get: () => st.keySteer, set: (v) => { st.keySteer = v; } });
     this.addSlider('keys', { key: 'kpedal', label: 'Pedal hızı', min: 0.4, max: 2, step: 0.1, text: speed, get: () => st.keyPedal, set: (v) => { st.keyPedal = v; } });
     const tune = (key: 'steerDead' | 'steerCurve' | 'pedalDead' | 'pedalCurve' | 'rumble', label: string, min: number, max: number, step: number, text: (v: number) => string): void =>

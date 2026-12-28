@@ -1,3 +1,4 @@
+import type { TrafficTruck } from './world/cityTraffic';
 import './styles.css';
 import * as THREE from 'three';
 import {
@@ -264,6 +265,25 @@ class OffroadProvingGroundApp {
   /** The host's choice counts for everybody in the room. */
   private roomDamage: number | null = null;
   private readonly friend: { d: number; name: string } = { d: Infinity, name: '' };
+  private readonly truckList: TrafficTruck[] = [];
+
+  /** Cars of the town: they watch every truck, one's own first. */
+  private updateTraffic(simDt: number, rawDt: number): void {
+    const t = this.world.traffic, p = this.physics;
+    if (!t) return;
+    const list = this.truckList;
+    list.length = 0;
+    this._fwd.set(0, 0, 1).applyQuaternion(p.quaternion);
+    list.push({ x: p.position.x, z: p.position.z, fx: this._fwd.x, fz: this._fwd.z, speed: p.velocity.length() });
+    for (const c of [...this.remotePlayers.getColliders(), ...(this.jobs.wreck ? [this.jobs.wreck.collider] : [])]) {
+      this._fwd.set(0, 0, 1).applyQuaternion(c.quaternion);
+      list.push({ x: c.position.x, z: c.position.z, fx: this._fwd.x, fz: this._fwd.z, speed: c.velocity.length() });
+    }
+    t.density = this.input.settings.traffic;
+    t.onHonk ??= (d) => { if (d < 60) this.audio.playHorn(12 + d, 'l200'); };
+    t.update(simDt, this.mp.isConnected() && Math.abs(simDt - rawDt) < 1e-4 ? (Date.now() + this.mp.clockOffset) / 1000 : null, list);
+  }
+
   private readonly nearestFriend = (): { d: number; name: string } | null => (this.friend.d < Infinity ? this.friend : null);
   private readonly care = new CareWatch(document.getElementById('status-stack')!, this.condition, this.career, {
     alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
@@ -2255,6 +2275,7 @@ class OffroadProvingGroundApp {
     // Fixed 120Hz multi-ray tire + suspension + 6-DOF physics with true render-state interpolation
     const fixedDt = 1 / 120;
     const wreck = this.jobs.wreck, remoteColliders = wreck ? [...this.remotePlayers.getColliders(), wreck.collider] : this.remotePlayers.getColliders();
+    this.updateTraffic(simDt, rawDt);
     this.accumulator += simDt;
     let steps = 0;
     while (this.accumulator >= fixedDt && steps < 6) {

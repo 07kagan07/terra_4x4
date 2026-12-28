@@ -47,6 +47,13 @@ export interface Obstacle {
   hz: number;
   cos: number;
   sin: number;
+  /** Set for things that move and give way (cars): speed (m/s), mass (kg), and the push of a hit (N s) waiting to be taken */
+  vx?: number;
+  vz?: number;
+  mass?: number;
+  jx?: number;
+  jz?: number;
+  jr?: number;
 }
 
 export interface HeightQueryWorld {

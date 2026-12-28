@@ -41,6 +41,8 @@ export interface ControlSettings {
   axleWear: number;
   /** fuel, tyres and engine: 0 = off, 1 = realistic, 2 = delicate */
   damage: number;
+  /** Cars in town: 0 none, 1 usual */
+  traffic: number;
   /** speed of keyboard and touch steering and pedals, 1 = normal */
   keySteer: number;
   keyPedal: number;
@@ -51,7 +53,7 @@ export interface ControlSettings {
 
 const KEY = 'terra_controls_v1';
 
-const DEFAULTS: ControlSettings = { headMotion: 0.6, soundLevel: 1, engineLevel: 1, radioLevel: 1, cockpitFov: 58, axleWear: 1, damage: 1, keySteer: 1, keyPedal: 1, device: '', devices: {} };
+const DEFAULTS: ControlSettings = { headMotion: 0.6, soundLevel: 1, engineLevel: 1, radioLevel: 1, cockpitFov: 58, axleWear: 1, damage: 1, traffic: 1, keySteer: 1, keyPedal: 1, device: '', devices: {} };
 
 const axis = (index: number, rest: number, full: number): AxisSource => ({ dev: '', kind: 'axis', index, rest, full });
 const trigger = (index: number): AxisSource => ({ dev: '', kind: 'button', index, rest: 0, full: 1 });
@@ -124,6 +126,7 @@ export function loadSettings(): ControlSettings {
     cockpitFov: num(raw.cockpitFov, 42, 78, DEFAULTS.cockpitFov),
     axleWear: num(raw.axleWear, 0, 2, DEFAULTS.axleWear),
     damage: num(raw.damage, 0, 2, DEFAULTS.damage),
+    traffic: num(raw.traffic, 0, 1, DEFAULTS.traffic),
     keySteer: num(raw.keySteer, 0.4, 2, DEFAULTS.keySteer),
     keyPedal: num(raw.keyPedal, 0.4, 2, DEFAULTS.keyPedal),
     device: typeof raw.device === 'string' ? raw.device : '',

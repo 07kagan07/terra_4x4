@@ -1518,17 +1518,26 @@ export class VehiclePhysics {
       const push = Math.min(0.12, pen * 0.5);
       this.position.x += nx * push;
       this.position.z += nz * push;
-      const invM = 1 / this.spec.massKg, invI = this.invInertiaBody.y;
-      const vx = this.velocity.x + this.angularVelocity.y * pz, vz = this.velocity.z - this.angularVelocity.y * px;
+      const invM = 1 / this.spec.massKg, invI = this.invInertiaBody.y, invO = o.mass ? 1 / o.mass : 0;
+      const vx = this.velocity.x + this.angularVelocity.y * pz - (o.vx ?? 0), vz = this.velocity.z - this.angularVelocity.y * px - (o.vz ?? 0);
       const vn = vx * nx + vz * nz;
       if (vn >= 0) continue;
       const arm = pz * nx - px * nz;
-      const j = (-1.12 * vn) / (invM + arm * arm * invI);
+      const j = (-1.12 * vn) / (invM + invO + arm * arm * invI);
       const tx = -nz, tz = nx, vt = vx * tx + vz * tz, armT = pz * tx - px * tz;
-      const jt = Math.max(-0.35 * j, Math.min(0.35 * j, -vt / (invM + armT * armT * invI)));
+      const jt = Math.max(-0.35 * j, Math.min(0.35 * j, -vt / (invM + invO + armT * armT * invI)));
       this.velocity.x += (nx * j + tx * jt) * invM;
       this.velocity.z += (nz * j + tz * jt) * invM;
       this.angularVelocity.y += (arm * j + armT * jt) * invI;
+      if (o.mass) {
+        const ix = -(nx * j + tx * jt), iz = -(nz * j + tz * jt), ax = px - dx, az = pz - dz;
+        o.jx = (o.jx ?? 0) + ix;
+        o.jz = (o.jz ?? 0) + iz;
+        o.jr = (o.jr ?? 0) + az * ix - ax * iz;
+        // Not twice before the car has taken the push
+        o.vx = (o.vx ?? 0) + ix * invO;
+        o.vz = (o.vz ?? 0) + iz * invO;
+      }
       if (-vn > this.impactSpeed) this.impactSpeed = -vn;
     }
   }
