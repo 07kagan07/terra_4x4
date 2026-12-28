@@ -185,8 +185,8 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
   trees.forEach((s, k) => s.build(near, [
     { from: 0, parts: [[kit.trees[k].crown, K.twig[k]], [kit.trees[k].trunk, K.bark]], shadow: true },
     { from: 72, parts: [[kit.trees[k].far, K.twigFar[k]], [kit.trees[k].trunk, K.bark]] },
-    { from: 230, parts: [[kit.trees[k].far, K.twigFar[k]]] }
-  ], 520));
+    { from: 190, parts: [[kit.trees[k].far, K.twigFar[k]]] }
+  ], 430));
 
   const ferns = new Scatter(36), bushes = new Scatter(60);
   let id = 0;

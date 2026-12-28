@@ -16,6 +16,10 @@ export interface StreamFix { d: number; lat: number; s: number; level: number; w
 export class Stream {
   readonly pts: Drop[] = [];
   private readonly grid = new Map<number, number[]>();
+  private x0 = 1e9;
+  private x1 = -1e9;
+  private z0 = 1e9;
+  private z1 = -1e9;
   constructor(line: Array<[number, number]>, readonly step = 6) {
     // Smooth curve through the corner points, then points at equal distances
     const P: Array<[number, number]> = [], n = line.length, at = (i: number) => line[clamp(i, 0, n - 1)];
@@ -47,6 +51,7 @@ export class Stream {
       p[i].tx = (b.x - a.x) / l;
       p[i].tz = (b.z - a.z) / l;
     }
+    for (const q of p) { this.x0 = Math.min(this.x0, q.x - 36); this.x1 = Math.max(this.x1, q.x + 36); this.z0 = Math.min(this.z0, q.z - 36); this.z1 = Math.max(this.z1, q.z + 36); }
     p.forEach((q, i) => {
       for (let j = Math.floor((q.z - 36) / 32); j <= Math.floor((q.z + 36) / 32); j++) for (let k = Math.floor((q.x - 36) / 32); k <= Math.floor((q.x + 36) / 32); k++) {
         const key = (k + 512) * 1024 + j + 512, l = this.grid.get(key);
@@ -55,15 +60,21 @@ export class Stream {
     });
   }
 
+  private lastX = NaN;
+  private lastZ = NaN;
+  private last = -1;
   private readonly out: StreamFix = { d: 0, lat: 0, s: 0, level: 0, w: 0, depth: 0, bank: 0, calm: 0, isle: 0 };
   /** Nearest place of the water, null further than about 35 m from it. The result is reused by the next call. */
   fix(x: number, z: number): StreamFix | null {
+    if (x < this.x0 || x > this.x1 || z < this.z0 || z > this.z1) return null;
     const l = this.grid.get((Math.floor(x / 32) + 512) * 1024 + Math.floor(z / 32) + 512);
     if (!l) return null;
     const S = this.pts;
-    let best = -1, bd = 36 * 36;
-    for (let k = 0; k < l.length; k += 3) { const u = l[k + 1] - x, v = l[k + 2] - z, d = u * u + v * v; if (d < bd) { bd = d; best = l[k]; } }
+    // Height, soil and plants of one place are asked for one after the other.
+    let best = x === this.lastX && z === this.lastZ ? this.last : -1, bd = 36 * 36;
+    if (best < 0) for (let k = 0; k < l.length; k += 3) { const u = l[k + 1] - x, v = l[k + 2] - z, d = u * u + v * v; if (d < bd) { bd = d; best = l[k]; } }
     if (best < 0) return null;
+    this.lastX = x; this.lastZ = z; this.last = best;
     const o = this.out;
     let got = false;
     for (let i = best - 1; i <= best; i++) {
@@ -113,7 +124,7 @@ export const BASIN = 34;
  * follows it. The first knot is the pool under the waterfall.
  */
 export function buildValley<K extends string>(spec: CourseSpec<K>, knots: Knot[]): Valley {
-  const flat = layCourse({ ...spec, land: () => 0 }), S = flat.st, near = (s: number) => S[clamp(Math.round((s / flat.length) * (S.length - 1)), 0, S.length - 1)];
+  const flat = layCourse({ ...spec, land: () => 0, waveOf: {} }), S = flat.st, near = (s: number) => S[clamp(Math.round((s / flat.length) * (S.length - 1)), 0, S.length - 1)];
   const line: Array<[number, number]> = [];
   for (const k of knots) {
     if (k.at) line.push(k.at);

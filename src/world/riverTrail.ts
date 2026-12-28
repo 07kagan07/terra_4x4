@@ -146,11 +146,12 @@ export class RiverTrail extends TrailCourse<Kind> {
         }
       }
     }
+    const most = Float64Array.from(st, (p, i) => (up[kinds[i]] ?? 0.19) * ((st[i + 1]?.s ?? p.s) - p.s)), least = Float64Array.from(st, (p, i) => (down[kinds[i]] ?? 0.17) * ((st[i + 1]?.s ?? p.s) - p.s));
     for (let k = 0; k < 6000; k++) {
       let bad = 0;
       for (let i = 0; i + 1 < y.length; i++) {
-        const l = st[i + 1].s - st[i].s, d = y[i + 1] - y[i], free = (pin[i] ? 0 : 1) + (pin[i + 1] ? 0 : 1);
-        const over = d > 0 ? d - (up[kinds[i]] ?? 0.19) * l : d + (down[kinds[i]] ?? 0.17) * l;
+        const d = y[i + 1] - y[i], free = (pin[i] ? 0 : 1) + (pin[i + 1] ? 0 : 1);
+        const over = d > 0 ? d - most[i] : d + least[i];
         if (!free || (d > 0 ? over <= 1e-3 : over >= -1e-3)) continue;
         if (!pin[i]) y[i] += over / free;
         if (!pin[i + 1]) y[i + 1] -= over / free;
