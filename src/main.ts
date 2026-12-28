@@ -2549,7 +2549,7 @@ class OffroadProvingGroundApp {
       }
     }
 
-    this.jobs.guide.frame(rawDt, this.camera, this.interpPos, this.photo.open || this.garageOpen);
+    this.jobs.guide.frame(this.camera, this.interpPos, this.photo.open || this.garageOpen);
     this.renderer.render(this.scene, this.camera);
   };
 }

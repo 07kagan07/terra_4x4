@@ -73,7 +73,7 @@ export class Jobs {
     this.chip.innerHTML = '<div class="jc-way"><em></em><small></small></div><div class="jc-text"><b></b><span></span></div><i></i>';
     this.parts = ['.jc-way', 'b', 'span', 'i'].map((q) => this.chip.querySelector<HTMLElement>(q)!);
     host.appendChild(this.chip);
-    this.guide = new JobGuide(scene, host.parentElement!);
+    this.guide = new JobGuide(host.parentElement!);
     const glow = new THREE.MeshBasicMaterial({ color: 0xffb02e, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, fog: false });
     const beam = new THREE.MeshBasicMaterial({ color: 0xffb02e, transparent: true, opacity: 0.13, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false });
     this.marker.add(new THREE.Mesh(new THREE.RingGeometry(2.7, 3.0, 48).rotateX(-Math.PI / 2), glow), new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.9, 26, 20, 1, true).translate(0, 13, 0), beam));
@@ -154,7 +154,7 @@ export class Jobs {
       const id = p.spec.id === 'jimny' ? 'jimny' : (['l200', 'amarok', 'ranger'] as const)[this.round % 3];
       this.wreck = new Wreck(this.scene, this.world, p, id, at.x, at.z, at.heading + 0.12);
       this.d.alert(`🆘 ${j.fromName} bölümünde biri mahsur kaldı. Önüne geç, vinçle (V) bağla ve ${j.toName} noktasına kadar çek.`, 'success', 5000);
-    } else this.d.alert(`İş alındı: ${j.cargo?.name.toLocaleLowerCase('tr')}, ${j.fromName} → ${j.toName}. Sarı okları izle.`, 'success', 4200);
+    } else this.d.alert(`İş alındı: ${j.cargo?.name.toLocaleLowerCase('tr')}, ${j.fromName} → ${j.toName}. Haritada sarı yolu izle.`, 'success', 4200);
     this.place();
     this.d.changed();
   }
@@ -273,7 +273,7 @@ export class Jobs {
 
   /** What to do now: [step, how to do it], and the words on the sign over the goal */
   private explain(j: Job, d: number, near: boolean): [[string, string], string] {
-    const icon = j.cargo?.icon ?? '🆘', name = j.cargo?.name.toLocaleLowerCase('tr') ?? '', where = this.guide.mapped ? 'Sarı okları izle' : 'Sarı ışığa sür';
+    const icon = j.cargo?.icon ?? '🆘', name = j.cargo?.name.toLocaleLowerCase('tr') ?? '', where = this.guide.mapped ? 'Haritada sarı yolu izle' : 'Sarı ışığa sür';
     if (this.wreck) {
       if (this.phase === 'tow') return [[`2/2 ${icon} Aracı ${j.toName} noktasına çek`, 'Yavaş git, halat gergin kalsın'], 'Buraya çek'];
       return [[`1/2 ${icon} Mahsur araca git`, d < 25 ? 'Önüne geç, V tuşuyla vinci bağla' : `${where}: ${j.fromName}`], 'Mahsur araç'];

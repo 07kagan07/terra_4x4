@@ -2023,8 +2023,8 @@ input[type="text"]:focus {
 .status-stack {
   position: absolute;
   top: max(94px, calc(env(safe-area-inset-top) + 84px));
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2131,3 +2131,14 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 .bm-tools .dt-btn, .bm-head .dt-btn { min-width: 38px; min-height: 36px; padding: 0 12px; background: rgba(15, 23, 42, 0.92); font-size: 13px; }
 @media (max-width: 640px) { .bm-head span { display: none; } .bm-head b { flex: 1; font-size: 14px; } }
 .gps-meta strong { max-width: none !important; }
+
+/* The job has its place at the top left, below the bar and beside the suspension readings when those are on */
+@media (min-width: 1000px) and (min-height: 521px) {
+  body:not(:has(#touch-controls:not(.hidden))) .hud {
+    & .job-chip { position: absolute; left: 12px; top: -38px; max-width: 420px; }
+    &.show-tele .job-chip { left: 246px; }
+  }
+}
+@media (min-width: 1000px) and (max-width: 1250px) and (min-height: 521px) {
+  body:not(:has(#touch-controls:not(.hidden))) .hud .job-chip { max-width: 280px; }
+}
