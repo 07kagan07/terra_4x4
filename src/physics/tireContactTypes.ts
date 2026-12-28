@@ -22,6 +22,8 @@ export interface GroundSample {
   soft?: number;
   /** Thickness of the loose layer over firm ground (m); missing = as deep as this kind of soil gets */
   layer?: number;
+  /** Mud: 0 stiff clay .. 1 soup; missing = unknown */
+  wet?: number;
   /** Signed displacement already in `height` (m): < 0 rut, > 0 heaped soil */
   disp?: number;
 }
