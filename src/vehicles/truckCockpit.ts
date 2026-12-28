@@ -53,7 +53,7 @@ function pad(k: Kit, prof: V2[], x0: number, x1: number, out: V3, nx: number, nv
 
 /** `cg` is the height of the body's origin above the ground, which the caller's transform has already taken off. */
 export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg: number): void {
-  const R = T.isRanger;
+  const R = T.isRanger, J = T.id === 'rubicon', H = T.id === 'hilux';
   const L = cockpitLayout(T);
   const fl = T.sill + 0.06;
   const zf = T.zF - 0.42;
@@ -66,12 +66,12 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
   const SOFT: Look = { color: R ? 0x34373c : 0x303338, rough: 0.92, metal: 0, dirt: 0 };
   const HARD: Look = { color: R ? 0x42464c : 0x3a3e44, rough: 0.80, metal: 0, dirt: 0 };
   const DARK: Look = { color: 0x1d1f22, rough: 0.86, metal: 0, dirt: 0 };
-  const LINER: Look = { color: R ? 0xb3ada1 : 0xa9a8a4, rough: 0.96, metal: 0, dirt: 0 };
+  const LINER: Look = { color: J ? 0x54575b : R ? 0xb3ada1 : 0xa9a8a4, rough: 0.96, metal: 0, dirt: 0 };
   const CLOTH: Look = { color: R ? 0x3a3d43 : 0x33363b, rough: 0.94, metal: 0, dirt: 0 };
   const INSERT: Look = { color: R ? 0x4d535b : 0x4c525a, rough: 0.96, metal: 0, dirt: 0 };
-  const STITCH: Look = { color: R ? 0xc8741c : 0x7f9ab8, rough: 0.8, metal: 0, dirt: 0 };
+  const STITCH: Look = { color: J ? 0xb8231f : R ? 0xc8741c : H ? 0x8d9299 : 0x7f9ab8, rough: 0.8, metal: 0, dirt: 0 };
   const LEATHER: Look = { color: 0x26282b, rough: 0.60, metal: 0, dirt: 0 };
-  const TRIM: Look = R ? { color: 0x8f959c, rough: 0.36, metal: 0.8, dirt: 0 } : { color: 0x15171a, rough: 0.22, metal: 0.1, dirt: 0 };
+  const TRIM: Look = J ? { color: 0x8c1613, rough: 0.42, metal: 0.25, dirt: 0 } : R || H ? { color: 0x8f959c, rough: 0.36, metal: 0.8, dirt: 0 } : { color: 0x15171a, rough: 0.22, metal: 0.1, dirt: 0 };
   const LEGEND: Look = { color: 0xc9d0d6, rough: 0.7, metal: 0, dirt: 0 };
 
   k.to(cabin, DARK);
@@ -251,7 +251,7 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
     bend(x, p);
     const yaw = -0.30 * Math.sign(x) * smooth(0.5, 0.8, Math.abs(x));
     k.at(p[0], p[1], p[2], () => {
-      if (R) {
+      if (R || H) {
         k.use(TRIM);
         k.tube(rounded([[-0.062, -0.036, 0.012], [0.062, -0.036, 0.012], [0.056, 0.036, 0.012], [-0.056, 0.036, 0.012]], 4).map((q): V3 => [q[0], q[1], 0]), 0.0048, 6, { closed: true });
         k.use(DARK).box(0.112, 0.062, 0.014, 0, 0, 0.012, 0.003);
@@ -263,12 +263,12 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
         k.use(DARK).cyl(0.041, 0.02, 0, 0, 0.014, 'z', 24);
         k.use(HARD);
         for (const y of [-0.022, 0, 0.022]) k.box(0.078 * Math.sqrt(1 - (y / 0.045) ** 2), 0.003, 0.014, 0, y, 0.002, 0.001, 0.2);
-        k.use(TRIM).cyl(0.009, 0.010, 0, 0, -0.006, 'z', 12);
+        k.use(J ? CHROME : TRIM).cyl(0.009, 0.010, 0, 0, -0.006, 'z', 12);
       }
     }, 0, yaw);
   };
   for (const x of [0.745, -0.745]) vent(x);
-  if (!R) for (const x of [0.165, -0.165]) vent(x);
+  if (!R && !H) for (const x of [0.165, -0.165]) vent(x);
   else for (const x of [0.158, -0.158]) k.at(x, hd - 0.046, zd - 0.186, () => {
     k.use(TRIM).pillow(0.058, 0.118, 0.014, 0.008, 1);
     k.use(DARK).box(0.044, 0.102, 0.010, 0, 0, -0.004, 0.003);
@@ -283,7 +283,11 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
   k.at(S.at[0], S.at[1], S.at[2], () => {
     k.use(GLOSS);
     k.at(0, 0, 0.0135, () => k.pillow(S.w + 0.030, S.h + 0.026, 0.024, 0.010, 1));
-    if (R) {
+    if (H) {
+      // Free-standing tablet with a row of keys down each side
+      k.use(LEGEND);
+      for (const s of [-1, 1]) for (let i = -2; i <= 2; i++) k.box(0.0055, 0.0016, 0.001, s * (S.w / 2 + 0.008), i * S.h * 0.19, 0.0010, 0.0004);
+    } else if (R) {
       k.use(TRIM);
       for (const s of [-1, 1]) k.at(s * (S.w / 2 + 0.007), 0, -0.001, () => k.box(0.004, S.h * 0.8, 0.004, 0, 0, 0, 0.0015));
     }
@@ -310,6 +314,17 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
       k.use(LEGEND).box(0.014, 0.0024, 0.001, i * 0.0395, 0.002, -0.0134, 0.0004);
     }
   }, -0.30);
+
+  if (J) {
+    // Grab bar in front of the passenger, bolted to the dashboard; bright bolts along the red panel
+    k.use(LEATHER).tube([[-0.300, hd - 0.076, zd - 0.158], [-0.318, hd - 0.074, zd - 0.212], [-0.360, hd - 0.072, zd - 0.226], [-0.590, hd - 0.072, zd - 0.222], [-0.632, hd - 0.074, zd - 0.206], [-0.645, hd - 0.076, zd - 0.150]], 0.0135, 10, { smooth: 26 });
+    k.use(CHROME);
+    for (const x of [-0.255, 0.225, 0.60]) k.cyl(0.0055, 0.006, x, hd - 0.080, zd - 0.161, 'z', 8);
+    // Padded sport bars under the roof
+    k.use(DARK);
+    k.sym(() => k.tube([[half - 0.045, T.roofH - 0.105, front(0.6) - 0.05], [half - 0.050, T.roofH - 0.100, T.doorSplit], [half - 0.045, T.roofH - 0.108, back + 0.02]], 0.030, 10, { smooth: 10 }));
+    k.tube([[-half + 0.05, T.roofH - 0.100, T.doorSplit], [0, T.roofH - 0.088, T.doorSplit], [half - 0.05, T.roofH - 0.100, T.doorSplit]], 0.030, 10, { smooth: 10 });
+  }
 
   // --- Instrument binnacle: a hood over the face, open towards the driver ---
   const C = L.cluster;
@@ -550,6 +565,22 @@ function steeringWheel(k: Kit, sink: Sink, T: TruckShape, cg: number, C: Record<
         k.use({ color: 0x173f96, rough: 0.25, metal: 0.2, dirt: 0 });
         k.patch(28, 1, (u, v, o) => { const a = u * 6.2832; o[0] = Math.cos(a) * 0.0315 * v; o[1] = Math.sin(a) * 0.0128 * v; o[2] = 0.0002; }, BACK, undefined, undefined, [0.02, 1]);
         k.use(CHROME).tube([[0.017, -0.003, -0.0008], [0.008, 0.004, -0.0008], [0.001, -0.003, -0.0008], [-0.008, 0.003, -0.0008], [-0.018, -0.002, -0.0008]], 0.0011, 5, { smooth: 14 });
+      });
+    } else if (T.id === 'hilux' || T.id === 'rubicon') {
+      const J = T.id === 'rubicon';
+      k.use(J ? C.HARD : C.TRIM).at(0, -0.114, 0.008, () => k.pillow(0.056, 0.100, 0.020, 0.008, 1, (q) => { q[0] *= 1 + 0.16 * smooth(0, 0.05, q[1]); }));
+      k.at(0, 0.004, -0.0236, () => {
+        k.use(CHROME);
+        if (J) {
+          // Seven slots between two round lamps
+          for (let i = -3; i <= 3; i++) k.box(0.0026, 0.017, 0.0016, i * 0.0052, 0, 0, 0.0006);
+          for (const s of [-1, 1]) k.cyl(0.0052, 0.0016, s * 0.0245, 0.002, 0, 'z', 16);
+          return;
+        }
+        const oval = (rx: number, ry: number, y: number, r: number): void => k.tube(Array.from({ length: 24 }, (_, i): V3 => [Math.cos((i / 24) * 6.2832) * rx, y + Math.sin((i / 24) * 6.2832) * ry, 0]), r, 5, { closed: true });
+        oval(0.0270, 0.0178, 0, 0.0019);
+        oval(0.0080, 0.0165, 0.0003, 0.0016);
+        oval(0.0190, 0.0064, 0.0096, 0.0016);
       });
     } else if (T.id === 'l200') {
       k.use(C.TRIM).at(0, -0.114, 0.008, () => k.pillow(0.060, 0.100, 0.020, 0.008, 1, (q) => { q[0] *= 1 - 0.18 * smooth(0, 0.05, q[1]); }));

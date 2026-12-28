@@ -150,7 +150,9 @@ export class OffroadHud {
     ranger: VEHICLE_SPECS.ranger.defaultColor,
     amarok: VEHICLE_SPECS.amarok.defaultColor,
     l200: VEHICLE_SPECS.l200.defaultColor,
-    jimny: VEHICLE_SPECS.jimny.defaultColor
+    jimny: VEHICLE_SPECS.jimny.defaultColor,
+    hilux: VEHICLE_SPECS.hilux.defaultColor,
+    rubicon: VEHICLE_SPECS.rubicon.defaultColor
   };
   private selectedSpawn = 'konyaalti';
   selectedMap: MapId = 'konyaalti_feslikan';

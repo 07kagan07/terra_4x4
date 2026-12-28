@@ -165,9 +165,9 @@ export interface RegionLook {
   all: Obstacle[]; barrier: Obstacle[]; boulders: Obstacle[];
 }
 
-/** The network with its river and its repairs, laid over the ground of a course */
 const cell = (x: number, z: number): number => Math.floor(x / 64) * 4096 + Math.floor(z / 64);
 
+/** The network with its river and its repairs, laid over the ground of a course */
 export class RegionNet<K extends string = string> {
   readonly ways: NavWay[] = [];
   /** Middle of the bridge and of the closed place along their ways */

@@ -167,7 +167,7 @@ export class OffroadSoundEngine {
     this.bank.request('world');
     this.bank.request('amarok');
     this.bank.request('l200');
-    this.bank.request('jimny');
+    this.bank.request('jimny'); // the other two are made when somebody picks them
     document.addEventListener('visibilitychange', () => this.applyRunState());
   }
 
@@ -555,7 +555,7 @@ export class OffroadSoundEngine {
     if (on && mine) {
       const [rollG, slipG, s0, s1] = TYRE[on.surface];
       const soft = clamp((26 - phys.tirePsi) / 18, 0, 1);    // aired down: wider patch, duller and fuller
-      const lugs = this.truck === 'ranger' ? 1.12 : 0.92;    // 33" mud terrain against an all-terrain
+      const lugs = this.truck === 'ranger' || this.truck === 'rubicon' ? 1.12 : 0.92;    // 33" mud terrain against an all-terrain
       const speed = clamp(roll / 24, 0, 1.4);
       on.slow.gain.to(weight * rollG * lugs * 0.85 * ramp(roll, 0.08, 1.3) * (1 - ramp(roll, 3.5, 11)) * (1 + 0.25 * soft), now, 0.04);
       on.slow.rate.to((0.62 + 0.13 * Math.min(roll, 7)) * v.detune * pitch, now, 0.06);
@@ -648,7 +648,7 @@ export class OffroadSoundEngine {
     if (dt === 0) return;
     const scale = clamp(timeScale, 0.15, 1.5), pitch = Math.pow(scale, 0.55), sdt = dt * scale;
 
-    if (phys.spec.id !== this.truck || this.gear === 0) { this.truck = phys.spec.id; this.settle = Math.max(this.settle, 0.2); }
+    if (phys.spec.id !== this.truck || this.gear === 0) { this.truck = phys.spec.id; this.bank.request(this.truck); this.settle = Math.max(this.settle, 0.2); }
     this.settle -= dt;
     this.frame++;
     this.watchDrivetrain(phys);

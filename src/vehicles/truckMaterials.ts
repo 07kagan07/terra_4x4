@@ -366,7 +366,7 @@ const atlases = new Map<string, TruckAtlas>();
 
 export function getTruckAtlas(key: VehicleId): TruckAtlas {
   const isRanger = key === 'ranger';
-  const isL200 = key === 'l200', isJimny = key === 'jimny';
+  const isL200 = key === 'l200', isJimny = key === 'jimny', isHilux = key === 'hilux', isRubicon = key === 'rubicon';
   const hit = atlases.get(key);
   if (hit) return hit;
   const W = 1024;
@@ -410,10 +410,27 @@ export function getTruckAtlas(key: VehicleId): TruckAtlas {
     g.fillStyle = '#15181c';
     g.textBaseline = 'middle';
     g.font = 'bold 84px "Arial Narrow", Arial, sans-serif';
-    g.fillText(isRanger ? '07 MYU 77' : isL200 ? '07 MIT 200' : isJimny ? '07 JMN 15' : '06 AMR 606', 280, 66, 420);
+    g.fillText(isRanger ? '07 MYU 77' : isL200 ? '07 MIT 200' : isJimny ? '07 JMN 15' : isHilux ? '07 HLX 28' : isRubicon ? '07 RUB 77' : '06 AMR 606', 280, 66, 420);
   });
 
   const emblem = cell(0, 130, 256, 128, () => {
+    if (isRubicon) {
+      // Round trail badge: mountains over a track, own drawing
+      g.translate(128, 64);
+      g.scale(2, 1);
+      const disc = (r: number, c: string | CanvasGradient): void => { g.fillStyle = c; g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill(); };
+      disc(62, chrome(-60, 60));
+      disc(56, '#17191c');
+      g.fillStyle = '#d8dde2';
+      g.beginPath(); g.moveTo(-40, 14); g.lineTo(-14, -26); g.lineTo(0, -6); g.lineTo(12, -20); g.lineTo(40, 14); g.closePath(); g.fill();
+      g.fillStyle = '#a3181f';
+      g.fillRect(-44, 19, 88, 7);
+      g.fillStyle = '#d8dde2';
+      g.textAlign = 'center';
+      g.font = 'bold 15px Arial, sans-serif';
+      g.fillText('4×4', 0, 44);
+      return;
+    }
     if (!isRanger) return;
     g.translate(128, 64);
     const oval = (rx: number, ry: number): void => {
@@ -461,6 +478,18 @@ export function getTruckAtlas(key: VehicleId): TruckAtlas {
       g.font = 'bold 66px Arial, sans-serif';
       g.fillStyle = chrome(30, 96);
       g.fillText('JIMNY', 126, 64, 236);
+    } else if (isHilux) {
+      g.font = 'bold 74px Arial, sans-serif';
+      g.fillStyle = '#1d2227';
+      g.fillText('2.8', 128, 52);
+      g.fillStyle = chrome(22, 80);
+      g.fillText('2.8', 126, 49);
+      g.font = 'bold 27px Arial, sans-serif';
+      g.fillText('D-4D 4×4', 126, 101, 236);
+    } else if (isRubicon) {
+      g.font = '900 104px "Arial Rounded MT Bold", Arial, sans-serif';
+      g.fillStyle = '#e4e8eb';
+      g.fillText('Jeep', 126, 62, 236);
     } else {
       g.font = 'bold 78px Arial, sans-serif';
       g.fillStyle = '#1d2227';
@@ -477,7 +506,14 @@ export function getTruckAtlas(key: VehicleId): TruckAtlas {
   const side = cell(520, 0, 504, 256, () => {
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    if (isRanger) {
+    if (isRubicon) {
+      // Along the bonnet: wide block letters
+      g.font = '900 150px "Arial Black", Impact, sans-serif';
+      g.fillStyle = '#eceff1';
+      g.translate(252, 128);
+      g.scale(1, 1.45);
+      g.fillText('RUBICON', 0, 4, 490);
+    } else if (isRanger) {
       g.translate(252, 128);
       g.transform(1, 0, -0.2, 1, 0, 0);
       g.font = '900 190px "Arial Black", Impact, sans-serif';
@@ -510,7 +546,7 @@ export function getTruckAtlas(key: VehicleId): TruckAtlas {
       for (let x = 0; x <= 250; x += 10) g.lineTo(x, 60 + i * 26 + Math.sin(x * 0.03 + i * 0.8) * 16);
       g.stroke();
     }
-    g.strokeStyle = isRanger ? '#ffb347' : '#5bd0ff';
+    g.strokeStyle = isRanger ? '#ffb347' : isRubicon ? '#ff5a4a' : '#5bd0ff';
     g.lineWidth = 7;
     g.beginPath();
     g.moveTo(40, 236);
@@ -523,8 +559,8 @@ export function getTruckAtlas(key: VehicleId): TruckAtlas {
     g.fillText('12:45', 274, 44);
     g.font = '20px Arial';
     g.fillText('18°C', 274, 80);
-    g.fillStyle = isRanger ? '#ffb347' : '#5bd0ff';
-    g.fillText(isRanger ? 'SYNC 3' : isL200 ? 'Super Select' : isJimny ? 'ALLGRIP' : 'App-Connect', 262, 122, 108);
+    g.fillStyle = isRanger ? '#ffb347' : isRubicon ? '#ff5a4a' : '#5bd0ff';
+    g.fillText(isRanger ? 'SYNC 3' : isL200 ? 'Super Select' : isJimny ? 'ALLGRIP' : isHilux ? 'Touch 2' : isRubicon ? 'Uconnect' : 'App-Connect', 262, 122, 108);
     g.fillRect(262, 150, 106, 30);
     g.fillRect(262, 192, 106, 30);
   });

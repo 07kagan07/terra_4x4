@@ -1,5 +1,6 @@
 import { VehicleId, VehicleSpec } from './specs';
 import { jimnyShape } from './jimnyShape';
+import { rubiconShape } from './rubiconShape';
 import { bump, clamp, curve, lerp, PlanCurve, pressed, smooth, Surface, V2, V3 } from './panelMesher';
 
 /** Heights are metres above the ground at ride height; z is measured from the centre of gravity, x is left. */
@@ -63,19 +64,28 @@ export interface TruckShape {
 
 export function truckShape(spec: VehicleSpec): TruckShape {
   if (spec.id === 'jimny') return jimnyShape(spec);
+  if (spec.id === 'rubicon') return rubiconShape(spec);
   const R = spec.id === 'ranger';
-  const M = spec.id === 'l200';
+  const H = spec.id === 'hilux';
+  // The Hilux shares the bonnet lines of the narrow L200, 3 cm higher
+  const M = spec.id === 'l200' || H, up = H ? 0.03 : 0, L2 = M && !H;
   const zF = spec.wheelbase * (1 - spec.frontWeightBias);
   const zR = -spec.wheelbase * spec.frontWeightBias;
   const nose = zF + spec.frontOverhang;
   const tail = zR - spec.rearOverhang;
   const hub = spec.tireRadius;
-  const W = R ? 0.937 : M ? 0.914 : 0.955;
+  const W = R ? 0.937 : H ? 0.898 : M ? 0.914 : 0.955;
   // Bonnet and shoulder curves are drawn for the Amarok's nose; a shorter truck slides along them
-  const shift = (f: (z: number) => number): ((z: number) => number) => (M ? (z) => f(z + 2.305 - nose) : f);
+  const shift = (f: (z: number) => number): ((z: number) => number) => (M ? (z) => f(z + 2.305 - nose) + up : f);
 
   const plan = new PlanCurve(
-    R
+    H
+      ? [
+          [0, nose - 0.050], [0.30, nose - 0.052], [0.57, nose - 0.072], [0.765, nose - 0.130], [0.868, nose - 0.27], [W, nose - 0.54],
+          [W, zF], [W, 0.9], [W, 0.3], [W, -0.3], [W, -0.9], [W, zR], [W - 0.002, zR - 0.5], [W - 0.010, tail + 0.44],
+          [W - 0.018, tail + 0.24], [W - 0.030, tail + 0.10], [0.79, tail + 0.075], [0.55, tail + 0.066], [0.28, tail + 0.064], [0, tail + 0.064]
+        ]
+      : R
       ? [
           [0, nose - 0.05], [0.28, nose - 0.05], [0.53, nose - 0.082], [0.76, nose - 0.155], [0.912, nose - 0.30], [W, nose - 0.52],
           [W, zF], [W, 1.0], [W, 0.4], [W, -0.3], [W, -1.0], [W, zR], [W - 0.002, zR - 0.5], [W - 0.012, tail + 0.44],
@@ -94,9 +104,9 @@ export function truckShape(spec: VehicleSpec): TruckShape {
         ]
   );
 
-  const sill = R ? 0.47 : M ? 0.41 : 0.415;
+  const sill = R ? 0.47 : H ? 0.44 : M ? 0.41 : 0.415;
   const doorLow = sill + 0.095;
-  const belt = R ? curve([[-3, 1.312], [-1.2, 1.300], [0, 1.284], [0.9, 1.262]]) : curve([[-3, 1.225], [-1.2, 1.220], [0, 1.208], [0.9, 1.192]]);
+  const belt = R ? curve([[-3, 1.312], [-1.2, 1.300], [0, 1.284], [0.9, 1.262]]) : curve([[-3, 1.225 + up], [-1.2, 1.220 + up], [0, 1.208 + up], [0.9, 1.192 + up]]);
   const shoulder = R
     ? curve([[-2.9, 1.172], [-1.2, 1.160], [0.2, 1.146], [1.2, 1.132], [1.8, 1.104], [2.2, 1.058]])
     : M
@@ -105,7 +115,7 @@ export function truckShape(spec: VehicleSpec): TruckShape {
   const hoodX = R
     ? curve([[0.80, 0.885], [0.95, 0.862], [1.15, 0.822], [1.45, 0.806], [1.85, 0.785], [2.12, 0.752], [2.3, 0.70]])
     : M
-    ? shift(curve([[0.80, 0.866], [0.95, 0.848], [1.15, 0.822], [1.45, 0.806], [1.85, 0.785], [2.12, 0.758], [2.3, 0.72]]))
+    ? (z: number): number => shift(curve([[0.80, 0.866], [0.95, 0.848], [1.15, 0.822], [1.45, 0.806], [1.85, 0.785], [2.12, 0.758], [2.3, 0.72]]))(z) - up
     : curve([[0.80, 0.905], [0.95, 0.885], [1.15, 0.862], [1.45, 0.852], [1.85, 0.835], [2.12, 0.805], [2.3, 0.76]]);
   const hoodH = R
     ? curve([[0.80, 1.268], [0.95, 1.266], [1.2, 1.255], [1.5, 1.232], [1.85, 1.192], [2.1, 1.148], [2.3, 1.100]])
@@ -115,33 +125,35 @@ export function truckShape(spec: VehicleSpec): TruckShape {
   const topRoll = 0.17;
   const lip = 0.032;
 
-  const archR = R ? 0.53 : M ? 0.484 : 0.497;
-  const archH = R ? 0.606 : M ? 0.552 : 0.568;
-  const archN = R ? 2.25 : M ? 2.3 : 2.75;
+  const archR = R ? 0.53 : H ? 0.500 : M ? 0.484 : 0.497;
+  const archH = R ? 0.606 : H ? 0.575 : M ? 0.552 : 0.568;
+  const archN = R ? 2.25 : H ? 2.45 : M ? 2.3 : 2.75;
 
   const doorFront = zF - (R ? 0.63 : 0.60);
-  const doorSplit = R ? -0.185 : M ? -0.265 : -0.205;
-  const cabRear = zR + (R ? 0.605 : M ? 0.43 : 0.60);
-  const doorRear = cabRear + (M ? 0.185 : 0.155);
-  const cabEdge = (h: number): number => cabRear + (M ? 0.15 * smooth(1.13, 0.80, h) : 0);
+  const doorSplit = R ? -0.185 : H ? -0.195 : M ? -0.265 : -0.205;
+  const cabRear = zR + (R ? 0.605 : H ? 0.585 : M ? 0.43 : 0.60);
+  const doorRear = cabRear + (L2 ? 0.185 : 0.155);
+  const cabEdge = (h: number): number => cabRear + (L2 ? 0.15 * smooth(1.13, 0.80, h) : 0);
   const bedFront = cabRear - 0.032;
-  const hb = R ? 1.272 : M ? 1.198 : 1.200;
-  const hr = R ? 1.842 : M ? 1.736 : 1.772;
+  const hb = R ? 1.272 : H ? 1.226 : M ? 1.198 : 1.200;
+  const hr = R ? 1.842 : H ? 1.772 : M ? 1.736 : 1.772;
   const U = (h: number): number => (h - hb) / (hr - hb);
   const zA0 = zF - (R ? 0.455 : 0.435);
-  const zA1 = zF - (R ? 1.075 : M ? 1.10 : 1.03);
+  const zA1 = zF - (R ? 1.075 : H ? 1.13 : M ? 1.10 : 1.03);
   const zA = (h: number): number => {
     const u = U(h);
     return lerp(zA0, zA1, u) + 0.055 * u * (1 - u);
   };
   const zC = (h: number): number => {
     const u = clamp(U(h), 0, 1.2);
-    return cabRear + 0.020 * u + 0.05 * u * u;
+    return cabRear + 0.020 * u + (H ? 0.085 : 0.05) * u * u;
   };
 
   // Pressed section of the body side, relative to the shoulder crease.
   const sec = R
     ? pressed([[-0.72, -0.105, 0.03], [-0.60, -0.046, 0.05], [-0.455, -0.006, 0.022], [-0.36, -0.036, 0.05], [-0.085, -0.026, 0.05], [0, 0.004, 0.010], [0.05, -0.014, 0.03], [0.16, -0.046, 0.05], [0.3, -0.10, 0.05]])
+    : H
+    ? pressed([[-0.72, -0.086, 0.03], [-0.60, -0.040, 0.05], [-0.47, -0.002, 0.03], [-0.36, -0.030, 0.06], [-0.115, -0.030, 0.045], [0, 0.009, 0.010], [0.05, -0.014, 0.025], [0.16, -0.044, 0.05], [0.3, -0.095, 0.05]])
     : M
     ? pressed([[-0.70, -0.078, 0.03], [-0.58, -0.034, 0.05], [-0.44, -0.004, 0.03], [-0.33, -0.022, 0.06], [-0.10, -0.018, 0.04], [0, 0.006, 0.008], [0.045, -0.014, 0.02], [0.15, -0.040, 0.05], [0.3, -0.09, 0.05]])
     : pressed([[-0.70, -0.090, 0.03], [-0.58, -0.038, 0.05], [-0.43, -0.006, 0.016], [-0.34, -0.030, 0.04], [-0.075, -0.021, 0.045], [0, 0.004, 0.009], [0.045, -0.014, 0.02], [0.15, -0.040, 0.05], [0.3, -0.09, 0.05]]);
@@ -156,11 +168,14 @@ export function truckShape(spec: VehicleSpec): TruckShape {
     let x = 0;
     for (const zc of [zF, zR]) {
       const d = archD(z, h, zc);
-      if (R) x += 0.012 * Math.exp(-((d - 0.10) ** 2) / 0.02) * smooth(0.02, -0.08, w);
+      if (R || H) x += 0.012 * Math.exp(-((d - 0.10) ** 2) / 0.02) * smooth(0.02, -0.08, w);
     }
     for (const hz of handles) x -= 0.017 * Math.exp(-(((z - hz) / 0.062) ** 4) - ((h - (shoulder(hz) - 0.042)) / 0.026) ** 4);
     // Long blade pressed into the doors between the arches
-    if (M) {
+    if (H) {
+      // One shallow pressing along the lower doors
+      x -= 0.010 * smooth(0.060, 0, Math.abs(h - (sill + 0.215 + (0.6 - z) * 0.018))) * smooth(0.85, 0.50, z) * smooth(doorRear, doorRear + 0.3, z);
+    } else if (M) {
       // A single crease that climbs towards the rear wheel
       x -= 0.009 * smooth(0.030, 0, Math.abs(h - (sill + 0.215 + (0.6 - z) * 0.052))) * smooth(0.85, 0.55, z) * smooth(doorRear, doorRear + 0.3, z);
     } else if (R) {
@@ -173,6 +188,8 @@ export function truckShape(spec: VehicleSpec): TruckShape {
 
   const frontFace = R
     ? pressed([[0.38, -0.075, 0.02], [0.50, -0.022, 0.03], [0.60, 0.0, 0.03], [0.82, 0.0, 0.05], [0.96, -0.016, 0.06], [1.13, -0.064, 0.05], [1.24, -0.13, 0.05]])
+    : H
+    ? pressed([[0.36, -0.070, 0.02], [0.47, -0.016, 0.03], [0.59, 0.0, 0.03], [0.88, 0.0, 0.05], [0.96, -0.006, 0.05], [1.085, -0.036, 0.05], [1.19, -0.09, 0.05]])
     : pressed([[0.34, -0.070, 0.02], [0.45, -0.018, 0.03], [0.56, 0.0, 0.03], [0.80, 0.0, 0.05], [0.90, -0.008, 0.05], [1.05, -0.038, 0.05], [1.16, -0.09, 0.05]]);
   const rearFace = R
     ? pressed([[0.4, 0, 0.02], [0.8, 0.0, 0.05], [1.05, 0.004, 0.10], [1.32, -0.022, 0.05], [1.4, -0.03, 0.02]])
@@ -316,14 +333,19 @@ export function truckShape(spec: VehicleSpec): TruckShape {
     let h = hoodH(z) + crown(z) * (1 - a ** 2.4);
     const ax = Math.abs(x);
     const qd = Math.max(0, hoodFront(x) - z);
-    if (R) {
+    if (H) {
+      // Two broad shoulders with a valley between them that opens towards the glass
+      const xb = lerp(0.52, 0.64, smooth(2.3, 1.1, z)), xi = lerp(0.20, 0.34, smooth(2.35, 1.1, z)), k = smooth(0.02, 0.26, qd);
+      h += 0.020 * smooth(xb + 0.050, xb - 0.020, ax) * k;
+      h -= 0.014 * smooth(xi + 0.075, xi - 0.070, ax) * smooth(0.02, 0.45, qd);
+    } else if (R) {
       // Power bulge between two creases that close in towards the grille
       const xb = lerp(0.36, 0.50, smooth(2.25, 1.1, z));
       h += 0.021 * smooth(xb + 0.045, xb - 0.03, ax) * smooth(0.98, 1.25, z) * smooth(0.01, 0.30, qd);
       h -= 0.006 * bump(ax, xb + 0.06, 0.05);
       h -= 0.007 * bump(ax, 0, 0.16) * smooth(1.0, 1.3, z);
     } else {
-      const xb = M ? lerp(0.40, 0.58, smooth(2.1, 1.0, z)) : lerp(0.50, 0.60, smooth(2.2, 1.0, z));
+      const xb = L2 ? lerp(0.40, 0.58, smooth(2.1, 1.0, z)) : lerp(0.50, 0.60, smooth(2.2, 1.0, z));
       h += 0.012 * smooth(xb + 0.034, xb - 0.022, ax) * smooth(0.0, 0.22, qd);
       h += 0.004 * bump(ax, xb - 0.02, 0.03);
     }
@@ -369,9 +391,9 @@ export function truckShape(spec: VehicleSpec): TruckShape {
   };
 
   return {
-    id: spec.id, isRanger: R, zF, zR, tailLen: spec.rearOverhang, cabEdge, inner: M ? 0.83 : 0.86, plan, sill, doorLow, belt, shoulder,
-    railH: R ? 1.338 : M ? 1.262 : 1.252,
-    roofH: hr, bedFloor: R ? 0.80 : 0.75, hoodX, hoodH, topRoll,
+    id: spec.id, isRanger: R, zF, zR, tailLen: spec.rearOverhang, cabEdge, inner: M ? 0.825 : 0.86, plan, sill, doorLow, belt, shoulder,
+    railH: R ? 1.338 : H ? 1.292 : M ? 1.262 : 1.252,
+    roofH: hr, bedFloor: R ? 0.80 : H ? 0.775 : 0.75, hoodX, hoodH, topRoll,
     doorFront, doorSplit, doorRear, cabRear, bedFront, zA, zC, hb, hr,
     hub, archR, archH, archN, side, flank, wrap, tail: tailFn, cab, hood, roof, glassFront, glassRear,
     hoodFront, hoodRear, wsHalf, arch

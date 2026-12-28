@@ -96,6 +96,9 @@ export function cargoMesh(id: CargoId): THREE.Mesh {
 
 /** No bed: the goods ride on a roof rack, a smaller lot of them. */
 export const ROOF_KG = 120;
+/** Cars without a bed, and where the middle of their roof rack is */
+const ROOF_Z: Partial<Record<VehicleId, number>> = { jimny: -0.72, rubicon: -0.98 };
+export const onRoof = (id: VehicleId): boolean => id in ROOF_Z;
 const ROOF_SCALE = 0.72;
 function rack(): THREE.Mesh {
   let g = cache.get('rack');
@@ -117,7 +120,7 @@ export function bedOf(id: VehicleId): { y: number; z: number } {
   let b = beds.get(id);
   if (!b) {
     const s = VEHICLE_SPECS[id], T = truckShape(s);
-    beds.set(id, (b = { y: T.bedFloor + 0.015 - s.cgHeight, z: id === 'jimny' ? -0.72 : (T.bedFront + T.zR - T.tailLen) / 2 }));
+    beds.set(id, (b = { y: T.bedFloor + 0.015 - s.cgHeight, z: ROOF_Z[id] ?? (T.bedFront + T.zR - T.tailLen) / 2 }));
   }
   return b;
 }
@@ -126,7 +129,7 @@ const pipe = (id: VehicleId): THREE.BufferGeometry => {
   const key = `snorkel-${id}`;
   let g = cache.get(key);
   if (!g) {
-    const s = VEHICLE_SPECS[id], T = truckShape(s), x = -(s.width / 2 - 0.115), z0 = T.doorFront + 0.16, pts = [[0.02, 1.0, z0 + 0.1], [-0.03, 1.08, z0 + 0.06], [0.03, 1.22, z0 - 0.14], [0.14, s.height - 0.24, z0 - 0.52], [0.16, s.height - 0.04, z0 - 0.6]].map(([dx, y, z]) => new THREE.Vector3(x + dx, y - s.cgHeight, z));
+    const s = VEHICLE_SPECS[id], T = truckShape(s), x = id === 'rubicon' ? -0.765 : -(s.width / 2 - 0.115), z0 = T.doorFront + 0.16, pts = [[0.02, 1.0, z0 + 0.1], [-0.03, 1.08, z0 + 0.06], [0.03, 1.22, z0 - 0.14], [0.14, s.height - 0.24, z0 - 0.52], [0.16, s.height - 0.04, z0 - 0.6]].map(([dx, y, z]) => new THREE.Vector3(x + dx, y - s.cgHeight, z));
     const end = pts[pts.length - 1];
     g = mergeGeometries([tint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.036, 9), 0x1b1d1f), tint(new THREE.CylinderGeometry(0.055, 0.05, 0.13, 12).translate(end.x, end.y + 0.05, end.z), 0x222527), tint(new THREE.BoxGeometry(0.08, 0.1, 0.05).translate(end.x, end.y + 0.06, end.z + 0.05), 0x101112)], false)!;
     g.userData.shared = true;
@@ -152,7 +155,7 @@ export class TruckExtras {
         const b = bedOf(this.vehicle);
         this.cargo = cargoMesh(cargo);
         this.cargo.position.set(0, b.y, b.z);
-        if (this.vehicle === 'jimny') { this.cargo.scale.setScalar(ROOF_SCALE); this.cargo.add(rack()); }
+        if (onRoof(this.vehicle)) { this.cargo.scale.setScalar(ROOF_SCALE); this.cargo.add(rack()); }
         this.body.add(this.cargo);
       }
     }

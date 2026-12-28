@@ -52,6 +52,8 @@ export interface ChassisLayout {
   driveshaftTube: THREE.Group;
   transferCase: THREE.Vector3;
   leafX: number;
+  /** Beam front axle; its corners then carry links, coils and dampers instead of wishbones. */
+  frontAxle?: THREE.Group;
 }
 
 interface Dims {
@@ -76,6 +78,8 @@ function dims(spec: VehicleSpec): Dims {
 }
 
 const LEAF_X = 0.55;
+/** Where links, coils and dampers sit on the beam axles, measured from the axle centre */
+export const BEAM = { linkX: 0.40, coilX: 0.51, damperX: 0.55, rearCoilX: 0.345, diffX: 0.20 } as const;
 const squash = (s: VehicleSpec): number => (s.wheelbase < 2.6 ? 0.7 : 1);
 
 /** Creates the articulated groups under `parent`. Bone order matches the indices used by buildChassis. */
@@ -115,7 +119,15 @@ export function createChassisLayout(spec: VehicleSpec, parent: THREE.Object3D): 
   const driveshaft = new THREE.Group();
   parent.add(driveshaft);
   const driveshaftTube = add(driveshaft);
-  return { bones, front, rear, rearAxle, driveshaft, driveshaftTube, transferCase: new THREE.Vector3(0, d.frameY + 0.01, -0.22 * squash(spec)), leafX: LEAF_X };
+  const frontAxle = spec.frontSpringBase ? add() : undefined;
+  if (frontAxle) for (const c of front) {
+    const s = c.side;
+    c.lcaHinge.set(s * 0.40, d.frameY - 0.06, d.zF - 0.72);
+    c.shockTop.set(s * 0.50, d.hubY + 0.46, d.zF - 0.12);
+    c.rackEnd.set(0.40, d.hubY + 0.13, d.zF + 0.02);
+  }
+  if (spec.rearCoils) for (const c of rear) c.frontAnchor.set(c.side * 0.43, d.frameY - 0.05, d.zR + 0.66);
+  return { bones, front, rear, rearAxle, driveshaft, driveshaftTube, transferCase: new THREE.Vector3(0, d.frameY + 0.01, -0.22 * squash(spec)), leafX: LEAF_X, frontAxle };
 }
 
 function link(k: Kit, a: V3, b: V3, r: number, seg = 8): void {
@@ -136,11 +148,67 @@ function damper(k: Kit, body: number, rod: number, len: number, r: number, color
   });
 }
 
+/** Unit coil along Y, `y0` at its lower end. */
+function coil(k: Kit, r: number, wire: number, turns: number, y0: number): void {
+  const n = turns * 12;
+  k.tube(Array.from({ length: n + 1 }, (_, j): V3 => { const t = j / n, a = t * turns * Math.PI * 2; return [Math.cos(a) * r, y0 + t, Math.sin(a) * r]; }), wire, 5);
+}
+
+/** One side of the beam front axle: control arm, coil, damper, steering links. Bones b..b+7. */
+function beamCorner(k: Kit, b: number, side: 1 | -1): void {
+  const bar = (r: number, sy = 1): void => {
+    k.use(FORGED).tube([[0, 0, 0], [0, 1, 0]], r, 10, { sy });
+    k.use(BOOT);
+    for (const y of [0, 1]) k.cyl(r * 1.5, r * 2.8, 0, y, 0, 'x', 12);
+  };
+  k.onBone(b, () => bar(0.026));
+  k.onBone(b + 1, () => {
+    if (side < 0) return bar(0.019);
+    // Front propshaft beside the gearbox
+    k.use(STEEL).tube([[0, 0.05, 0], [0, 0.95, 0]], 0.026, 12);
+    k.use(FORGED);
+    for (const y of [0.03, 0.97]) k.box(0.066, 0.09, 0.066, 0, y, 0, 0.010);
+  });
+  k.onBone(b + 2, () => {
+    k.use(CAST);
+    k.tube([[-side * 0.158, -0.125, 0], [-side * 0.130, -0.05, 0.004], [-side * 0.130, 0.05, 0.004], [-side * 0.158, 0.125, 0]], 0.032, 10, { smooth: 10, sy: 1.3 });
+    k.cyl(0.066, 0.10, -side * 0.095, 0, 0, 'x', 16);
+    k.tube([[-side * 0.135, -0.030, -0.02], [-side * 0.140, 0.000, -0.09], [-side * 0.135, 0.010, -0.145]], 0.018, 8, { smooth: 5 });
+  });
+  k.onBone(b + 3, () => { k.use({ color: 0x15171a, rough: 0.4, metal: 0.2, dirt: 0.5 }); coil(k, 0.062, 0.0085, 7, -0.5); });
+  damper(k, b + 4, b + 5, 0.32, 0.030, 0xb01c1c);
+  k.onBone(b + 6, () => { k.use(STEEL).tube([[0, -0.5, 0], [0, 0.5, 0]], side > 0 ? 0.017 : 0.015, 8); });
+}
+
+function beamAxle(k: Kit, spec: VehicleSpec): void {
+  const h = spec.trackFront * 0.5 - 0.16, X = BEAM.diffX;
+  k.onBone(29, () => {
+    k.use(FRAME).cyl(0.040, h * 2, 0, 0, 0, 'x', 16);
+    k.use(CAST);
+    k.at(X, 0, 0, () => k.pillow(0.25, 0.27, 0.26, 0.12, 3));
+    k.at(X, 0, 0.122, () => k.lathe([[0, 0.034], [0.070, 0.030], [0.100, 0.012], [0.112, 0], [0.120, 0], [0.120, -0.014]], 20));
+    k.at(X, 0.012, -0.135, () => k.lathe([[0, 0.075], [0.042, 0.075], [0.046, 0.05], [0.070, -0.05]], 16), 0, Math.PI, 0);
+    k.use(STEEL);
+    for (let i = 0; i < 10; i++) k.cyl(0.007, 0.010, X + Math.cos(i * 0.6283) * 0.113, Math.sin(i * 0.6283) * 0.113, 0.127, 'z', 6);
+    k.sym(() => {
+      k.use(CAST);
+      // Yoke that holds the ball joints of the knuckle
+      k.tube([[h - 0.055, -0.115, 0], [h - 0.085, -0.05, 0], [h - 0.085, 0.05, 0], [h - 0.055, 0.115, 0]], 0.028, 8, { smooth: 8, sy: 1.4 });
+      k.use(FORGED);
+      k.cyl(0.074, 0.016, BEAM.coilX, 0.058, 0, 'y', 16);
+      k.box(0.09, 0.05, 0.09, BEAM.coilX, 0.034, 0, 0.008);
+      k.box(0.05, 0.09, 0.07, BEAM.linkX, -0.040, -0.050, 0.006);
+      k.box(0.045, 0.075, 0.08, BEAM.damperX, 0.005, -0.075, 0.006);
+    });
+  });
+}
+
 export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
   const d = dims(spec);
   const { R, hubY, bellyY, frameY } = d;
   // The parts between the axles sit at fixed places of a pickup's frame; a short car has them drawn together.
   const Q = squash(spec), zF = d.zF / Q, zR = d.zR / Q, nose = d.nose / Q, tail = d.tail / Q;
+  const beam = !!spec.frontSpringBase, coils = !!spec.rearCoils;
   k.to(sink, FRAME);
   k.plainRounds = true;
 
@@ -150,6 +218,9 @@ export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
       // Boxed rails: drop under the cab, rise over the rear axle and stop short of the bumpers
       const zs = [nose - 0.13, zF + 0.35, zF - 0.45, zF - 0.75, zR + 0.85, zR + 0.45, zR - 0.35, zR - 0.65, tail + 0.12];
       const ys = [frameY + 0.05, frameY + 0.05, frameY + 0.03, frameY, frameY, frameY + 0.10, frameY + 0.12, frameY + 0.08, frameY + 0.08];
+      // Rails kick up over a beam axle in front and make room for coils behind
+      if (beam) for (const i of [0, 1, 2]) ys[i] += 0.20;
+      if (coils) for (const i of [5, 6, 7, 8]) ys[i] += 0.07;
       void upY;
       const xs = [0.40, 0.39, 0.39, 0.41, 0.45, 0.45, 0.45, 0.46, 0.46];
       const sec: V2[] = [[-0.040, -0.066], [0.040, -0.066], [0.040, 0.066], [-0.040, 0.066]];
@@ -166,16 +237,29 @@ export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
         }, [i === 1 ? 1 : i === 3 ? -1 : 0, i === 0 ? -1 : i === 2 ? 1 : 0, 0]);
       }
       // Coil tower, spring hangers, body mounts
-      k.box(0.10, 0.36, 0.15, 0.43, hubY + 0.20, zF, 0.02);
-      k.cyl(0.075, 0.03, 0.45, hubY + 0.335, zF, 'y', 16);
-      k.box(0.075, 0.13, 0.08, LEAF_X - 0.03, frameY - 0.03, zR + 0.62, 0.012);
-      k.box(0.075, 0.10, 0.08, LEAF_X - 0.03, frameY + 0.03, zR - 0.60, 0.012);
+      if (beam) {
+        // The rail passes over the axle; spring and damper towers stand on it
+        k.box(0.20, 0.04, 0.16, 0.50, hubY + 0.340, zF, 0.015);
+        k.box(0.10, 0.05, 0.08, 0.49, hubY + 0.46, zF - 0.12, 0.012);
+        k.box(0.05, 0.26, 0.09, 0.44, hubY + 0.36, zF - 0.12, 0.012);
+        k.box(0.07, 0.14, 0.09, 0.40, frameY - 0.05, zF - 0.72, 0.012);
+      } else {
+        k.box(0.10, 0.36, 0.15, 0.43, hubY + 0.20, zF, 0.02);
+        k.cyl(0.075, 0.03, 0.45, hubY + 0.335, zF, 'y', 16);
+      }
+      if (coils) {
+        k.box(0.18, 0.04, 0.16, 0.36, frameY + 0.225, zR, 0.012);
+        k.box(0.07, 0.14, 0.09, 0.43, frameY - 0.04, zR + 0.66, 0.012);
+      } else {
+        k.box(0.075, 0.13, 0.08, LEAF_X - 0.03, frameY - 0.03, zR + 0.62, 0.012);
+        k.box(0.075, 0.10, 0.08, LEAF_X - 0.03, frameY + 0.03, zR - 0.60, 0.012);
+      }
       for (const z of [0.55, -0.35, -1.0]) k.box(0.20, 0.03, 0.10, 0.52, frameY + 0.05, z, 0.008);
       k.use(BOOT);
       for (const z of [0.55, -0.35, -1.0]) k.cyl(0.035, 0.05, 0.58, frameY + 0.085, z, 'y', 10);
       k.use(FRAME);
     });
-    for (const z of [zF + 0.30, zF - 0.26, 0.12, zR + 0.70, zR - 0.62]) k.cyl(0.036, 0.84, 0, frameY + (z < zR ? 0.08 : 0.01), z, 'x', 10);
+    for (const z of [zF + 0.30, zF - 0.26, 0.12, zR + 0.70, zR - 0.62]) k.cyl(0.036, 0.84, 0, frameY + (z < zR ? (coils ? 0.15 : 0.08) : beam && z > 0.5 ? 0.22 : 0.01), z, 'x', 10);
     k.box(0.92, 0.09, 0.07, 0, frameY + 0.07, tail + 0.13, 0.012);
 
     // Tow hitch
@@ -185,7 +269,7 @@ export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
 
     // Engine sump, gearbox, transfer case
     k.use(CAST);
-    k.at(0, frameY + 0.05, zF - 0.16, () => k.pillow(0.42, 0.26, 0.62, 0.05, 2, (q) => { q[0] *= 1 - 0.30 * smooth(0.02, -0.13, q[1]); }));
+    k.at(0, frameY + (beam ? 0.27 : 0.05), zF - (beam ? 0.28 : 0.16), () => k.pillow(0.42, 0.26, 0.62, 0.05, 2, (q) => { q[0] *= 1 - 0.30 * smooth(0.02, -0.13, q[1]); }));
     k.at(0, frameY + 0.04, 0.36, () => k.pillow(0.33, 0.25, 0.86, 0.07, 2, (q) => { const t = smooth(0.43, -0.43, q[2]); q[0] *= 1 - 0.35 * t; q[1] *= 1 - 0.20 * t; }));
     k.at(0.04, frameY + 0.015, -0.20, () => k.pillow(0.40, 0.24, 0.27, 0.06, 2));
     for (let i = 0; i < 5; i++) k.box(0.27 - i * 0.012, 0.012, 0.014, 0, frameY - 0.085 + i * 0.004, 0.62 - i * 0.12, 0.003);
@@ -209,6 +293,7 @@ export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
     }
 
     // Front differential, propshaft and steering rack
+    if (beam) return;
     k.use(CAST);
     k.at(0.05, hubY - 0.02, zF, () => k.pillow(0.30, 0.22, 0.27, 0.09, 2));
     k.cyl(0.045, 0.40, 0, hubY - 0.02, zF, 'x', 14);
@@ -223,6 +308,7 @@ export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
   const ht = spec.trackFront * 0.5;
   ([1, -1] as const).forEach((side, i) => {
     const b = 1 + i * 8;
+    if (beam) return beamCorner(k, b, side);
     const arm = (bone: number, span: number, spread: number, r: number, lower: boolean): void =>
       k.onBone(bone, () => {
         const ax = side * span;
@@ -275,6 +361,8 @@ export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
     });
   });
 
+  if (beam) beamAxle(k, spec);
+
   // --- Live rear axle: bone 17 ---
   k.onBone(17, () => {
     k.use(FRAME);
@@ -288,10 +376,15 @@ export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
     k.at(0, 0.012, 0.150, () => k.lathe([[0.0, 0.075], [0.044, 0.075], [0.048, 0.05], [0.075, -0.05]], 16));
     k.sym(() => {
       k.use(FORGED);
-      k.box(0.09, 0.05, 0.14, LEAF_X, 0.052, 0, 0.008);
-      k.box(0.085, 0.022, 0.13, LEAF_X, -0.060, 0, 0.006);
-      k.use(STEEL);
-      for (const z of [-0.048, 0.048]) k.tube([[LEAF_X - 0.036, -0.09, z], [LEAF_X - 0.036, 0.085, z], [LEAF_X, 0.112, z], [LEAF_X + 0.036, 0.085, z], [LEAF_X + 0.036, -0.09, z]], 0.007, 6);
+      if (coils) {
+        k.cyl(0.074, 0.016, BEAM.rearCoilX, 0.054, 0, 'y', 16);
+        k.box(0.05, 0.10, 0.08, 0.43, -0.045, 0.045, 0.006);
+      } else {
+        k.box(0.09, 0.05, 0.14, LEAF_X, 0.052, 0, 0.008);
+        k.box(0.085, 0.022, 0.13, LEAF_X, -0.060, 0, 0.006);
+        k.use(STEEL);
+        for (const z of [-0.048, 0.048]) k.tube([[LEAF_X - 0.036, -0.09, z], [LEAF_X - 0.036, 0.085, z], [LEAF_X, 0.112, z], [LEAF_X + 0.036, 0.085, z], [LEAF_X + 0.036, -0.09, z]], 0.007, 6);
+      }
       k.use(CAST).cyl(spec.rimRadius * 0.64, 0.014, spec.trackRear * 0.44, 0, 0, 'x', 24);
       k.use(FORGED).box(0.045, 0.075, 0.055, 0.61, -0.045, -0.075, 0.006);
       k.use(BOOT).tube([[0.10, 0.10, -0.06], [0.30, 0.066, -0.052], [0.62, 0.062, -0.05]], 0.006, 5, { smooth: 6 });
@@ -301,6 +394,11 @@ export function buildChassis(k: Kit, sink: Sink, spec: VehicleSpec): void {
   // --- Leaf packs: bones 18..22 left, 23..27 right ---
   [18, 23].forEach((b, i) => {
     void i;
+    if (coils) {
+      k.onBone(b, () => { k.use({ color: 0x15171a, rough: 0.4, metal: 0.2, dirt: 0.5 }); coil(k, 0.064, 0.0085, 6, 0); });
+      k.onBone(b + 1, () => k.use(FORGED).tube([[0, 0, 0], [0, 1, 0]], 0.026, 10));
+      return damper(k, b + 3, b + 4, 0.24, 0.028, 0xb01c1c);
+    }
     for (const [bone, dir] of [[b, -1], [b + 1, 1]]) {
       k.onBone(bone, () => {
         k.use(FORGED);
