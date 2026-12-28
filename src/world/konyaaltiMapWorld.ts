@@ -18,7 +18,7 @@ import { APRON, CityPlan, KERB, walkWidth, type CityJson } from './cityPlan';
 import { CityBuildings } from './cityBuildings';
 import { PROP_LIMITS, createPropModels, type PropKind } from './cityProps';
 import { buildSquare, createFlatMaterial, type CitySquare, type StreetPiece, type StreetWorld } from './cityStreets';
-import type { MapId, GameWorld, MapNavCheckpoint, MapNavData, MapRoadPolyline, NavWay, WorldBounds } from './worldTypes';
+import type { MapId, GameWorld, MapNavCheckpoint, MapNavData, MapPicture, MapSpot, MapRoadPolyline, NavWay, WorldBounds } from './worldTypes';
 
 export interface KonyaaltiMapJson {
   meta: {
@@ -238,6 +238,10 @@ export interface WorldTheme {
   stations?(): string[];
   /** Share of tree places with a tree; below 0 no crag stands there either */
   cover(x: number, z: number, y: number): number;
+  /** Middle lines of the rivers, for the maps */
+  rivers?(): Array<{ w: number; pts: number[] }>;
+  /** 0..1 on a salt pan, whose colour only the ground's own look knows */
+  salt?(x: number, z: number): number;
   /** False where no crag may stand */
   crag?(x: number, z: number): boolean;
   /** Sharp shapes under the wheels on the 19 cm grid; `h` is the ground so far, `wayDist` the distance to the way */
@@ -892,10 +896,12 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     if (this.plan) this.buildCity();
     if (city) this.buildTraffic(city, primaryVerts);
     if (theme) {
+      const before = this.group.children.length;
       const own = theme.decorate(this.group, (x, z) => { this.evalNear(x, z, this._probe); return this._probe.height; }, this.waterCtrl.material);
       this.ownedGeos.push(...own.geos);
       this.ownedMats.push(...own.mats);
       this.ownedTextures.push(...own.textures);
+      this.built = this.group.children.slice(before);
       for (const t of theme.edgeTrees) {
         const k = packKey(Math.floor(t[0] / TERRAIN_CHUNK_SIZE), Math.floor(t[1] / TERRAIN_CHUNK_SIZE)), l = this.edgeTrees.get(k);
         if (l) l.push(t); else this.edgeTrees.set(k, [t]);
@@ -907,6 +913,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.updateStreaming(new THREE.Vector3(sp0.x, 19, sp0.z), true);
   }
 
+  /** What stands beside the roads, for the big map */
+  private built: THREE.Object3D[] = [];
   private readonly edgeTrees = new Map<number, Array<[number, number, number, number]>>();
   private readonly _probe: NearBase = { height: 0, coarse: 0, roadDist: 0, roadHalfW: 0, paved: 0, dirtRoad: 0, waterY: 0, wet: 0, dirt: 0, grass: 0, mud: 0, sand: 0, rock: 0, snow: 0, litter: 0, urban: 0, gap: 0, hard: 0 };
 
@@ -2080,14 +2088,51 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.cityTime.value = this.traffic ? this.traffic.time % 4400 : timeSec;
   }
 
+  /** The ground at one place for the big map; like evalNear, but without what only wheels notice */
+  private mapSpot(x: number, z: number, slope: number, out: MapSpot): void {
+    const e = this.evalHeightAndSurface(x, z), dirt = this.roadIsDirt, on = this._onRoad, p = this._probe, wd = this.queryWaterDist(x, z);
+    const edge = 1 - smoothstep(e.roadHw - 0.4, e.roadHw + 0.8, e.roadDist);
+    p.height = p.coarse = e.height;
+    p.roadDist = Math.min(60, e.roadDist); p.roadHalfW = e.roadHw; p.paved = on && !dirt ? 1 : 0; p.dirtRoad = dirt ? edge : 0;
+    p.waterY = wd.dist < wd.halfW * 1.1 && e.roadDist > e.roadHw + 10 ? Math.max(0.08, this.sampleDem(x, z) - 0.9) : e.height < 0 ? -0.05 : e.height - 5;
+    const b = this.biomeAt(x, z, e.height, slope, e.roadDist, e.roadHw, wd.dist, wd.halfW), u = this.urbanAt(x, z);
+    p.urban = u; p.gap = 14; p.hard = 0;
+    if (u > 0.01) { const area = this.plan!.areaAt(x, z); this.gardens(x, z, u, area, b); if (u > 0.5 && area !== 'park' && area !== 'orchard') p.hard = 0.6; }
+    p.dirt = b.dirt; p.grass = b.grass; p.mud = b.mud; p.sand = b.sand; p.rock = b.rock; p.snow = b.snow; p.litter = b.litter; p.wet = b.wet; p.ice = b.ice ?? 0;
+    this.theme?.shape(x, z, p);
+    out.height = p.height; out.water = p.waterY; out.paved = p.paved; out.way = p.dirtRoad; out.hard = p.hard;
+    out.dirt = p.dirt; out.grass = p.grass; out.mud = p.mud; out.sand = p.sand; out.rock = p.rock; out.snow = p.snow; out.litter = p.litter; out.wet = p.wet; out.ice = p.ice ?? 0; out.salt = this.theme?.salt?.(x, z) ?? 0;
+    const h = e.height, bare = u > 0.25 || h < 42 || slope > 0.62 || e.roadDist - e.roadHw < 3.8;
+    out.forest = bare ? 0 : this.theme ? clamp(this.theme.cover(x, z, h), 0, 1) : clamp(h < 300 ? 0.1 : h < 1500 ? 0.45 + valueNoise(x * 0.011 + 5.5, z * 0.011) * 0.6 : ((1790 - h) / 420) * 0.6, 0, 1);
+  }
+
+  private mapPicture(): MapPicture {
+    const chunkOf = (cx: number, cz: number): ChunkProps => { const key = packKey(cx, cz), had = this.propCache.has(key), p = this.propsFor(cx, cz); if (!had) this.propCache.delete(key); return p; };
+    return {
+      mapId: this.mapId, bounds: this.bounds, chunk: TERRAIN_CHUNK_SIZE, built: this.built,
+      at: (x, z, slope, out) => this.mapSpot(x, z, slope, out),
+      trees: (cx, cz) => { const p = chunkOf(cx, cz), o: number[] = []; for (const L of [p.pines, p.palms]) for (let i = 0; i < L.length; i += 16) o.push(L[i + 12], L[i + 14], Math.hypot(L[i], L[i + 2]), L[i + 13]); return o; },
+      houses: (x0, z0, x1, z1) => {
+        const out: Array<{ p: ArrayLike<number>; h: number; k: number }> = [];
+        for (const b of this.plan?.buildings ?? []) if (b.cx > x0 && b.cx < x1 && b.cz > z0 && b.cz < z1) out.push(b);
+        for (let cz = Math.floor(z0 / TERRAIN_CHUNK_SIZE); cz <= Math.floor(z1 / TERRAIN_CHUNK_SIZE); cz++) for (let cx = Math.floor(x0 / TERRAIN_CHUNK_SIZE); cx <= Math.floor(x1 / TERRAIN_CHUNK_SIZE); cx++) for (const b of this.buildingChunkGrid.get(packKey(cx, cz)) ?? []) {
+          const c = Math.cos(b.yaw), s = Math.sin(b.yaw), hx = b.sz / 2, hz = b.sx / 2, at = (u: number, v: number): number[] => [b.cx + u * c + v * s, b.cz - u * s + v * c];
+          out.push({ p: [...at(-hx, -hz), ...at(hx, -hz), ...at(hx, hz), ...at(-hx, hz)], h: b.h, k: b.kind });
+        }
+        return out;
+      }
+    };
+  }
+
   getMapNavData(): MapNavData {
     return {
+      picture: this.mapPicture(),
       bounds: this.bounds,
       routePts: this.routePts,
       roads: this.navRoads,
       checkpoints: this.navCheckpoints,
       coastline: this.coastline,
-      waterways: this.waterways,
+      waterways: this.theme?.rivers?.() ?? this.waterways,
       ways: this.theme?.ways
     };
   }

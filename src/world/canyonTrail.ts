@@ -235,6 +235,17 @@ export class CanyonTrail extends TrailCourse<Kind> {
     this.layAnchors();
   }
 
+  salt(x: number, z: number): number {
+    if (Math.abs(x - this.pan[1][0]) > 900 || Math.abs(z - this.pan[1][1]) > 900) return 0;
+    let d = 1e9;
+    this.pan.forEach(([ax, az], i) => {
+      if (!i) return;
+      const [bx, bz] = this.pan[i - 1], dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
+      d = Math.min(d, Math.hypot(x - ax - dx * t, z - az - dz * t));
+    });
+    return 1 - smooth(120, 200, d + (valueNoise(x * 0.012, z * 0.012) - 0.5) * 70);
+  }
+
   /** What lies beside the way at every station */
   private sides(terrace?: string): Record<Field, Float32Array> {
     const { st } = this, view = this.sections.find((q) => q.name === terrace), F = {} as Record<Field, Float32Array>;

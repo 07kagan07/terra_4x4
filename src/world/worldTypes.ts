@@ -39,7 +39,24 @@ export interface NavWay {
   shut: (() => boolean) | null;
 }
 
+/** What the big map asks about a place, seen from above. `water` = level of the water, `forest` 0..1, the ground as in the world */
+export interface MapSpot { height: number; water: number; paved: number; way: number; forest: number; dirt: number; grass: number; mud: number; sand: number; rock: number; snow: number; litter: number; wet: number; ice: number; salt: number; hard: number }
+/** The land as the big map paints it */
+export interface MapPicture {
+  mapId: MapId;
+  bounds: WorldBounds;
+  at(x: number, z: number, slope: number, out: MapSpot): void;
+  /** Side of a square of trees (m), and the trees in one: x, z, size, height of the foot in turn */
+  chunk: number;
+  trees(cx: number, cz: number): number[];
+  /** Outlines of the town's houses in a rectangle; k as in CityJson */
+  houses(x0: number, z0: number, x1: number, z1: number): Array<{ p: ArrayLike<number>; h: number; k: number }>;
+  /** Everything that was built beside the roads */
+  built: THREE.Object3D[];
+}
+
 export interface MapNavData {
+  picture?: MapPicture;
   bounds: WorldBounds;
   routePts: Float32Array;
   roads: MapRoadPolyline[];

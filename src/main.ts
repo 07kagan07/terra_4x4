@@ -383,6 +383,7 @@ class OffroadProvingGroundApp {
       rebuilt: () => {
         const p = this.physics, { x, y, z } = p.position;
         this.world.rebuildGround?.(x, z);
+        this.bigMap.refresh();
         // Whoever stood in the river below stands on the new bridge now, instead of being thrown up by it
         if (!this.driving || this.world.sampleGround(x, z).height < y + 0.4) return;
         const f = new THREE.Vector3(0, 0, 1).applyQuaternion(p.quaternion);
@@ -2687,6 +2688,7 @@ class OffroadProvingGroundApp {
       }
       if (COURSES[this.activeMapId] && !COURSES[this.activeMapId]!.region) this.trailRun?.update(simDt, this.interpPos.x, this.interpPos.z, this.activeVehicleId, () => (this.mp.isConnected() ? this.remotePlayers.getTrailRivals() : []));
       if (this.activeMapId !== 'proving_ground') {
+        if (this.driving) this.bigMap.tick(rawDt);
         this.gpsTimer += rawDt;
         if (this.gpsTimer >= 0.10) {
           this.gpsTimer = 0;

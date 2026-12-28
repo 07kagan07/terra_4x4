@@ -1,6 +1,7 @@
 import type { MapNavData } from '../world/worldTypes';
 import { farText } from '../game/jobs';
 import type { GpsFriendMarker } from './gpsMiniMap';
+import { MapPainter } from './mapPainter';
 
 export interface MapStop { x: number; z: number; text: string; /** Where to go now, not later */ now: boolean }
 export interface BigMapView { x: number; z: number; heading: number; friends: ReadonlyArray<GpsFriendMarker>; stops: MapStop[]; /** x and z in turn: way to the next goal */ path: number[]; left: number }
@@ -25,6 +26,8 @@ export class BigMap {
   private cz = 0;
   private k = 0.1;
   private follow = false;
+  private land: MapPainter | null = null;
+  private painted = false;
   private readonly fingers = new Map<number, { x: number; y: number }>();
 
   constructor(private readonly view: () => BigMapView, private readonly toJobs: () => void) {
@@ -70,6 +73,8 @@ export class BigMap {
 
   setNavData(nav: MapNavData | null): void {
     this.nav = nav;
+    this.painted = false;
+    this.land = nav?.picture ? new MapPainter(nav.picture) : null;
     this.toggle(false);
     this.roads.clear();
     this.route = new Path2D();
@@ -93,8 +98,8 @@ export class BigMap {
     for (const w of nav.waterways ?? []) trace(this.water, w.pts, 2);
     for (const s of nav.coastline ?? []) if (s.length >= 4) {
       trace(this.sea, s, 2);
-      this.sea.lineTo(s[s.length - 2], s[s.length - 1] + 3500);
-      this.sea.lineTo(s[0], s[1] + 3500);
+      this.sea.lineTo(s[s.length - 2], s[s.length - 1] + 20000);
+      this.sea.lineTo(s[0], s[1] + 20000);
       this.sea.closePath();
     }
   }
@@ -111,6 +116,29 @@ export class BigMap {
     if (goal) this.fit([v.x, v.z, goal.x, goal.z, ...v.path]);
     else this.fitAll();
     this.draw();
+  }
+
+  /** A bridge was built or a road cleared */
+  refresh(): void { this.painted = false; this.land?.refresh(); }
+
+  /** Every frame: paints a little more of the land, also while the map is closed, so that it is there when it is opened */
+  tick(dt: number): void {
+    // While it is open the picture matters more than the drive behind it, also on a slow computer
+    if (!this.open) this.prepare(1);
+    else if (this.land?.work(Math.max(9, Math.min(70, dt * 480)))) this.draw();
+  }
+
+  private prepare(ms: number): void {
+    if (this.painted || !this.land || !this.nav) return;
+    if (!this.land.busy) {
+      const p = this.nav.ways ? this.nav.ways.flatMap((w) => w.pts) : [], r = this.nav.routePts;
+      if (!p.length) for (let i = 0; i + 2 < r.length; i += 9) p.push(r[i], r[i + 2]);
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); z0 = Math.min(z0, p[i + 1]); z1 = Math.max(z1, p[i + 1]); }
+      this.land.ahead(x0 - 500, z0 - 300, x1 + 500, z1 + 300);
+      if (!this.land.busy) { this.painted = true; return; }
+    }
+    this.land.work(ms);
   }
 
   private fitAll(): void {
@@ -145,21 +173,26 @@ export class BigMap {
     const k = this.k, X = (x: number): number => W / 2 + (x - this.cx) * k, Y = (z: number): number => H / 2 + (z - this.cz) * k;
     g.setTransform(r, 0, 0, r, 0, 0);
     g.clearRect(0, 0, W, H);
+    this.land?.draw(g, X, Y, k, W, H, r);
     g.lineCap = g.lineJoin = 'round';
     // Everything that never changes, in metres
     g.setTransform(r * k, 0, 0, r * k, r * X(0), r * Y(0));
     const line = (p: Path2D, colour: string, px: number): void => { g.strokeStyle = colour; g.lineWidth = px / k; g.stroke(p); };
-    g.fillStyle = '#12475b';
-    g.fill(this.sea);
-    line(this.water, '#2f86a8', 2.5);
+    if (!this.land) { g.fillStyle = '#12475b'; g.fill(this.sea); line(this.water, '#2f86a8', 2.5); }
+    else if (nav.coastline?.length) {
+      const b = nav.bounds;
+      g.save(); g.beginPath(); g.rect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ); g.clip();
+      g.fillStyle = '#5e9793'; g.fill(this.sea); g.restore();
+    }
+    if (this.land && k < 0.4) line(this.water, '#3d7f93', 2.2);
     const far = k < 0.12;
     for (const cl of [3, 2, 1, 0]) { const p = this.roads.get(cl); if (p) line(p, cl === 3 ? '#8a6a48' : cl === 2 ? '#5d6b7c' : '#8895a6', (far ? 0.7 : 1.6) * (cl < 2 ? 1.5 : 1)); }
     if (this.levels.length) {
-      for (const p of this.levels) line(p, '#0b1118', 8);
-      this.levels.forEach((p, i) => line(p, LEVEL_COLOURS[i], 4.5));
+      for (const p of this.levels) line(p, 'rgba(11,17,24,.75)', 5.5);
+      this.levels.forEach((p, i) => line(p, LEVEL_COLOURS[i], 3.2));
     }
-    line(this.route, '#0b1118', 8);
-    line(this.route, '#4db8e8', 4.5);
+    line(this.route, 'rgba(11,17,24,.75)', 5.5);
+    line(this.route, '#4db8e8', 3.2);
     g.setTransform(r, 0, 0, r, 0, 0);
 
     // Broken bridges and landslides
@@ -167,8 +200,8 @@ export class BigMap {
       const shut = w.shut(), n = w.pts.length, mx = X(w.pts[(n >> 2) * 2]), my = Y(w.pts[(n >> 2) * 2 + 1]);
       g.beginPath();
       for (let i = 0; i < n; i += 2) g.lineTo(X(w.pts[i]), Y(w.pts[i + 1]));
-      g.strokeStyle = '#0b1118'; g.lineWidth = 8; g.stroke();
-      if (!shut) { g.strokeStyle = LEVEL_COLOURS[1]; g.lineWidth = 4.5; g.stroke(); continue; }
+      g.strokeStyle = 'rgba(11,17,24,.75)'; g.lineWidth = 5.5; g.stroke();
+      if (!shut) { g.strokeStyle = LEVEL_COLOURS[1]; g.lineWidth = 3.2; g.stroke(); continue; }
       g.beginPath(); g.arc(mx, my, 9, 0, 7); g.fillStyle = '#d32f2f'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
       g.fillStyle = '#fff'; g.fillRect(mx - 5, my - 1.5, 10, 3);
     }
@@ -232,8 +265,15 @@ export class BigMap {
     for (const p of nav.checkpoints) {
       const x = X(p.x), y = Y(p.z);
       if (!inside(x, y) || v.stops.some((s) => Math.hypot(s.x - p.x, s.z - p.z) < 5)) continue;
-      label(x, y, p.nameTr, 12, 'rgba(11,17,24,.78)', '#dbe5ef', false, 8);
+      label(x, y, k > 0.2 && p.altM ? `${p.nameTr} • ${p.altM} m` : p.nameTr, 12, 'rgba(11,17,24,.78)', '#fff', false, 8);
     }
+
+    // Scale
+    const m = [50, 100, 200, 500, 1000, 2000, 5000, 10000].find((q) => q * k > 55) ?? 10000;
+    g.strokeStyle = 'rgba(11,17,24,.8)'; g.lineWidth = 5; g.beginPath(); g.moveTo(16, H - 18); g.lineTo(16 + m * k, H - 18); g.stroke();
+    g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
+    taken.length = 0;
+    label(16 + (m * k) / 2, H - 20, farText(m), 11, 'rgba(11,17,24,.78)', '#fff', true, 5);
 
     const goal = v.stops.find((s) => s.now);
     this.head.textContent = goal ? `${goal.text}: ${farText(v.left)}` : 'Harita';

@@ -30,6 +30,7 @@ export function regional<B extends abstract new (...a: any[]) => TrailCourse<any
     private get n(): RegionNet { return this.net as RegionNet; }
     get fineWhere(): string { return this.n.fineWhere; }
     get ways(): NavWay[] { return this.n.ways; }
+    rivers(): Array<{ w: number; pts: number[] }> { return [{ w: 14, pts: this.n.river.pts.filter((_, i) => i % 3 === 0).flatMap((p) => [p.x, p.z]) }]; }
     /** Where trucks are mended and refuelled */
     stations(): string[] { return this.n.stations(); }
     override open(s: number): boolean { return this.n.open(s); }
