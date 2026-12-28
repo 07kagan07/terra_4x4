@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-/** Order must match LAYERS in scripts/bakeTextures.py */
+/** Order must match LAYERS in scripts/bakeTextures.py; the scans come from scripts/bakeGroundScans.py */
 export const GROUND_LAYER_COUNT = 8;
 
 export interface GroundTextures {
@@ -24,18 +24,27 @@ export interface GameTextures {
 const isMobile = (): boolean =>
   window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
-/** Image is a vertical strip of square layers. */
-async function loadArray(url: string, srgb: boolean): Promise<THREE.DataArrayTexture> {
+async function strip(url: string): Promise<ImageBitmap> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-  const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none' });
-  const size = isMobile() ? 512 : bmp.width;
-  const canvas = new OffscreenCanvas(size, size * GROUND_LAYER_COUNT);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  bmp.close();
-  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-  const tex = new THREE.DataArrayTexture(new Uint8Array(data.buffer), size, size, GROUND_LAYER_COUNT);
+  return createImageBitmap(await res.blob(), { colorSpaceConversion: 'none' });
+}
+
+/** Each image is a vertical strip of square layers: one coloured strip, or one grey strip per channel. */
+async function loadArray(urls: string[], srgb: boolean): Promise<THREE.DataArrayTexture> {
+  const strips = await Promise.all(urls.map(strip)), src = strips[0].width, size = isMobile() ? 512 : src;
+  const canvas = new OffscreenCanvas(size, size), ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  const data = new Uint8Array(size * size * 4 * GROUND_LAYER_COUNT), step = data.length / GROUND_LAYER_COUNT;
+  strips.forEach((bmp, c) => {
+    for (let k = 0; k < GROUND_LAYER_COUNT; k++) {
+      ctx.drawImage(bmp, 0, k * src, src, src, 0, 0, size, size);
+      const px = ctx.getImageData(0, 0, size, size).data;
+      if (strips.length === 1) data.set(px, k * step);
+      else for (let i = 0, o = k * step + c; i < px.length; i += 4, o += 4) data[o] = px[i];
+    }
+    bmp.close();
+  });
+  const tex = new THREE.DataArrayTexture(data, size, size, GROUND_LAYER_COUNT);
   tex.format = THREE.RGBAFormat;
   tex.type = THREE.UnsignedByteType;
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -46,6 +55,29 @@ async function loadArray(url: string, srgb: boolean): Promise<THREE.DataArrayTex
   tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
+}
+
+let stones: THREE.DataTexture;
+/** Tarmac, loaded with the ground */
+export const roadStones = (): THREE.DataTexture => stones;
+
+/** The strip holds the channels of one square picture. */
+async function loadStones(url: string): Promise<void> {
+  const bmp = await strip(url), src = bmp.width, size = isMobile() ? 512 : src;
+  const canvas = new OffscreenCanvas(size, size), ctx = canvas.getContext('2d', { willReadFrequently: true })!, data = new Uint8Array(size * size * 4);
+  for (let c = 0; c < 3; c++) {
+    ctx.drawImage(bmp, 0, c * src, src, src, 0, 0, size, size);
+    const px = ctx.getImageData(0, 0, size, size).data;
+    for (let i = 0; i < px.length; i += 4) data[i + c] = px[i];
+  }
+  bmp.close();
+  stones = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  stones.wrapS = stones.wrapT = THREE.RepeatWrapping;
+  stones.minFilter = THREE.LinearMipmapLinearFilter;
+  stones.magFilter = THREE.LinearFilter;
+  stones.generateMipmaps = true;
+  stones.anisotropy = 8;
+  stones.needsUpdate = true;
 }
 
 async function loadImage(url: string, repeat = false): Promise<THREE.Texture> {
@@ -59,11 +91,12 @@ async function loadImage(url: string, repeat = false): Promise<THREE.Texture> {
 export async function loadGameTextures(): Promise<GameTextures> {
   const base = '/textures/';
   const [albedo, normal, pineBranch, grassCard, bark] = await Promise.all([
-    loadArray(`${base}ground_albedo.webp`, true),
-    loadArray(`${base}ground_normal.webp`, false),
+    loadArray([`${base}ground_albedo.webp`], true),
+    loadArray(['nx', 'ny', 'height'].map((c) => `${base}ground_${c}.webp`), false),
     loadImage(`${base}pine_branch.webp`),
     loadImage(`${base}grass_card.webp`),
-    loadImage(`${base}bark.webp`, true)
+    loadImage(`${base}bark.webp`, true),
+    loadStones(`${base}asphalt.webp`)
   ]);
   return { ground: { albedo, normal }, foliage: { pineBranch, grassCard, bark } };
 }

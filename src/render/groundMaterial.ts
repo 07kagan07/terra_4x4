@@ -139,13 +139,13 @@ varying vec3 vGT; varying vec3 vGW; varying vec3 vGN;
 #ifdef G_FAR
   uniform vec3 uFarCut;
 #endif
-vec3 gAccC; vec2 gAccN; float gAccR; float gAccH; float gTot; float gFar; float gVast; float gLod;
+vec3 gAccC; vec2 gAccN; float gAccR; float gAccH; float gTot; vec3 gWall; vec3 gLast; float gFar; float gVast; float gLod;
 vec3 gNormal; float gRough; float gAO; float gWetAO;
 
 // Weak layers are dropped (and the rest rescaled below), and with distance the detail tiling and the normal map are
 // not fetched at all: this shader covers most of the screen, so every skipped fetch counts on integrated GPUs.
 void gLayer(float li, float w, vec2 uv, vec2 dx, vec2 dy, float rough, float relief) {
-  w -= 0.085;
+  w -= 0.11;
   if (w <= 0.0) return;
   vec3 c = vec3(0.0), n = vec3(0.5);
   if (gFar < 0.97) {
@@ -159,7 +159,11 @@ void gLayer(float li, float w, vec2 uv, vec2 dx, vec2 dy, float rough, float rel
     c = mix(c, f, smoothstep(0.03, 0.97, gFar));
     n.z = mix(n.z, 0.5, gFar);
   }
-  float k = w * exp2(n.z * 5.0);
+  // The higher surface wins, so stones stick out of mud and grass closes over soil instead of fading into each other.
+  float k = w * exp2(n.z * 8.0);
+  gLast = vec3(n.xy * 2.0 - 1.0, k);
+  // Hollows are a little rougher than what sticks out and gets rubbed.
+  rough += (0.5 - n.z) * 0.16;
   gAccC += c * k; gAccN += (n.xy * 2.0 - 1.0) * relief * k; gAccR += rough * k; gAccH += n.z * k; gTot += k;
 }
 `;
@@ -188,7 +192,7 @@ const FRAG_MAIN = `
   gFar = 1.0 - (1.0 - gFar) * (1.0 - gFar);
   // Mip level of the large tiling: 0.3 cycles/m * 1/8 * 1024 texels, isotropic between the two footprint axes.
   gLod = max(0.0, log2(38.0 * sqrt(max(1e-8, length(gx) * length(gy))) + 1e-6));
-  gAccC = vec3(0.0); gAccN = vec2(0.0); gAccR = 0.0; gAccH = 0.0; gTot = 1e-5;
+  gAccC = vec3(0.0); gAccN = vec2(0.0); gAccR = 0.0; gAccH = 0.0; gTot = 1e-5; gWall = vec3(0.0);
   vec3 baseN = normalize(vGN);
   float dig = 0.0;
   #ifdef G_GRID
@@ -215,22 +219,23 @@ const FRAG_MAIN = `
   vec2 p = vGT.xz;
 
   gLayer(0.0, wA.x, p * 0.25, gx.xz * 0.25, gy.xz * 0.25, 0.86, 0.6);
-  gLayer(1.0, wA.y * soft, p * 0.3, gx.xz * 0.3, gy.xz * 0.3, 0.95, 1.0);
+  gLayer(1.0, wA.y * soft, p * 0.4, gx.xz * 0.4, gy.xz * 0.4, 0.95, 1.0);
   gLayer(2.0, wA.z * soft, p * 0.4, gx.xz * 0.4, gy.xz * 0.4, 0.92, 0.9);
-  gLayer(3.0, wA.w, p * 0.35, gx.xz * 0.35, gy.xz * 0.35, 0.80, 1.0);
+  gLayer(3.0, wA.w, p * 0.45, gx.xz * 0.45, gy.xz * 0.45, 0.80, 1.0);
   gLayer(4.0, wB.x * soft, p * 0.3, gx.xz * 0.3, gy.xz * 0.3, 0.94, 0.9);
   float wRock = max(wB.y, steep * 0.95);
   if (wRock > 0.015) {
     vec3 an = abs(baseN);
     if (an.y > 0.62) gLayer(5.0, wRock, p * 0.2, gx.xz * 0.2, gy.xz * 0.2, 0.88, 1.0);
-    else if (an.x > an.z) gLayer(5.0, wRock, vGT.zy * 0.2, gx.zy * 0.2, gy.zy * 0.2, 0.88, 1.0);
-    else gLayer(5.0, wRock, vGT.xy * 0.2, gx.xy * 0.2, gy.xy * 0.2, 0.88, 1.0);
+    // On walls the relief lies in the plane of the wall, not on the ground.
+    else if (an.x > an.z) { gLast = vec3(0.0); gLayer(5.0, wRock, vGT.zy * 0.2, gx.zy * 0.2, gy.zy * 0.2, 0.88, 0.0); gWall = vec3(0.0, gLast.y, gLast.x) * gLast.z; }
+    else { gLast = vec3(0.0); gLayer(5.0, wRock, vGT.xy * 0.2, gx.xy * 0.2, gy.xy * 0.2, 0.88, 0.0); gWall = vec3(gLast.xy, 0.0) * gLast.z; }
   }
   gLayer(6.0, wB.z, p * 0.25, gx.xz * 0.25, gy.xz * 0.25, 0.70, 0.8);
   gLayer(7.0, wB.w * soft, p * 0.4, gx.xz * 0.4, gy.xz * 0.4, 0.94, 0.9);
 
   float inv = 1.0 / gTot;
-  vec3 col = gAccC * inv; vec2 bump = gAccN * inv; gRough = gAccR * inv; float gH = gAccH * inv;
+  vec3 col = gAccC * inv; vec2 bump = gAccN * inv; gWall *= inv; gRough = gAccR * inv; float gH = gAccH * inv;
   //LOOK
 
   // Broad tonal variation, reusing the height channel at two very low frequencies.
@@ -340,8 +345,9 @@ const FRAG_MAIN = `
     }
   }
   bump *= 1.0 - smoothstep(45.0, 160.0, camD);
+  gWall *= (1.0 - smoothstep(45.0, 160.0, camD)) * (1.0 - snowW);
 
-  gNormal = normalize(baseN + vec3(bump.x + ring.x, 0.0, bump.y + ring.y) * 0.95);
+  gNormal = normalize(baseN + (vec3(bump.x + ring.x, 0.0, bump.y + ring.y) + gWall) * 0.95);
   gAO = vGAo * mix(1.0, 0.62 + 0.38 * smoothstep(0.05, 0.55, gH), 1.0 - gFar) * (1.0 - carved * 0.35);
   gAO = mix(gAO, 1.0, pud);
   gWetAO = max(vGX.x, 0.0) * (1.0 - pud);
