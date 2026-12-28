@@ -315,6 +315,7 @@ class OffroadProvingGroundApp {
     sp: [0, 0, 0, 0],
     mc: [0, 0, 0, 0],
     df: [0, 0, 0, 0],
+    rd: [-1, -1, -1, -1],
     psi: 22,
     fl: 0
   };
@@ -1477,6 +1478,7 @@ class OffroadProvingGroundApp {
 
   private resetLocalSoilOnly(): void {
     this.world.resetSoilDeformation();
+    this.remotePlayers.clearTracks();
     for (const w of this.physics.wheels) {
       w.mudCoat = 0;
       w.rutDepth = 0;
@@ -2585,6 +2587,8 @@ class OffroadProvingGroundApp {
         ns.sp[i] = this.interpSpin[i];
         ns.mc[i] = this.physics.wheels[i].mudCoat;
         ns.df[i] = this.physics.wheels[i].deformation.maxDeflectionM;
+        const w = this.physics.wheels[i];
+        ns.rd![i] = w.grounded ? this.world.sampleGround(w.worldHubPos.x, w.worldHubPos.z).rutDepth : -1;
       }
       ns.st = 0.5 * (this.interpSteer[0] + this.interpSteer[1]);
       ns.psi = this.physics.tirePsi;

@@ -2028,6 +2028,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     // Ruts come from stampWheelSoil.
   }
 
+  holdsTracks(x: number, z: number): boolean { return this.near.contains(x, z); }
+
   stampWheelSoil(stamp: WheelSoilStamp): void {
     this.near.stamp(stamp);
   }

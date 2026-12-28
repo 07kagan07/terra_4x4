@@ -74,6 +74,8 @@ export interface GameWorld extends HeightQueryWorld {
   readonly winchAnchors: WinchAnchor[];
   /** Where trucks are mended; every starting point if missing */
   readonly stations?: Record<string, ProvingGroundSpawn>;
+  /** Is the ground kept in detail here, so that tracks can be pressed into it? Missing = everywhere */
+  holdsTracks?(x: number, z: number): boolean;
   /** Lays the ground around a place anew after something was rebuilt */
   rebuildGround?(x: number, z: number): void;
   flushRutUpdates(): void;

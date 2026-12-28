@@ -7,6 +7,7 @@ import {
 } from '../vehicles/vehicleModels';
 import { RemoteVehicleCollider } from '../physics/vehiclePhysics';
 import { WheelSoilStamp } from '../physics/soilDeformationTypes';
+import { FarTracks } from './farTracks';
 import { WinchAnchor } from '../world/testBenchTerrain';
 import { cargoKind, TruckExtras } from '../game/cargo';
 import { hasBit } from '../game/upgrades';
@@ -68,6 +69,8 @@ interface RemotePeerEntry {
   prevWheelX: [number, number, number, number];
   prevWheelZ: [number, number, number, number];
   hasWheelStamp: [boolean, boolean, boolean, boolean];
+  /** Depth of the last stamp of each wheel (m) */
+  prevDepth: [number, number, number, number];
   lastGroundX: number;
   lastGroundZ: number;
   lastGroundY: number;
@@ -190,12 +193,19 @@ export class RemotePlayerManager {
     dt: 0.05
   };
 
+  /** Tracks of friends in places where the ground is not kept in detail yet */
+  private readonly farTracks = new FarTracks();
+
   constructor(
     private readonly scene: THREE.Scene,
     private world: GameWorld
   ) {}
 
+  /** All tracks were wiped away */
+  clearTracks(): void { this.farTracks.clear(); }
+
   setWorld(world: GameWorld): void {
+    if (world !== this.world) this.farTracks.clear();
     this.world = world;
     for (const entry of this.peers.values()) {
       entry.lastGroundX = -9999;
@@ -327,6 +337,7 @@ export class RemotePlayerManager {
       prevWheelX: [0, 0, 0, 0],
       prevWheelZ: [0, 0, 0, 0],
       hasWheelStamp: [false, false, false, false],
+      prevDepth: [0, 0, 0, 0],
       lastGroundX: -9999,
       lastGroundZ: -9999,
       lastGroundY: 0,
@@ -496,7 +507,18 @@ export class RemotePlayerManager {
     this.colliders.push(entry.wreck.collider);
   }
 
+  /** One wheel of a friend into the ground */
+  private press(st: WheelSoilStamp): void {
+    st.normalLoadN = 5400;
+    st.slipRatio = st.sinkageM > 0.01 ? 0.24 : 0.05;
+    st.wheelSpeedMs = 2;
+    st.surface = 'mud';
+    st.dt = 0.05;
+    this.world.stampWheelSoil!(st);
+  }
+
   update(dt: number, camera: THREE.Camera, localPos: THREE.Vector3): void {
+    if (this.world.holdsTracks) this.farTracks.replay(localPos.x, localPos.z, this._stamp, (x, z) => this.world.holdsTracks!(x, z), (s) => this.press(s));
     const now = performance.now();
     const targetTime = now - INTERP_DELAY_MS;
     this.colliders.length = 0;
@@ -627,7 +649,8 @@ export class RemotePlayerManager {
 
       // Stamp shared deformable mud/bog/sand tracks & mud carry-out (only on maps with deformable soil!)
       const localDistSq = pose.position.distanceToSquared(localPos);
-      if (this.world.stampWheelSoil && localDistSq <= 65 * 65) {
+      const holds = this.world.holdsTracks?.bind(this.world);
+      if (this.world.stampWheelSoil && (holds || localDistSq <= 65 * 65)) {
         const zFront = spec.wheelbase * (1 - spec.frontWeightBias);
         const zRear = -spec.wheelbase * spec.frontWeightBias;
         const halfTrackF = spec.trackFront * 0.5;
@@ -655,6 +678,28 @@ export class RemotePlayerManager {
             wz >= SOIL_PATCH_BOUNDS.zMin &&
             wz <= SOIL_PATCH_BOUNDS.zMax;
           const mudCoat = pose.mudCoat[w];
+
+          // The friend's own game says how deep the hole under each wheel is; older ones do not, see below.
+          const da = a.rd?.[w], db = b.rd?.[w];
+          if (holds && Number.isFinite(da) && Number.isFinite(db)) {
+            const from = entry.hasWheelStamp[w];
+            if (da! < 0 || db! < 0) { entry.hasWheelStamp[w] = false; continue; }
+            const near = holds(wx, wz), depth = Math.min(0.6, da! + (db! - da!) * alpha), moved = from ? Math.hypot(wx - entry.prevWheelX[w], wz - entry.prevWheelZ[w]) : 1;
+            // Standing still counts too while the hole gets deeper
+            if (moved < (near ? 0.14 : 0.6) && depth < entry.prevDepth[w] + 0.004) continue;
+            const st = this._stamp, on = from && moved < 1.4;
+            st.x = wx; st.z = wz;
+            st.prevX = on ? entry.prevWheelX[w] : wx; st.prevZ = on ? entry.prevWheelZ[w] : wz;
+            st.fwdX = fX; st.fwdZ = fZ;
+            st.tireWidthM = spec.tireWidth;
+            st.sinkageM = depth;
+            st.mudCoat = mudCoat;
+            entry.prevWheelX[w] = wx; entry.prevWheelZ[w] = wz; entry.prevDepth[w] = depth;
+            entry.hasWheelStamp[w] = true;
+            if (near) this.press(st);
+            else if (depth > 0.004 || mudCoat > 0.1) this.farTracks.add(st);
+            continue;
+          }
 
           const sample = this.world.sampleGround(wx, wz);
           const inSnow = sample.surface === 'snow';

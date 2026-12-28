@@ -37,6 +37,8 @@ export interface VehicleNetState {
   mc: [number, number, number, number];
   /** Tire radial deflection [FL, FR, RL, RR] (m) */
   df: [number, number, number, number];
+  /** Depth of the hole under each wheel (m), -1 while the wheel is in the air; older clients do not send it */
+  rd?: [number, number, number, number];
   /** Tire pressure (PSI) */
   psi: number;
   /** Bitmask: FLAG_BRAKE | FLAG_REVERSE | FLAG_LIGHTS | FLAG_WINCH */
