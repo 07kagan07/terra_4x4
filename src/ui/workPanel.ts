@@ -6,6 +6,10 @@ import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 
 interface Deps {
   jobs: Jobs;
+  /** Where the truck is */
+  here: () => { x: number; z: number };
+  /** Sets the truck down where the job begins */
+  toStart: () => void;
   career: Career;
   vehicle: () => VehicleId;
   take: (id: string) => void;
@@ -44,6 +48,7 @@ export class WorkPanel {
       if (tab) { this.tab = tab; this.refresh(); }
       else if (take) { this.d.take(take); this.toggle(false); }
       else if (part) { this.d.part(part as never, b.dataset.buy === '1'); this.refresh(); }
+      else if (b.hasAttribute('data-start')) { this.d.toStart(); this.toggle(false); }
       else if (b.hasAttribute('data-cancel')) { this.d.cancel(); this.refresh(); }
       b.blur();
     });
@@ -75,10 +80,11 @@ export class WorkPanel {
     if (page) { this.body.replaceChildren(page()); return; }
     if (this.tab === 'jobs') {
       const a = jobs.active;
-      this.body.innerHTML = `${a ? `<div class="work-now"><span>Şu anki iş: <b>${a.cargo?.icon ?? '🆘'} ${a.fromName} → ${a.toName}</b> • ${lira(a.pay)}</span><button type="button" class="dt-btn danger" data-cancel>İşi bırak</button></div>` : ''}
-        <div class="work-list">${jobs.list.map((j) => `<button type="button" class="work-job" data-take="${j.id}"${a === j ? ' disabled' : ''}><span class="wj-i">${j.cargo?.icon ?? '🆘'}</span>
-          <span class="wj-t"><b>${j.cargo?.name ?? 'Mahsur kalan aracı kurtar'}</b><small>${j.kind === 'rescue' ? j.fromName : `${j.fromName} → ${j.toName}`}</small><small>${farText(j.km * 1000)} • ${LEVEL[j.level]}${j.cargo ? ` • ${j.kg} kg` : ''}</small></span><strong>${lira(j.pay)}</strong></button>`).join('')}</div>
-        <p class="work-note">Halkanın içinde durunca yük kasaya konur. Sert darbede yük zarar görür, devrilirse düşer. Teslimde yanında bir arkadaşın varsa <b>yarısı kadar fazla</b> kazanırsın.</p>`;
+      if (!jobs.list.length) { this.body.innerHTML = '<p class="work-note">Test alanında iş yok. İşler Konyaaltı haritasında ve parkurlarda seni bekliyor.</p>'; return; }
+      this.body.innerHTML = `${a ? `<div class="work-now"><span>Şu anki iş: <b>${a.cargo?.icon ?? '🆘'} ${a.fromName} → ${a.toName}</b> • ${lira(a.pay)}</span>${jobs.phase === 'go' ? `<button type="button" class="dt-btn active" data-start>${a.cargo ? 'Yükün yanına git' : 'Yakınına git'}</button>` : ''}<button type="button" class="dt-btn danger" data-cancel>İşi bırak</button></div>` : `<ol class="work-how"><li><b>İş seç</b>Aşağıdan birine tıkla</li><li><b>Yükü al</b>Sarı okları izle, sarı halkada dur</li><li><b>Teslim et</b>Yine okları izle, halkada dur, paranı al</li></ol>`}
+        <div class="work-list">${[...jobs.list].sort((p, q) => jobs.away(p, this.d.here()) - jobs.away(q, this.d.here())).map((j) => `<button type="button" class="work-job" data-take="${j.id}"${a === j ? ' disabled' : ''}><span class="wj-i">${j.cargo?.icon ?? '🆘'}</span>
+          <span class="wj-t"><b>${j.cargo?.name ?? 'Mahsur kalan aracı kurtar'}</b><small>${j.kind === 'rescue' ? j.fromName : `${j.fromName} → ${j.toName}`}</small><small>${a === j ? '' : `${j.cargo ? 'Yük' : 'Araç'} ${farText(jobs.away(j, this.d.here()))} ileride • `}${j.cargo ? 'taşıma' : 'çekme'} ${farText(j.km * 1000)} • ${LEVEL[j.level]}${j.cargo ? ` • ${j.kg} kg` : ''}</small></span><strong>${lira(j.pay)}</strong></button>`).join('')}</div>
+        <p class="work-note">Yük uzaktaysa işi al, sonra burada <b>Yükün yanına git</b> düğmesine bas. Sert darbede yük zarar görür, devrilirse düşer. Teslimde yanında bir arkadaşın varsa <b>yarısı kadar fazla</b> kazanırsın.</p>`;
       return;
     }
     const own = career.has(v);

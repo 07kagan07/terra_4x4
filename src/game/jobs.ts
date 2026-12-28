@@ -5,6 +5,7 @@ import type { TrailCourse } from '../world/trailCourse';
 import type { GameWorld } from '../world/worldTypes';
 import { CARGO, ROOF_KG, bedOf, cargoKind, cargoMesh, type CargoKind } from './cargo';
 import type { Career } from './career';
+import { JobGuide } from './jobGuide';
 import { Wreck } from './wreck';
 
 export interface Job {
@@ -62,13 +63,17 @@ export class Jobs {
   private uiAt = 0;
   /** What this truck really carries of the load on offer */
   private kg = 0;
+  readonly guide: JobGuide;
   private readonly chip = document.createElement('div');
+  private readonly parts: HTMLElement[];
   private readonly up = new THREE.Vector3();
 
   constructor(private readonly scene: THREE.Scene, host: HTMLElement, private readonly career: Career, private readonly d: JobDeps) {
     this.chip.className = 'job-chip hidden';
-    this.chip.innerHTML = '<b></b><span></span><i></i>';
+    this.chip.innerHTML = '<div class="jc-way"><em></em><small></small></div><div class="jc-text"><b></b><span></span></div><i></i>';
+    this.parts = ['.jc-way', 'b', 'span', 'i'].map((q) => this.chip.querySelector<HTMLElement>(q)!);
     host.appendChild(this.chip);
+    this.guide = new JobGuide(scene, host.parentElement!);
     const glow = new THREE.MeshBasicMaterial({ color: 0xffb02e, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, fog: false });
     const beam = new THREE.MeshBasicMaterial({ color: 0xffb02e, transparent: true, opacity: 0.13, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false });
     this.marker.add(new THREE.Mesh(new THREE.RingGeometry(2.7, 3.0, 48).rotateX(-Math.PI / 2), glow), new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.9, 26, 20, 1, true).translate(0, 13, 0), beam));
@@ -91,6 +96,7 @@ export class Jobs {
     if (this.active) this.cancel(p);
     this.world = world;
     this.course = course;
+    this.guide.setWorld(world, course !== null);
     this.offer();
   }
 
@@ -110,7 +116,7 @@ export class Jobs {
         level = Math.max(...S.slice(a, b).map((q) => q.level));
       } else {
         if (a === b) continue;
-        km = (Math.hypot(spots[a].x - spots[b].x, spots[a].z - spots[b].z) * 1.35) / 1000;
+        km = this.guide.distance(spots[a], spots[b]) / 1000;
         level = w.mapId === 'proving_ground' ? 3 : 1;
       }
       const cargo = CARGO[Math.floor(r() * CARGO.length)], from = spots[a], to = spots[b];
@@ -147,8 +153,8 @@ export class Jobs {
       // The little one cannot pull two tons through sand
       const id = p.spec.id === 'jimny' ? 'jimny' : (['l200', 'amarok', 'ranger'] as const)[this.round % 3];
       this.wreck = new Wreck(this.scene, this.world, p, id, at.x, at.z, at.heading + 0.12);
-      this.d.alert(`🆘 ${j.fromName} bölümünde biri mahsur kaldı. Önüne geç, vinçle (V) bağla ve ${j.toName} noktasına kadar çek.`, 'success', 6500);
-    } else this.d.alert(`${j.cargo?.icon} ${j.fromName} noktasına git: ${j.cargo?.name.toLocaleLowerCase('tr')} seni bekliyor`, 'success', 4200);
+      this.d.alert(`🆘 ${j.fromName} bölümünde biri mahsur kaldı. Önüne geç, vinçle (V) bağla ve ${j.toName} noktasına kadar çek.`, 'success', 5000);
+    } else this.d.alert(`İş alındı: ${j.cargo?.name.toLocaleLowerCase('tr')}, ${j.fromName} → ${j.toName}. Sarı okları izle.`, 'success', 4200);
     this.place();
     this.d.changed();
   }
@@ -167,6 +173,7 @@ export class Jobs {
     this.wreck?.dispose();
     this.wreck = null;
     this.chip.classList.add('hidden');
+    this.guide.hide();
   }
 
   /** Ring at the target; the goods wait beside it until they are loaded. */
@@ -228,7 +235,8 @@ export class Jobs {
         if (left < 13) { this.finish(p); return; }
       }
     } else if (this.phase === 'go' || this.phase === 'load' || this.phase === 'lost') {
-      this.timer = near ? this.timer + dt : 0;
+      // A small roll does not start it all over
+      this.timer = near ? this.timer + dt : Math.max(0, this.timer - 2 * dt);
       bar = this.timer / 3.5;
       if (bar >= 1) {
         const again = this.phase === 'lost';
@@ -242,7 +250,7 @@ export class Jobs {
       this.spill = this.up.y < 0.35 ? this.spill + dt : 0;
       if (this.spill > 0.35) this.drop(p);
       else {
-        this.timer = near ? this.timer + dt : 0;
+        this.timer = near ? this.timer + dt : Math.max(0, this.timer - 2 * dt);
         bar = this.timer / 3;
         if (bar >= 1) { this.finish(p); return; }
       }
@@ -250,18 +258,39 @@ export class Jobs {
     this.uiAt += dt;
     if (this.uiAt < 0.12) return;
     this.uiAt = 0;
+    const [text, sign] = this.explain(j, d, near);
+    this.guide.update(pos, heading, t, sign);
     this.chip.classList.remove('hidden');
-    const [title, note, line] = this.chip.children as unknown as [HTMLElement, HTMLElement, HTMLElement];
-    if (this.wreck) {
-      title.textContent = this.phase === 'tow' ? `🆘 ${j.toName}` : '🆘 Mahsur araç';
-      note.textContent = `${arrowTo(t, pos.x, pos.z, heading)} ${farText(d)}${this.wreck.linked ? '' : d < 25 ? ' • V ile bağla' : ''}`;
-      line.style.width = '0';
-      return;
-    }
-    title.textContent = `${j.cargo?.icon ?? '🆘'} ${this.phase === 'lost' ? 'Yük düştü' : this.phase === 'go' ? j.fromName : j.toName}`;
-    const cond = this.phase === 'haul' && this.health < 0.995 ? ` • yük %${Math.round(this.health * 100)}` : '';
-    note.textContent = near ? (this.phase === 'haul' ? 'İndiriliyor…' : 'Yükleniyor…') : d < REACH ? 'Dur ve bekle' : `${arrowTo(t, pos.x, pos.z, heading)} ${farText(d)}${cond}`;
+    const [arrow, title, note, line] = this.parts, ring = d < REACH && !this.wreck;
+    arrow.firstElementChild!.textContent = ring ? '◎' : '↑';
+    (arrow.firstElementChild as HTMLElement).style.transform = ring ? '' : `rotate(${(-this.guide.turn).toFixed(2)}rad)`;
+    arrow.lastElementChild!.textContent = ring ? '' : farText(this.guide.left);
+    title.textContent = text[0];
+    // Facing the wrong way is the first thing to know
+    note.textContent = !ring && Math.abs(this.guide.turn) > 2 ? 'Hedef arkanda: geri dön' : text[1];
     line.style.width = `${Math.min(1, bar) * 100}%`;
+  }
+
+  /** What to do now: [step, how to do it], and the words on the sign over the goal */
+  private explain(j: Job, d: number, near: boolean): [[string, string], string] {
+    const icon = j.cargo?.icon ?? '🆘', name = j.cargo?.name.toLocaleLowerCase('tr') ?? '', where = this.guide.mapped ? 'Sarı okları izle' : 'Sarı ışığa sür';
+    if (this.wreck) {
+      if (this.phase === 'tow') return [[`2/2 ${icon} Aracı ${j.toName} noktasına çek`, 'Yavaş git, halat gergin kalsın'], 'Buraya çek'];
+      return [[`1/2 ${icon} Mahsur araca git`, d < 25 ? 'Önüne geç, V tuşuyla vinci bağla' : `${where}: ${j.fromName}`], 'Mahsur araç'];
+    }
+    const stop = d < REACH ? 'Şimdi dur' : 'Sarı halkanın içinde dur';
+    if (this.phase === 'haul') {
+      const hurt = this.health < 0.995 ? ` • yük %${Math.round(this.health * 100)} sağlam` : '';
+      return [[`2/2 ${icon} Yükü ${j.toName} noktasına götür`, near ? 'İndiriliyor, bekle…' : d < 45 ? `${stop}, yük insin` : `${where}, devrilme${hurt}`], 'Yükü buraya bırak'];
+    }
+    if (this.phase === 'lost') return [[`${icon} Yük düştü`, near ? 'Yükleniyor, bekle…' : `Yanına dön ve dur, yeniden yüklenir`], 'Düşen yük'];
+    return [[`1/2 ${icon} Önce yükü al: ${name}`, near ? 'Yükleniyor, bekle…' : d < 45 ? `${stop}, yük kasaya konur` : this.guide.left > 1500 ? `${where} ya da İşler (J) menüsünden yanına git` : `${where}: ${j.fromName}`], 'Yükü buradan al'];
+  }
+
+  /** Metres from here to where the job begins */
+  away(j: Job, p: Spot): number {
+    const s = this.world?.spawns[j.from];
+    return s ? this.guide.distance(p, s) : 0;
   }
 
   /** Set down at a station from the menu: goods do not travel that way, they wait at the pick-up again. */

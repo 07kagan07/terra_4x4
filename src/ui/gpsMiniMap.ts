@@ -54,7 +54,9 @@ export class GpsMiniMap {
     py: number,
     pz: number,
     headingRad: number,
-    friends: ReadonlyArray<GpsFriendMarker>
+    friends: ReadonlyArray<GpsFriendMarker>,
+    /** Way to the goal of a job: x and z in turn */
+    guide: ReadonlyArray<number> = []
   ): GpsHudStats {
     const nav = this.nav;
     if (!nav || !this.ctx || !this.canvas) {
@@ -245,6 +247,14 @@ export class GpsMiniMap {
           ctx.lineTo(sx, sy);
         }
       }
+      ctx.stroke();
+    }
+
+    if (guide.length >= 4) {
+      ctx.strokeStyle = '#ffb02e';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      for (let i = 0; i < guide.length; i += 2) ctx.lineTo(toScreenX(guide[i], guide[i + 1]), toScreenY(guide[i], guide[i + 1]));
       ctx.stroke();
     }
 

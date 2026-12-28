@@ -371,6 +371,8 @@ class OffroadProvingGroundApp {
       jobs: this.jobs, career: this.career, vehicle: () => this.activeVehicleId,
       take: (id) => this.jobs.take(id, this.physics),
       cancel: () => this.jobs.cancel(this.physics),
+      here: () => this.physics.position,
+      toStart: () => { if (this.jobs.active && this.jobs.phase === 'go') this.teleportTo(this.jobs.active.from); },
       part: (id, buy) => {
         if (buy ? !this.career.buy(this.activeVehicleId, id) : (this.career.sell(this.activeVehicleId, id), false)) return;
         this.refit();
@@ -2517,13 +2519,15 @@ class OffroadProvingGroundApp {
             this.interpPos.y,
             this.interpPos.z,
             heading,
-            this._gpsFriends
+            this._gpsFriends,
+            this.jobs.guide.line
           );
           this.hud.updateGpsStats(stats);
         }
       }
     }
 
+    this.jobs.guide.frame(rawDt, this.camera, this.interpPos, this.photo.open || this.garageOpen);
     this.renderer.render(this.scene, this.camera);
   };
 }
