@@ -428,7 +428,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           const founder = room && key !== null && key === room.founderKey;
           const fresh = !room;
           if (!room) {
-            room = { code: targetCode, started: false, work: newWork(), peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null, laps: new Map(), listed: targetCode === 'GENEL' || msg.listed === true };
+            room = { code: targetCode, started: false, work: newWork(), stats: new Map(), statSeq: 0, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null, laps: new Map(), listed: targetCode === 'GENEL' || msg.listed === true };
             rooms.set(targetCode, room);
           }
 
@@ -460,6 +460,8 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             listed: room.listed,
             started: room.started,
             work: workView(room),
+            stats: [...room.stats.values()],
+            statId: room.stats.get(key)?.id ?? 0,
             now: Date.now(),
             lanUrl,
             peers: existingPeers,
@@ -502,6 +504,26 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
         case 'work': {
           const room = client.roomCode && rooms.get(client.roomCode);
           if (room) onWork(room, client, msg, (m) => broadcastRoom(room, m));
+          break;
+        }
+
+        // What each player has broken so far. Kept by the player's secret, sent on under a plain number.
+        case 'stats': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (!room?.started || !Array.isArray(msg.n) || msg.n.length !== 8 || !msg.n.every((v) => Number.isFinite(v) && v >= 0)) return;
+          const key = client.key ?? client.id, old = room.stats.get(key);
+          if (!old && room.stats.size >= 40) return;
+          const row = { id: old?.id ?? ++room.statSeq, name: client.name, color: client.color, n: msg.n.map((v) => Math.min(9999999, Math.round(v))) };
+          room.stats.set(key, row);
+          for (const p of room.peers.values()) sendJson(p.ws, { t: 'stats', row, mine: p === client });
+          break;
+        }
+
+        case 'session_end': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (!room || room.hostId !== client.id) return;
+          broadcastRoom(room, { t: 'session_end', rows: [...room.stats.values()] });
+          room.stats.clear();
           break;
         }
 

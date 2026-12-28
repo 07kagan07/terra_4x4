@@ -58,6 +58,8 @@ export class Jobs {
   /** 1 = the goods are as new */
   health = 1;
   list: Job[] = [];
+  /** Jobs paid so far */
+  finished = 0;
   /** The stranded truck of a rescue job */
   wreck: Wreck | null = null;
   /** How often each slot of the list has been worked off */
@@ -562,6 +564,7 @@ export class Jobs {
     // Jobs for a crew are priced for it already
     const sum = Math.round(j.pay * q * (n > 1 && !j.crew ? 1.5 : 1));
     this.end(p);
+    this.finished++;
     this.career.earn(sum, true);
     this.d.sound('paid');
     this.d.alert(`💰 ${j.kind === 'rescue' ? 'Kurtardın' : 'Teslim edildi'}: +${sum.toLocaleString('tr')} ₺${j.crew ? ` • ${j.crew} kişilik iş tamam` : n > 1 ? ` • ${n} kişi, birlikte çalışma bonusu` : ''}`, 'success', 5500);

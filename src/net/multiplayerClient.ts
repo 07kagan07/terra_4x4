@@ -1,3 +1,4 @@
+import type { StatRow } from '../game/sessionStats';
 import type { WeatherState } from '../world/weather';
 import { asVehicleId, type VehicleId } from '../vehicles/specs';
 import type { MapId } from '../world/worldTypes';
@@ -16,6 +17,8 @@ import {
 
 export interface MultiplayerClientEvents {
   onStatusChange: (status: MpConnectionStatus, roomCode: string | null) => void;
+  /** On arrival: what the room has counted, and the line this player had */
+  onStatsJoin: (room: string, rows: StatRow[], mine: number) => void;
   onWelcome: (
     id: string,
     slot: number,
@@ -46,6 +49,8 @@ export interface MultiplayerClientEvents {
   onWinchLinkUpdate: (linkId: string, mode: WinchMode, restLength: number) => void;
   onWinchLinkRemove: (linkId: string, byName?: string) => void;
   onListed: () => void;
+  onStats: (row: StatRow, mine: boolean) => void;
+  onSessionEnd: (rows: StatRow[]) => void;
   /** `joined`: told on arrival */
   onWork: (work: RoomWork, joined: boolean) => void;
   onWorkPaid: (id: string, quality: number, players: number) => void;
@@ -275,6 +280,10 @@ export class MultiplayerClient {
 
   sendWork(msg: Record<string, unknown>): void { this.sendRaw({ t: 'work', ...msg }); }
 
+  sendStats(n: number[]): void { if (this.isConnected()) this.sendRaw({ t: 'stats', n }); }
+
+  sendSessionEnd(): void { this.sendRaw({ t: 'session_end' }); }
+
   sendStart(): void { this.sendRaw({ t: 'start' }); }
 
   sendReady(on: boolean): void {
@@ -490,12 +499,21 @@ export class MultiplayerClient {
         this.events.onRoomSettings(msg.wx && typeof msg.wx === 'object' ? (msg.wx as Partial<WeatherState>) : null, Number(msg.slow) || 1, true, typeof msg.dmg === 'number' ? msg.dmg : null);
         this.takeRoomMap(msg.map);
         this.events.onStarted();
+        this.events.onStatsJoin(room, Array.isArray(msg.stats) ? (msg.stats as StatRow[]) : [], Number(msg.statId) || 0);
         if (msg.work) this.events.onWork(msg.work as RoomWork, true);
         this.sendRaw({ t: 'ping', ct: performance.now() });
         break;
       }
       case 'work': {
         this.events.onWork(msg.w as RoomWork, false);
+        break;
+      }
+      case 'stats': {
+        this.events.onStats(msg.row as StatRow, msg.mine === true);
+        break;
+      }
+      case 'session_end': {
+        this.events.onSessionEnd(Array.isArray(msg.rows) ? (msg.rows as StatRow[]) : []);
         break;
       }
       case 'work_paid': {

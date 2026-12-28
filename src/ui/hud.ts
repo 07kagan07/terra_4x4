@@ -66,6 +66,7 @@ export interface HudCallbacks {
   onRecover: () => void;
   onMpJoin: (name: string, roomCode: string) => void;
   onMpLeave: () => void;
+  onEndSession: () => void;
   onMpCopyLink: () => void;
   onMpSendChat: (text: string) => void;
   onMpTeleportToPeer: (peerId: string) => void;
@@ -501,14 +502,23 @@ export class OffroadHud {
     // Rarely used tools: any press outside closes the list, and so does a choice other than slow motion
     const more = document.getElementById('more-menu');
     const btnMore = document.getElementById('btn-more');
+    // It ends for the whole room: a second press is asked for
+    const end = document.getElementById('btn-end-session')!, endText = end.querySelector('span')!;
+    const calm = (): void => { delete end.dataset.sure; endText.textContent = 'Oturumu bitir'; };
+    end.addEventListener('click', () => {
+      if (end.dataset.sure) { calm(); this.cb.onEndSession(); return; }
+      end.dataset.sure = '1';
+      endText.textContent = 'Emin misin? Tekrar bas';
+    });
     const showMore = (on: boolean): void => {
+      calm();
       more?.classList.toggle('hidden', !on);
       btnMore?.setAttribute('aria-expanded', String(on));
     };
     btnMore?.addEventListener('click', () => showMore(Boolean(more?.classList.contains('hidden'))));
     more?.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button');
-      if (b && b.id !== 'btn-slowmo') showMore(false);
+      if (b && b.id !== 'btn-slowmo' && !b.dataset.sure) showMore(false);
     });
     more?.addEventListener('change', () => showMore(false));
     window.addEventListener('pointerdown', (e) => {

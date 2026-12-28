@@ -21,6 +21,8 @@ import { Records } from './game/records';
 import { packUpgrades, tuned, tyreGrip } from './game/upgrades';
 import { PhotoMode } from './ui/photoMode';
 import { lira, WorkPanel } from './ui/workPanel';
+import { SessionBoard } from './ui/sessionBoard';
+import { SessionStats, type StatRow } from './game/sessionStats';
 import { clock, TrailRun } from './ui/trailRun';
 import { viewTarget } from './render/foliage';
 import type { GameWorld, MapId } from './world/worldTypes';
@@ -296,6 +298,8 @@ class OffroadProvingGroundApp {
     sound: (k) => this.audio.playAxle(k === 'bang' ? 'snap' : 'repair', 0),
     friend: this.nearestFriend
   });
+  private readonly stats = new SessionStats((n) => this.mp.sendStats(n));
+  private readonly board = new SessionBoard();
   private readonly axleWatch = new AxleWatch(document.getElementById('status-stack')!, {
     alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
     sound: (k, d) => this.audio.playAxle(k, d)
@@ -605,6 +609,15 @@ class OffroadProvingGroundApp {
       },
       onWork: (work, joined) => this.jobs.sync(work, this.physics, joined),
       onWorkPaid: (id, q, n) => this.jobs.paid(this.physics, id, q, n),
+      onStatsJoin: (room, rows, mine) => this.stats.join(room, rows, mine),
+      onStats: (row, mine) => {
+        this.stats.rows.set(row.id, row);
+        if (mine) this.stats.id = row.id;
+      },
+      onSessionEnd: (rows) => {
+        this.showSession(rows);
+        this.stats.restart();
+      },
       onListed: () => this.syncLobby(),
       onStarted: () => {
         this.syncLobby();
@@ -657,6 +670,8 @@ class OffroadProvingGroundApp {
       },
       onEnterRoom: (name, roomCode) => this.enterRoom(name, roomCode),
       onLobbyBack: () => {
+        if (this.driving) this.showSession();
+        this.stats.clear();
         this.driving = false;
         if (this.mp.getStatus() !== 'offline') this.leaveRoom();
         this.hud.lobby.show('room');
@@ -773,7 +788,14 @@ class OffroadProvingGroundApp {
           color: this.activeColorHex
         });
       },
+      onEndSession: () => {
+        if (this.mp.isConnected()) { this.mp.sendSessionEnd(); return; }
+        this.showSession();
+        this.stats.restart();
+      },
       onMpLeave: () => {
+        this.showSession();
+        this.stats.clear();
         this.leaveRoom();
         this.hud.showAlert('Odadan çıkıldı (Solo mod).', 'warn', 1800);
       },
@@ -1164,6 +1186,12 @@ class OffroadProvingGroundApp {
     if (this.mapLock.isLocked(this.hud.selectedMap)) this.hud.selectMap('konyaalti_feslikan');
     this.mp.map = this.hud.selectedMap;
     this.mp.connectAndJoin(roomCode, { name, vehicleId: this.activeVehicleId, color: this.activeColorHex });
+  }
+
+  private showSession(rows?: StatRow[]): void {
+    const all = this.stats.table(this.hud.getLocalPlayerName(), this.activeColorHex, rows);
+    if (all.some((r) => r.n.some((v, i) => v >= (i === 7 ? 50 : 1)))) this.board.show(all, this.stats.id);
+    else if (!this.garageOpen) this.hud.showAlert('Bu oturumda henüz sayılacak bir şey olmadı', 'warn', 2600);
   }
 
   private leaveRoom(): void {
@@ -2160,6 +2188,7 @@ class OffroadProvingGroundApp {
     this.env.weather.heldBy = free ? null : this.peerName(this.mp.hostId);
     this.env.weather.onChange?.();
     this.hud.setRoomLocked(!free);
+    document.getElementById('btn-end-session')!.hidden = !free;
     if (this.mp.isConnected()) this.refreshMpPlayersUi();
   }
 
@@ -2464,6 +2493,7 @@ class OffroadProvingGroundApp {
     this.condition.update(this.garageOpen ? 0 : simDt, this.physics, this.garageOpen ? 0 : this.physics.impactSpeed);
     this.care.update(simDt, this.physics, at.heading, this.world.spawns, !this.garageOpen);
     if (!this.garageOpen) this.jobs.update(simDt, this.physics, this.activeVehicleId, this.physics.impactSpeed, at.heading);
+    if (!this.garageOpen && this.driving && simDt > 0) this.stats.update(simDt, this.physics, this.condition, this.jobs);
     this.impactFelt = Math.max(this.impactFelt * Math.exp(-rawDt * 14), this.physics.impactSpeed);
     this.physics.impactSpeed = 0;
     this.input.pads.rumble(this.physics, this.impactFelt, !modalOpen);
