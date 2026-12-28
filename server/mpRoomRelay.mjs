@@ -2,7 +2,7 @@ import { WebSocketServer } from 'ws';
 import { HTTPS_OFFSET } from './httpsTwin.mjs';
 import { codeFits, isLocked } from './mapLock.mjs';
 import { lanAddresses } from './selfSignedCert.mjs';
-import { newWork, onWork, workJoined, workLeft, workView } from './work.mjs';
+import { newWork, onWork, workBack, workJoined, workLeft, workView } from './work.mjs';
 
 const MAX_ROOM_PLAYERS = 8;
 const HEARTBEAT_MS = 15000;
@@ -317,6 +317,9 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
       ready: false,
       /** Was on the road already when it came in */
       driving: false,
+      key: null,
+      /** Job this player has walked away from */
+      declined: null,
       lastChatMs: 0,
       lastHornMs: 0,
       lastSoilResetMs: 0,
@@ -424,6 +427,8 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           // Somebody already on the road: opened the room from there, or comes back after a lost connection
           if (msg.driving === true && (fresh || founder || msg.again === true)) setStarted(room, true);
           client.driving = room.started && msg.driving === true;
+          client.key = key;
+          const back = workBack(room, client);
 
           sendJson(ws, {
             t: 'welcome',
@@ -448,6 +453,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             t: 'peer_join',
             peer: peerSummary(client, false)
           }, client.id);
+          if (back) broadcastRoom(room, { t: 'work', w: workView(room) }, client.id);
           if (founder) setHost(room, client);
           const laps = [...room.laps.values()];
           for (let i = 0; i < laps.length; i += 40) sendJson(ws, { t: 'laps', l: laps.slice(i, i + 40) });
@@ -461,7 +467,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           const map = sanitizeMap(msg.map);
           if (room.hostId === client.id && map && map !== room.map && (client.mayAll || !isLocked(map))) {
             room.map = map;
-            room.work.job = null;
+            room.work.jobs.clear();
             // Whoever does not know the code cannot come along
             if (isLocked(map)) for (const p of [...room.peers.values()]) if (!p.mayAll) { removeClientFromRoom(p); refuseMap(p); }
             broadcastRoom(room, { t: 'room_map', map });
@@ -565,7 +571,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           if (!room || !room.started) return;
           const first = !client.lastState;
           client.lastState = msg.s;
-          if (first) workJoined(room, (m) => broadcastRoom(room, m));
+          if (first) workJoined(room, client, (m) => broadcastRoom(room, m));
           broadcastRoom(
             room,
             {

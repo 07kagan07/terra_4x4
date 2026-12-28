@@ -48,7 +48,7 @@ export interface MultiplayerClientEvents {
   onListed: () => void;
   /** `joined`: told on arrival */
   onWork: (work: RoomWork, joined: boolean) => void;
-  onWorkPaid: (quality: number, players: number) => void;
+  onWorkPaid: (id: string, quality: number, players: number) => void;
   /** The founder has started the room, or a player is ready */
   onStarted: () => void;
   onRoomsList: (rooms: RoomSummary[]) => void;
@@ -499,7 +499,7 @@ export class MultiplayerClient {
         break;
       }
       case 'work_paid': {
-        this.events.onWorkPaid(Number(msg.q) || 0, Number(msg.n) || 1);
+        this.events.onWorkPaid(String(msg.id), Number(msg.q) || 0, Number(msg.n) || 1);
         break;
       }
       case 'started': {

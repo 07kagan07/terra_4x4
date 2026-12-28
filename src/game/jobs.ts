@@ -7,12 +7,14 @@ import { CARGO, ROOF_KG, bedOf, cargoKind, cargoMesh, type CargoKind } from './c
 import type { Career } from './career';
 import { JobGuide } from './jobGuide';
 import { Wreck } from './wreck';
-import type { RoomWork } from '../net/multiplayerTypes';
+import type { RoomJob, RoomWork } from '../net/multiplayerTypes';
 import type { WreckNetState } from '../net/remoteWreck';
 
 export interface Job {
   id: string;
   kind: 'haul' | 'rescue';
+  /** Exactly so many people, 0 = any number */
+  crew: number;
   cargo: CargoKind | null;
   from: string;
   to: string;
@@ -49,7 +51,7 @@ function rng(seed: string): () => number {
   return () => { h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
 }
 
-/** Work on the current map: fetch goods, carry them, get paid. In a room it is one job for everybody, kept by the server. */
+/** Work on the current map: fetch goods, carry them, get paid. In a room people work on jobs together, and the server keeps them. */
 export class Jobs {
   active: Job | null = null;
   phase: Phase = 'go';
@@ -58,10 +60,13 @@ export class Jobs {
   list: Job[] = [];
   /** The stranded truck of a rescue job */
   wreck: Wreck | null = null;
-  private round = 0;
+  /** How often each slot of the list has been worked off */
+  private gens: Record<string, number> = {};
   private day = new Date().toISOString().slice(0, 10);
-  /** The job of the room, null when alone */
+  /** The jobs of the room, null when alone, and the one this player works on */
   private work: RoomWork | null = null;
+  private mine: RoomJob | null = null;
+  private readonly told = new Set<string>();
   /** Asked the room for a load; waits for the answer */
   private asked = false;
   /** Until then an older message may not know yet what was just sent (ms) */
@@ -105,6 +110,8 @@ export class Jobs {
     if (this.active.kind === 'rescue' && !this.wreck && this.seen) return { x: this.seen[1], z: this.seen[3] };
     return this.world.spawns[this.phase === 'go' || this.phase === 'load' ? this.active.from : this.active.to] ?? null;
   }
+  /** Metres around the ring: several trucks do not stand on one spot, least of all on a narrow track */
+  private get reach(): number { return REACH + 3 * Math.min(3, (this.mine?.need ?? 1) - 1); }
   /** What lies in the bed right now */
   get cargoOnBoard(): CargoKind | null { return this.active?.cargo && (this.phase === 'haul' || this.phase === 'unload') ? this.active.cargo : null; }
 
@@ -118,12 +125,30 @@ export class Jobs {
     if (this.work) this.sync(this.work, p);
   }
 
-  /** The same work for everybody in the room on the same day: friends can take it together. */
+  /** The same work for everybody in the room on the same day. Every slot has its own dice, so jobs do not disturb each other. */
   private offer(): void {
-    const w = this.world;
-    if (!w) return;
-    const spots = Object.values(w.spawns), r = rng(`${w.mapId}-${this.day}-${this.round}`), out: Job[] = [], S = this.course?.sections;
-    for (let n = 0; n < 40 && out.length < 5; n++) {
+    if (!this.world) return;
+    const crowd = this.work?.drivers ?? 1, slots = ['h0', 'h1', 'h2', 'r0'];
+    // Enough for everybody: four people can also be two crews of two
+    for (let i = 0; i < Math.max(2, crowd >> 1); i++) slots.push(`d${i}`);
+    for (let i = 0; i < Math.max(1, crowd >> 2); i++) slots.push(`q${i}`);
+    for (const o of this.work?.jobs ?? []) { const s = o.id.slice(0, 2); if (!slots.includes(s)) slots.push(s); }
+    const old = new Map([...this.list, ...(this.active ? [this.active] : [])].map((o) => [o.id, o]));
+    this.list = slots.map((s) => { const id = `${s}-${this.gens[s] ?? 0}`; return old.get(id) ?? this.make(s, id); }).filter((o): o is Job => o !== null);
+    this.d.changed();
+  }
+
+  private make(slot: string, id: string): Job | null {
+    const w = this.world!, spots = Object.values(w.spawns), r = rng(`${w.mapId}-${this.day}-${id}`), S = this.course?.sections, crew = slot[0] === 'd' ? 2 : slot[0] === 'q' ? 4 : 0;
+    if (slot[0] === 'r') {
+      if (!S) return null;
+      // Somebody is stuck in one of the bad stretches and wants to get to the next station
+      const hard = S.map((q, i) => i).filter((i) => i > 0 && i + 1 < S.length && S[i].level >= 3 && w.spawns[S[i].id] && w.spawns[S[i + 1].id]);
+      if (!hard.length) return null;
+      const i = hard[Math.floor(r() * hard.length)], from = w.spawns[S[i].id], to = w.spawns[S[i + 1].id], km = ((S[i].to - S[i].from) * 0.6) / 1000;
+      return { id, crew, kind: 'rescue', cargo: null, from: from.id, to: to.id, fromName: from.nameTr, toName: to.nameTr, km, level: S[i].level, kg: 0, pay: Math.round((900 + km * 2600 + S[i].level * 250) / 10) * 10 };
+    }
+    for (let n = 0; n < 40; n++) {
       let a = Math.floor(r() * spots.length), b = Math.floor(r() * spots.length), km: number, level = 2;
       if (S) {
         // Along the way, never against the others
@@ -137,47 +162,42 @@ export class Jobs {
         km = this.guide.distance(spots[a], spots[b]) / 1000;
         level = w.mapId === 'proving_ground' ? 3 : 1;
       }
-      const cargo = CARGO[Math.floor(r() * CARGO.length)], from = spots[a], to = spots[b];
-      if (km < 0.12 || out.some((j) => j.from === from.id || j.cargo === cargo)) continue;
+      if (km < 0.12) continue;
+      // Different goods in every slot
+      const cargo = CARGO[('hdq'.indexOf(slot[0]) * 3 + Number(slot[1]) + Number(id.slice(3))) % CARGO.length], from = spots[a], to = spots[b];
       // Half a load where the ground is bad: with more, the smallest engine does not get up the slippery climbs
-      const kg = level >= 3 ? Math.min(300, cargo.kg) : cargo.kg;
-      const pay = Math.round((150 + km * (150 + 110 * level) * (0.8 + kg / 1200) * (1 + cargo.fragile * 0.15)) / 10) * 10;
-      out.push({ id: `${this.round}-${out.length}`, kind: 'haul', cargo, from: from.id, to: to.id, fromName: from.nameTr, toName: to.nameTr, km, level, pay, kg });
+      const kg = level >= 3 ? Math.min(300, cargo.kg) : cargo.kg, share = crew === 4 ? 2.2 : crew ? 1.7 : 1;
+      const pay = Math.round((150 + km * (150 + 110 * level) * (0.8 + kg / 1200) * (1 + cargo.fragile * 0.15)) * share / 10) * 10;
+      return { id, crew, kind: 'haul', cargo, from: from.id, to: to.id, fromName: from.nameTr, toName: to.nameTr, km, level, pay, kg };
     }
-    if (S && w.spawns[S[1]?.id]) {
-      // Somebody is stuck in one of the bad stretches and wants to get to the next station
-      const hard = S.map((q, i) => i).filter((i) => i > 0 && i + 1 < S.length && S[i].level >= 3 && w.spawns[S[i].id] && w.spawns[S[i + 1].id]);
-      if (hard.length) {
-        const i = hard[Math.floor(r() * hard.length)], from = w.spawns[S[i].id], to = w.spawns[S[i + 1].id], km = ((S[i].to - S[i].from) * 0.6) / 1000;
-        out.splice(1, 0, { id: `${this.round}-r`, kind: 'rescue', cargo: null, from: from.id, to: to.id, fromName: from.nameTr, toName: to.nameTr, km, level: S[i].level, kg: 0, pay: Math.round((900 + km * 2600 + S[i].level * 250) / 10) * 10 });
-      }
-    }
-    this.list = out;
-    this.d.changed();
+    return null;
   }
 
   take(id: string, p: VehiclePhysics): void {
     const j = this.list.find((o) => o.id === id);
-    if (!j || !this.world || !this.mayChange) return;
+    if (!j || !this.world || !this.state(j).can) return;
     if (this.work) { this.d.send({ a: 'take', id, day: this.day }); return; }
     if (this.active) this.end(p);
     this.begin(j, p);
   }
 
-  private get team(): ReturnType<JobDeps['team']> { return this.work ? this.d.team() : null; }
-
-  /** In a room only who took the job or the founder may swap or drop it */
-  get mayChange(): boolean {
-    const t = this.team, j = this.work?.job;
-    return !t || (t.connected && (!j || t.host || j.by === t.id));
+  /** For the list: who is on a job, and whether this player can take it or join in */
+  state(j: Job): { text: string; can: boolean } {
+    const T = this.team, e = this.work?.jobs.find((o) => o.id === j.id);
+    if (this.active?.id === j.id) return { text: 'Senin işin', can: false };
+    if (!T) return j.crew ? { text: `Yalnız yapılmaz, odada ${j.crew} kişi gerekir`, can: false } : { text: '', can: true };
+    if (e) return { text: `${e.members.map((q) => this.d.nameOf(q)).join(', ')} yapıyor • ${e.open <= 0 ? 'ekip tamam' : e.crew ? `${e.open} kişi daha gerek, katıl` : 'sen de katıl'}`, can: T.connected && e.open > 0 };
+    if (j.crew > this.work!.drivers) return { text: `${j.crew} kişi gerekir, haritada ${this.work!.drivers} kişi var`, can: false };
+    return { text: '', can: T.connected };
   }
 
-  /** For the list of jobs: who brought it, how far it is */
+  private get team(): ReturnType<JobDeps['team']> { return this.work ? this.d.team() : null; }
+
+  /** For the list of jobs: who works on it */
   get teamNote(): string {
-    const j = this.work?.job;
+    const j = this.mine;
     if (!j) return '';
-    const who = j.by === this.team?.id ? 'İşi sen aldın' : `İşi ${this.d.nameOf(j.by)} aldı`;
-    return j.kind === 'haul' ? `${who}, teslim edilen yük ${j.done}/${j.need}` : who;
+    return `${j.crew ? `Ekip ${Math.min(j.crew, j.crew - j.open)}/${j.crew}: ` : ''}${j.members.map((q) => this.d.nameOf(q)).join(', ')}${j.kind === 'haul' ? ` • teslim edilen yük ${j.done}/${j.need}` : ''}`;
   }
 
   private begin(j: Job, p: VehiclePhysics): void {
@@ -187,11 +207,11 @@ export class Jobs {
     this.phase = 'go';
     this.timer = 0;
     this.health = 1;
-    const T = this.team, by = T && this.work!.job!.by !== T.id ? `${this.d.nameOf(this.work!.job!.by)} işi aldı` : 'İş alındı';
+    const T = this.team, M = this.mine, by = T && M!.by !== T.id ? `${this.d.nameOf(M!.by)} ile aynı iştesin` : 'İş alındı';
     if (j.kind === 'rescue') {
       if (!T) this.strand(p);
       this.d.alert(`🆘 ${j.fromName} bölümünde biri mahsur kaldı. ${T ? 'Biriniz' : 'Önüne geç,'} vinçle (V) ${T ? 'bağlasın' : 'bağla'} ve ${j.toName} noktasına kadar ${T ? 'çeksin, herkes kazanır' : 'çek'}.`, 'success', 5000);
-    } else this.d.alert(`${by}: ${j.cargo?.name.toLocaleLowerCase('tr')}, ${j.fromName} → ${j.toName}. ${T && this.work!.job!.need > 1 ? 'Herkes bir yük taşır, hepsi varınca herkes kazanır.' : 'Haritada sarı yolu izle.'}`, 'success', 4600);
+    } else this.d.alert(`${by}: ${j.cargo?.name.toLocaleLowerCase('tr')}, ${j.fromName} → ${j.toName}. ${j.crew ? `${j.crew} kişilik: herkes kendi yükünü götürür.` : T && M!.need > 1 ? 'Herkes bir yük taşır, hepsi varınca herkes kazanır.' : 'Haritada sarı yolu izle.'}`, 'success', 4600);
     this.place();
     this.d.changed();
   }
@@ -206,14 +226,14 @@ export class Jobs {
       // Somebody else may be busy with the same rescue
       const others = this.d.others(), at = spots.find((o) => others.every((c) => Math.hypot(c.position.x - o.x, c.position.z - o.z) > 8)) ?? spots[0];
       // The little one cannot pull two tons through sand
-      const id = p.spec.id === 'jimny' ? 'jimny' : (['l200', 'amarok', 'ranger'] as const)[this.round % 3];
+      const id = p.spec.id === 'jimny' ? 'jimny' : (['l200', 'amarok', 'ranger'] as const)[Number(j.id.slice(3)) % 3];
       this.wreck = new Wreck(this.scene, this.world!, p, id, at.x, at.z, at.heading + 0.12);
     }
   }
 
   cancel(p: VehiclePhysics): void {
     if (!this.work) this.end(p);
-    else if (this.mayChange) this.d.send({ a: 'drop' });
+    else this.d.send({ a: 'drop' });
   }
 
   /** What the room says about the job; null when this player is alone again */
@@ -221,32 +241,38 @@ export class Jobs {
     const mine = this.active, carrying = this.phase === 'haul' || this.phase === 'lost';
     this.work = w;
     if (!w) {
+      this.mine = null;
       // Alone: whatever this player has in hand goes on
-      if (mine && (mine.kind === 'rescue' ? !this.wreck : !carrying)) this.end(p);
-      this.d.changed();
+      if (mine && (mine.crew || (mine.kind === 'rescue' ? !this.wreck : !carrying))) this.end(p);
+      this.offer();
       return;
     }
     const T = this.d.team();
     if (!this.world || w.map !== this.world.mapId || !T) return;
-    if (joined && mine && !w.job && w.round === 0) {
+    this.mine = w.jobs.find((o) => o.members.includes(T.id)) ?? null;
+    if (joined && mine && !this.mine && w.gens[mine.id.slice(0, 2)] === undefined && (w.day === this.day || !w.jobs.length)) {
       // Begun before the room was there, or before the server forgot it
       this.grace = performance.now() + 4000;
       this.d.send({ a: 'take', id: mine.id, day: this.day });
       if (carrying) this.d.send({ a: 'load' });
       return;
     }
-    if (w.day !== this.day || w.round !== this.round) {
-      if (mine) this.end(p);
-      this.day = w.day;
-      this.round = w.round;
-      this.offer();
-    }
-    const j = w.job;
+    if (w.day !== this.day) { if (mine) this.end(p); this.list = []; }
+    this.day = w.day;
+    this.gens = w.gens;
+    const j = this.mine;
     if (!j) {
-      if (this.active) { this.end(p); this.d.alert('İş bırakıldı', 'warn', 2500); }
-      this.d.changed();
+      if (this.active) { this.end(p); this.d.alert('İşten ayrıldın', 'warn', 2500); }
+      this.offer();
+      const short = w.jobs.find((o) => o.crew && o.open > 0 && !this.told.has(o.id));
+      if (short) {
+        this.told.add(short.id);
+        this.d.alert(`👥 ${this.d.nameOf(short.by)} ${short.crew} kişilik iş için arkadaş arıyor. Katılmak için İşler (J)`, 'success', 5000);
+      }
       return;
     }
+    this.told.add(j.id);
+    this.offer();
     if (this.active?.id !== j.id) {
       const next = this.list.find((o) => o.id === j.id);
       if (this.active) this.end(p);
@@ -261,7 +287,7 @@ export class Jobs {
         else if (performance.now() > this.grace) this.empty(p);
       }
       if (this.phase === 'go' || this.phase === 'help') {
-        const free = j.need - j.done - j.carry.length > 0 ? 'go' : 'help';
+        const free = j.need - j.done - j.carry.length > 0 && !(j.crew && j.gave.includes(T.id)) ? 'go' : 'help';
         if (free === 'help') this.asked = false;
         if (free !== this.phase) { this.phase = free; this.timer = 0; this.place(); }
       }
@@ -352,7 +378,7 @@ export class Jobs {
   update(dt: number, p: VehiclePhysics, vehicle: VehicleId, impact: number, heading: number): void {
     const j = this.active, w = this.world;
     if (!j || !w) return;
-    const pos = p.position, t = this.target!, d = Math.hypot(t.x - pos.x, t.z - pos.z), still = p.velocity.lengthSq() < 0.25, near = d < REACH && still;
+    const pos = p.position, t = this.target!, d = Math.hypot(t.x - pos.x, t.z - pos.z), still = p.velocity.lengthSq() < 0.25, near = d < this.reach && still;
     // Close by, the column of light would only hide the truck
     this.marker.children[1].visible = d > 26;
     let bar = 0;
@@ -362,7 +388,7 @@ export class Jobs {
       const k = this.wreck.physics, on = this.wreck.linked;
       this.wreck.draw();
       this.seen = this.wreck.report();
-      if (T?.connected && on !== this.work!.job?.tow && this.every(700)) this.d.send({ a: 'tow', on });
+      if (T?.connected && on !== this.mine?.tow && this.every(700)) this.d.send({ a: 'tow', on });
       if (this.phase === 'go' && on) {
         this.phase = 'tow';
         this.marker.visible = true;
@@ -407,7 +433,7 @@ export class Jobs {
     const [text, sign] = this.explain(j, d, near);
     this.guide.update(pos, heading, t, sign);
     this.chip.classList.remove('hidden');
-    const [arrow, title, note, line] = this.parts, ring = d < REACH && j.kind === 'haul';
+    const [arrow, title, note, line] = this.parts, ring = d < this.reach && j.kind === 'haul';
     arrow.firstElementChild!.textContent = ring ? '◎' : '↑';
     (arrow.firstElementChild as HTMLElement).style.transform = ring ? '' : `rotate(${(-this.guide.turn).toFixed(2)}rad)`;
     arrow.lastElementChild!.textContent = ring ? '' : farText(this.guide.left);
@@ -417,21 +443,31 @@ export class Jobs {
     line.style.width = `${Math.min(1, bar) * 100}%`;
   }
 
+  /** Whom the others wait for */
+  private waiting(): string {
+    const W = this.mine;
+    if (!W) return 'Bekle…';
+    if (W.crew && W.open > 0) return `Ekipte ${W.open} kişi eksik, arkadaşını çağır`;
+    if (W.carry.length) return `Yükler yolda (${W.carry.map((q) => this.d.nameOf(q)).join(', ')}), eşlik et`;
+    const left = W.members.filter((q) => !W.gave.includes(q));
+    return left.length ? `${left.map((q) => this.d.nameOf(q)).join(', ')} yükünü alacak` : 'Bekle…';
+  }
+
   /** What to do now: [step, how to do it], and the words on the sign over the goal */
   private explain(j: Job, d: number, near: boolean): [[string, string], string] {
     const icon = j.cargo?.icon ?? '🆘', name = j.cargo?.name.toLocaleLowerCase('tr') ?? '', where = this.guide.mapped ? 'Haritada sarı yolu izle' : 'Sarı ışığa sür';
-    const W = this.work?.job;
+    const W = this.mine;
     if (j.kind === 'rescue' && !this.wreck) {
       const who = W?.owner ? this.d.nameOf(W.owner) : 'Arkadaşın';
       if (this.phase === 'tow') return [[`2/2 ${icon} ${who} aracı çekiyor`, `Yanında git, takılırsa yardım et. Hedef ${j.toName}`], 'Çekilen araç'];
       return [[`1/2 ${icon} Mahsur araca git`, `${where}. İlk varan çeker, herkes kazanır`], 'Mahsur araç'];
     }
-    if (this.phase === 'help') return [[`${icon} Teslim edilen ${W?.done ?? 0}/${W?.need ?? 1}`, W?.carry.length ? `Yükler yolda (${W.carry.map((q) => this.d.nameOf(q)).join(', ')}), eşlik et` : 'Bekle…'], 'Yükler buraya geliyor'];
+    if (this.phase === 'help') return [[`${icon} Teslim edilen ${W?.done ?? 0}/${W?.need ?? 1}`, this.waiting()], 'Yükler buraya geliyor'];
     if (this.wreck) {
       if (this.phase === 'tow') return [[`2/2 ${icon} Aracı ${j.toName} noktasına çek`, 'Yavaş git, halat gergin kalsın'], 'Buraya çek'];
       return [[`1/2 ${icon} Mahsur araca git`, d < 25 ? 'Önüne geç, V tuşuyla vinci bağla' : `${where}: ${j.fromName}`], 'Mahsur araç'];
     }
-    const all = W && W.need > 1 ? ` (${W.done}/${W.need})` : '', stop = d < REACH ? 'Şimdi dur' : 'Sarı halkanın içinde dur';
+    const all = !W || W.need < 2 ? '' : W.crew && W.open > 0 ? ` (ekip ${W.crew - W.open}/${W.crew})` : ` (${W.done}/${W.need})`, stop = d < this.reach ? 'Şimdi dur' : 'Sarı halkanın içinde dur';
     if (this.phase === 'haul') {
       const hurt = this.health < 0.995 ? ` • yük %${Math.round(this.health * 100)} sağlam` : '';
       return [[`2/2 ${icon} Yükü ${j.toName} noktasına götür${all}`, near ? 'İndiriliyor, bekle…' : d < 45 ? `${stop}, yük insin` : `${where}, devrilme${hurt}`], 'Yükü buraya bırak'];
@@ -487,8 +523,8 @@ export class Jobs {
   private finish(p: VehiclePhysics): void {
     const j = this.active!, q = (0.35 + 0.65 * this.health) * (j.cargo && this.kg < j.kg ? 0.6 : 1);
     if (!this.work) {
-      this.paid(p, q, 1);
-      this.round++;
+      this.paid(p, j.id, q, 1);
+      this.gens = { ...this.gens, [j.id.slice(0, 2)]: Number(j.id.slice(3)) + 1 };
       this.offer();
       return;
     }
@@ -503,7 +539,7 @@ export class Jobs {
 
   /** Somebody else's game moves the stranded truck; the first to stand beside it takes over. */
   private watch(p: VehiclePhysics, d: number): void {
-    const T = this.team, j = this.work?.job;
+    const T = this.team, j = this.mine;
     if (!T || !j) return;
     this.seen = (j.owner ? this.d.wreckOf(j.owner) : null) ?? this.seen;
     if (this.seen) this.marker.position.set(this.seen[1], this.seen[2] - 0.7, this.seen[3]);
@@ -520,14 +556,15 @@ export class Jobs {
   }
 
   /** `q`: share of the full pay, `n`: how many worked on it. Everybody gets the same. */
-  paid(p: VehiclePhysics, q: number, n: number): void {
+  paid(p: VehiclePhysics, id: string, q: number, n: number): void {
     const j = this.active;
-    if (!j) return;
-    const sum = Math.round(j.pay * q * (n > 1 ? 1.5 : 1));
+    if (j?.id !== id) return;
+    // Jobs for a crew are priced for it already
+    const sum = Math.round(j.pay * q * (n > 1 && !j.crew ? 1.5 : 1));
     this.end(p);
     this.career.earn(sum, true);
     this.d.sound('paid');
-    this.d.alert(`💰 ${j.kind === 'rescue' ? 'Kurtardın' : 'Teslim edildi'}: +${sum.toLocaleString('tr')} ₺${n > 1 ? ` • ${n} kişi, birlikte çalışma bonusu` : ''}`, 'success', 5500);
+    this.d.alert(`💰 ${j.kind === 'rescue' ? 'Kurtardın' : 'Teslim edildi'}: +${sum.toLocaleString('tr')} ₺${j.crew ? ` • ${j.crew} kişilik iş tamam` : n > 1 ? ` • ${n} kişi, birlikte çalışma bonusu` : ''}`, 'success', 5500);
   }
 }
 export { cargoKind };

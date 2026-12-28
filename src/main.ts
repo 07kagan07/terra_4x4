@@ -391,7 +391,12 @@ class OffroadProvingGroundApp {
       take: (id) => this.jobs.take(id, this.physics),
       cancel: () => this.jobs.cancel(this.physics),
       here: () => this.physics.position,
-      toStart: () => { if (this.jobs.active && this.jobs.phase === 'go') this.teleportTo(this.jobs.active.from); },
+      toStart: () => {
+        if (!this.jobs.active || this.jobs.phase !== 'go') return;
+        this.teleportTo(this.jobs.active.from);
+        // The rest of the crew may stand there already
+        this.applySafeSpawnOffsetIfOccupied(this.mp.isConnected() ? this.mp.localSlot : 0);
+      },
       part: (id, buy) => {
         if (buy ? !this.career.buy(this.activeVehicleId, id) : (this.career.sell(this.activeVehicleId, id), false)) return;
         this.refit();
@@ -599,7 +604,7 @@ class OffroadProvingGroundApp {
         this.hud.showAlert(`🧹 ${name} çamur ve lastik izlerini sıfırladı.`, 'warn', 2200);
       },
       onWork: (work, joined) => this.jobs.sync(work, this.physics, joined),
-      onWorkPaid: (q, n) => this.jobs.paid(this.physics, q, n),
+      onWorkPaid: (id, q, n) => this.jobs.paid(this.physics, id, q, n),
       onListed: () => this.syncLobby(),
       onStarted: () => {
         this.syncLobby();

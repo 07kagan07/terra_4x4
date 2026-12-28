@@ -1,51 +1,105 @@
 /**
- * The job of a room: one for everybody. Goods are split into as many loads as there are drivers, everybody carries
- * one, and all are paid when the last one has arrived. A stranded truck is moved by one player's game (`owner`).
+ * The jobs of a room; several can run side by side. Kinds by the first letter of the id:
+ * h = goods for any number of people, r = stranded truck, d and q = goods for exactly two or four people, where
+ * everybody can bring only one load, so nobody can do it alone. All who work on a job are paid the same when it is done.
+ * A stranded truck is moved by one player's game (`owner`).
  */
 const LEFT_GRACE_MS = 20000;
 const MAX_LOADS = 8;
+/** slot, kind, generation: a finished job makes room for the next one in its slot */
+const ID = /^(([hrdq])\d)-(\d{1,6})$/;
+const CREW = { h: 0, r: 0, d: 2, q: 4 };
 
-export const newWork = () => ({ day: new Date().toISOString().slice(0, 10), round: 0, fresh: true, job: null });
+export const newWork = () => ({ day: new Date().toISOString().slice(0, 10), gens: {}, jobs: new Map() });
 
 const onRoad = (p) => p.driving || p.lastState !== null;
 const drivers = (room) => [...room.peers.values()].filter(onRoad);
+const jobOf = (room, id) => [...room.work.jobs.values()].find((j) => j.members.has(id));
+const people = (job) => [...job.members.values(), ...job.away.values()];
+/** Places left in a crew; anybody may join a job without a fixed number */
+const places = (job) => (job.crew ? job.crew - job.done - people(job).filter((m) => !m.gave).length : MAX_LOADS);
+const loaded = (job) => job.carry.size + [...job.away.values()].filter((m) => m.carry).length;
 
 export function workView(room) {
-  const { day, round, job } = room.work;
-  return { map: room.map, day, round, job: job && { id: job.id, kind: job.kind, by: job.by, need: job.need, done: job.done, carry: [...job.carry], owner: job.owner, tow: job.tow } };
+  const { day, gens, jobs } = room.work;
+  return {
+    map: room.map, day, gens, drivers: drivers(room).length,
+    jobs: [...jobs.values()].map((j) => ({
+      id: j.id, kind: j.kind, crew: j.crew, by: j.by, need: j.need, done: j.done, open: places(j), carry: [...j.carry],
+      members: [...j.members.keys()], gave: [...j.members].filter(([, m]) => m.gave).map(([id]) => id), owner: j.owner, tow: j.tow
+    }))
+  };
+}
+
+/** Without a fixed crew there is one load for everybody who is there */
+function refit(job) {
+  if (job.crew || job.kind === 'rescue') return;
+  const n = Math.min(MAX_LOADS, people(job).length);
+  job.need = Math.max(1, loaded(job) + job.done, job.done ? Math.min(job.need, n) : n);
 }
 
 /** `say(payload)` reaches the whole room */
 function settle(room, say) {
-  const { job } = room.work;
-  if (job && job.done > 0 && job.done >= job.need) {
-    say({ t: 'work_paid', id: job.id, q: Math.round((job.sum / job.done) * 1000) / 1000, n: Math.max(1, drivers(room).length) });
-    room.work.job = null;
-    room.work.round++;
+  const W = room.work;
+  for (const job of [...W.jobs.values()]) {
+    if (!people(job).length) W.jobs.delete(job.id);
+    else if (job.done > 0 && job.done >= job.need) {
+      say({ t: 'work_paid', id: job.id, q: Math.round((job.sum / job.done) * 1000) / 1000, n: job.members.size });
+      W.jobs.delete(job.id);
+      const [, slot, , gen] = ID.exec(job.id);
+      W.gens[slot] = Number(gen) + 1;
+    }
   }
   say({ t: 'work', w: workView(room) });
 }
 
+/** Whoever has nothing to do helps, the nearest first */
+function fill(room, job) {
+  const at = room.peers.get(job.by)?.lastState?.p, far = (p) => (Array.isArray(at) && Array.isArray(p.lastState?.p) ? Math.hypot(p.lastState.p[0] - at[0], p.lastState.p[2] - at[2]) : Infinity);
+  const free = drivers(room).filter((p) => !jobOf(room, p.id) && p.declined !== job.id).map((p) => [far(p), p]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  for (const [, p] of free) if (places(job) > 0) job.members.set(p.id, { gave: false });
+  refit(job);
+}
+
+function takeOut(job, client) {
+  job.members.delete(client.id);
+  job.carry.delete(client.id);
+  const next = job.members.keys().next().value ?? null;
+  if (job.owner === client.id) { job.owner = next; job.tow = false; }
+  if (job.by === client.id && next) job.by = next;
+}
+
 export function onWork(room, client, msg, say) {
-  const W = room.work, { job } = W, leads = room.hostId === client.id;
+  const W = room.work, job = jobOf(room, client.id), me = job?.members.get(client.id);
   if (!onRoad(client)) return settle(room, say);
   switch (msg.a) {
     case 'take': {
-      const m = typeof msg.id === 'string' && /^(\d{1,6})-(\d|r)$/.exec(msg.id);
-      if (!m || (job && (job.id === msg.id || (job.by !== client.id && !leads)))) break;
-      // Work begun before the room, or before the server was restarted, goes on in it
-      if (W.fresh && /^\d{4}-\d\d-\d\d$/.test(msg.day)) { W.day = msg.day; W.round = Number(m[1]); }
-      if (Number(m[1]) !== W.round) break;
-      W.fresh = false;
-      const rescue = m[2] === 'r';
-      W.job = { id: msg.id, kind: rescue ? 'rescue' : 'haul', by: client.id, need: rescue ? 1 : Math.min(MAX_LOADS, Math.max(1, drivers(room).length)), done: 0, sum: 0, carry: new Set(), owner: rescue ? client.id : null, tow: false };
+      const m = typeof msg.id === 'string' && ID.exec(msg.id);
+      if (!m || job?.id === msg.id) break;
+      const there = W.jobs.get(msg.id), [, slot, kind, gen] = m, crew = CREW[kind];
+      if (there ? places(there) <= 0 : crew > drivers(room).length) break;
+      if (!there) {
+        // Work begun before the room, or before the server was restarted, goes on in it
+        if (!Object.keys(W.gens).length && !W.jobs.size && /^\d{4}-\d\d-\d\d$/.test(msg.day)) W.day = msg.day;
+        W.gens[slot] ??= Number(gen);
+        if (W.gens[slot] !== Number(gen) || W.day !== msg.day) break;
+      }
+      if (job) { takeOut(job, client); refit(job); }
+      client.declined = null;
+      if (there) { there.members.set(client.id, { gave: false }); refit(there); break; }
+      const next = { id: msg.id, kind: kind === 'r' ? 'rescue' : 'haul', crew, by: client.id, need: crew || 1, done: 0, sum: 0, carry: new Set(), members: new Map([[client.id, { gave: false }]]), away: new Map(), owner: kind === 'r' ? client.id : null, tow: false };
+      W.jobs.set(next.id, next);
+      fill(room, next);
       break;
     }
     case 'drop':
-      if (job && (job.by === client.id || leads || !room.peers.has(job.by))) W.job = null;
+      if (!job) break;
+      client.declined = job.id;
+      takeOut(job, client);
+      refit(job);
       break;
     case 'load':
-      if (job?.kind === 'haul' && job.done + job.carry.size < job.need) job.carry.add(client.id);
+      if (job?.kind === 'haul' && job.done + loaded(job) < job.need && !(job.crew && me.gave)) job.carry.add(client.id);
       break;
     case 'unload':
       job?.carry.delete(client.id);
@@ -58,6 +112,7 @@ export function onWork(room, client, msg, say) {
       break;
     case 'done': {
       if (!job || (job.kind === 'haul' ? !job.carry.delete(client.id) : job.owner !== client.id)) break;
+      me.gave = true;
       job.done++;
       job.sum += typeof msg.q === 'number' && msg.q >= 0 && msg.q <= 1 ? msg.q : 0.5;
       break;
@@ -67,24 +122,44 @@ export function onWork(room, client, msg, say) {
   settle(room, say);
 }
 
-/** Somebody has come onto the map: there is a load for them too, unless the job is well under way */
-export function workJoined(room, say) {
-  const { job } = room.work;
-  if (job?.kind !== 'haul' || job.done > 0) return;
-  job.need = Math.min(MAX_LOADS, Math.max(job.need, drivers(room).length));
+/** Somebody has come onto the map: crews that are short come first */
+export function workJoined(room, client, say) {
+  if (jobOf(room, client.id)) return;
+  const job = [...room.work.jobs.values()].filter((j) => places(j) > 0).sort((a, b) => b.crew - a.crew)[0];
+  if (job) { job.members.set(client.id, { gave: false }); refit(job); }
   settle(room, say);
 }
 
+/** A lost connection is back within seconds: the place is kept that long. */
 export function workLeft(room, client, say) {
-  const { job } = room.work;
+  const job = jobOf(room, client.id);
   if (!job) return;
-  job.carry.delete(client.id);
-  if (job.owner === client.id) { job.owner = drivers(room)[0]?.id ?? null; job.tow = false; }
+  const kept = { gave: job.members.get(client.id).gave, carry: job.carry.has(client.id) }, key = client.key ?? client.id;
+  takeOut(job, client);
+  job.away.set(key, kept);
   settle(room, say);
-  // A lost connection is back within seconds; after that nobody waits for the missing load
   setTimeout(() => {
-    if (room.work.job !== job || room.peers.size === 0) return;
-    job.need = Math.max(1, Math.min(job.need, drivers(room).length), job.carry.size + job.done);
+    if (job.away.get(key) !== kept) return;
+    job.away.delete(key);
+    if (room.work.jobs.get(job.id) !== job || room.peers.size === 0) return;
+    refit(job);
+    if (job.crew && job.members.size) fill(room, job);
     settle(room, say);
   }, LEFT_GRACE_MS).unref();
+}
+
+/** Before the greeting: whoever comes back finds the old place and load */
+export function workBack(room, client) {
+  if (!client.driving || !client.key) return false;
+  for (const job of room.work.jobs.values()) {
+    const kept = job.away.get(client.key);
+    if (!kept) continue;
+    job.away.delete(client.key);
+    job.members.set(client.id, { gave: kept.gave });
+    if (kept.carry) job.carry.add(client.id);
+    if (!room.peers.has(job.by)) job.by = client.id;
+    if (job.kind === 'rescue' && !job.owner) job.owner = client.id;
+    return true;
+  }
+  return false;
 }

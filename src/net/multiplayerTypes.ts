@@ -67,23 +67,34 @@ export interface RoomSummary {
   host: string;
 }
 
-/** The job of the room as the server keeps it */
+export interface RoomJob {
+  id: string;
+  kind: 'haul' | 'rescue';
+  /** Exactly so many people with one load each; 0 = any number */
+  crew: number;
+  by: string;
+  /** Loads: all, delivered, and who has one on board */
+  need: number;
+  done: number;
+  carry: string[];
+  members: string[];
+  /** Members who have brought theirs */
+  gave: string[];
+  /** Places left */
+  open: number;
+  /** Whose game moves the stranded truck, and whether it is on the rope */
+  owner: string | null;
+  tow: boolean;
+}
+
+/** The jobs of the room as the server keeps them */
 export interface RoomWork {
   map: string | null;
   day: string;
-  round: number;
-  job: {
-    id: string;
-    kind: 'haul' | 'rescue';
-    by: string;
-    /** Loads: all, delivered, and who has one on board */
-    need: number;
-    done: number;
-    carry: string[];
-    /** Whose game moves the stranded truck, and whether it is on the rope */
-    owner: string | null;
-    tow: boolean;
-  } | null;
+  /** How often each slot of the list has been worked off */
+  gens: Record<string, number>;
+  drivers: number;
+  jobs: RoomJob[];
 }
 
 export interface ChatMessage {
