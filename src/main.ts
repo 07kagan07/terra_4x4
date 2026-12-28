@@ -354,6 +354,7 @@ class OffroadProvingGroundApp {
       alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
       sound: (k) => (k === 'paid' ? this.audio.playAxle('repair', 0) : this.audio.playMechanicalClunk(k === 'drop' ? 120 : 160)),
       friend: this.nearestFriend,
+      others: () => this.remotePlayers.getColliders(),
       changed: () => { this.syncExtras(); this.workPanel?.refresh(); }
     });
     this.ghost = new Ghost(this.scene);
@@ -2411,6 +2412,7 @@ class OffroadProvingGroundApp {
       ns.ax = this.physics.axles.broken;
       ns.up = packUpgrades(this.career.has(this.activeVehicleId));
       ns.cg = this.jobs.cargoOnBoard?.id;
+      ns.wr = this.jobs.wreck?.report();
       if (COURSES[this.activeMapId] && this.trailRun) ns.tr = this.trailRun.report();
       else delete ns.tr;
       this.mp.sendState(ns);

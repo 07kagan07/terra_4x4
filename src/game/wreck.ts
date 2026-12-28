@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { VehiclePhysics, type ExternalWinchConstraint, type RemoteVehicleCollider } from '../physics/vehiclePhysics';
+import type { WreckNetState } from '../net/remoteWreck';
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 import { createVehicleVisual, type VehicleVisualRig } from '../vehicles/vehicleModels';
 import type { WinchAnchor } from '../world/testBenchTerrain';
@@ -75,6 +76,12 @@ export class Wreck {
   private sync(): void {
     this.physics.getFrontHookWorldPos(this.front.position);
     this.physics.getRearHookWorldPos(this.rear.position);
+  }
+
+  /** For the other players */
+  report(): WreckNetState {
+    const { position: p, quaternion: q } = this.physics, r = (v: number) => Math.round(v * 1000) / 1000;
+    return [this.physics.spec.id, r(p.x), r(p.y), r(p.z), r(q.x), r(q.y), r(q.z), r(q.w)];
   }
 
   draw(): void {

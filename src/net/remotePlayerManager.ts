@@ -11,6 +11,7 @@ import { WinchAnchor } from '../world/testBenchTerrain';
 import { cargoKind, TruckExtras } from '../game/cargo';
 import { hasBit } from '../game/upgrades';
 import type { GameWorld } from '../world/worldTypes';
+import { RemoteWreck } from './remoteWreck';
 import { SOIL_PATCH_BOUNDS } from '../world/deformableSoil';
 import {
   FLAG_BRAKE,
@@ -71,6 +72,7 @@ interface RemotePeerEntry {
   collider: RemoteVehicleCollider;
   axles: number;
   extras: TruckExtras;
+  wreck?: RemoteWreck;
 }
 
 const INTERP_DELAY_MS = 100;
@@ -374,6 +376,7 @@ export class RemotePlayerManager {
     entry.nameplateTex.dispose();
     entry.nameplateMat.dispose();
     this.scene.remove(entry.nameplate);
+    entry.wreck?.dispose();
 
     this.peers.delete(id);
   }
@@ -465,6 +468,19 @@ export class RemotePlayerManager {
     return out;
   }
 
+  /** Straight from the newest message: a wreck stands still or creeps behind a rope */
+  private updateWreck(entry: RemotePeerEntry, dt: number, camera: THREE.Camera): void {
+    const w = RemoteWreck.valid(entry.snapshots[entry.snapshots.length - 1].state.wr);
+    if (entry.wreck && entry.wreck.vehicle !== w?.[0]) {
+      entry.wreck.dispose();
+      entry.wreck = undefined;
+    }
+    if (!w) return;
+    entry.wreck ??= new RemoteWreck(this.scene, entry.profile.id, w[0]);
+    entry.wreck.update(dt, w, this.world, camera);
+    this.colliders.push(entry.wreck.collider);
+  }
+
   update(dt: number, camera: THREE.Camera, localPos: THREE.Vector3): void {
     const now = performance.now();
     const targetTime = now - INTERP_DELAY_MS;
@@ -475,6 +491,7 @@ export class RemotePlayerManager {
     for (const entry of this.peers.values()) {
       const snaps = entry.snapshots;
       if (snaps.length === 0) continue;
+      this.updateWreck(entry, dt, camera);
 
       if (!entry.hasPose) {
         entry.hasPose = true;

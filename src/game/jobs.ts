@@ -28,6 +28,8 @@ export interface JobDeps {
   /** Metres to the nearest other player, and the name */
   friend: () => { d: number; name: string } | null;
   changed: () => void;
+  /** Trucks of the others, wrecks included */
+  others: () => ReadonlyArray<{ position: Spot }>;
 }
 const REACH = 9;
 const ARROWS = ['↑', '↖', '←', '↙', '↓', '↘', '→', '↗'];
@@ -139,7 +141,9 @@ export class Jobs {
     this.timer = 0;
     this.health = 1;
     if (j.kind === 'rescue' && this.course) {
-      const q = this.course.sections.find((o) => o.id === j.from)!, s = q.from + (q.to - q.from) * 0.4, at = this.course.pointAt(s, 0.5);
+      const q = this.course.sections.find((o) => o.id === j.from)!, course = this.course, spots = [0.4, 0.25, 0.55, 0.7, 0.1].map((f) => course.pointAt(q.from + (q.to - q.from) * f, 0.5));
+      // Somebody else may be busy with the same rescue
+      const others = this.d.others(), at = spots.find((o) => others.every((c) => Math.hypot(c.position.x - o.x, c.position.z - o.z) > 8)) ?? spots[0];
       const id = (['l200', 'amarok', 'ranger'] as const)[this.round % 3];
       this.wreck = new Wreck(this.scene, this.world, p, id, at.x, at.z, at.heading + 0.12);
       this.d.alert(`🆘 ${j.fromName} bölümünde biri mahsur kaldı. Önüne geç, vinçle (V) bağla ve ${j.toName} noktasına kadar çek.`, 'success', 6500);

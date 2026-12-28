@@ -1,4 +1,5 @@
 import type { VehicleId } from '../vehicles/specs';
+import type { WreckNetState } from './remoteWreck';
 
 export type MpConnectionStatus = 'offline' | 'connecting' | 'connected';
 
@@ -45,6 +46,8 @@ export interface VehicleNetState {
   /** Fitted parts, bit by bit (see game/upgrades.ts), and goods in the bed */
   up?: number;
   cg?: string;
+  /** The stranded truck of a rescue job */
+  wr?: WreckNetState;
   /** Forest course: metres done, seconds, 1 when finished */
   tr?: [number, number, number];
 }
