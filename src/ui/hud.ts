@@ -71,6 +71,7 @@ export interface HudCallbacks {
   onMpSendChat: (text: string) => void;
   onMpTeleportToPeer: (peerId: string) => void;
   mayOpenGarage: () => boolean;
+  onHardness: (n: number) => void;
   /** Where a drive on this map may begin; null = everywhere */
   startsOf: (map: MapId) => Array<[string, string]> | null;
   /** Flights from here on the present map; null = the menu sets the truck down at once */
@@ -362,6 +363,7 @@ export class OffroadHud {
     });
 
     // Two kinds of the same landscape: changing the kind also changes the chosen map
+    document.querySelectorAll<HTMLElement>('#map-hard button').forEach((b) => b.addEventListener('click', () => this.cb.onHardness(Number(b.dataset.hard))));
     document.querySelectorAll<HTMLElement>('#map-mode button').forEach((b) => b.addEventListener('click', () => {
       const mode = b.dataset.mode!, now = this.selectedMap, land = now.split('_')[0], other = document.querySelector<HTMLElement>(`.map-card[data-mode="${mode}"][data-map^="${land}_"]`)?.dataset.map as MapId | undefined;
       if (!other || other === now) { this.showMapMode(mode); return; }
@@ -596,9 +598,14 @@ export class OffroadHud {
     this.renderSpawnOptionsForMap(mapId);
   }
 
+  setHardness(n: number): void {
+    document.querySelectorAll<HTMLElement>('#map-hard button').forEach((b) => { const on = Number(b.dataset.hard) === n; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
+  }
+
   /** Shows the cards of one kind: open regions or timed courses */
   private showMapMode(mode: string): void {
     document.getElementById('map-cards')!.dataset.mode = mode;
+    document.getElementById('map-hard')!.hidden = mode !== 'region';
     document.querySelectorAll<HTMLElement>('#map-mode button').forEach((b) => { b.classList.toggle('active', b.dataset.mode === mode); b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); });
   }
 

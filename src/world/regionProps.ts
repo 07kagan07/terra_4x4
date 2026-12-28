@@ -4,7 +4,7 @@ import type { Obstacle } from '../physics/tireContactTypes';
 import { weatherSurface } from '../render/atmosphere';
 import { nomadTent, palm } from './canyonProps';
 import type { CargoId } from '../game/cargo';
-import { SPAN, WORK_AT, type Built, type Look, type Place, type RegionLook, type RegionNet, type Role } from './regionNet';
+import { SPAN, WORK_AT, type Built, type Look, type Place, type RegionLook, type RegionNet, type Role, POST_AT } from './regionNet';
 import { Nearby, rock } from './riverProps';
 import { layWater } from './riverWater';
 import { hash, type TrailCourse } from './trailCourse';
@@ -244,6 +244,13 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     // Goods that stand there once the friends have filled the depot
     const s = spot(p, 3.4, 21, 3);
     if (s) for (let i = 0; i < 12; i++) full.push(...drum((i % 4) * 0.66 - 1, ((i / 4) | 0) * 0.66 - 0.6, 0, i % 5 ? 0x23568c : 0xb8472b).map((g) => g.rotateY(s.yaw).translate(s.x, top(s.x, s.z), s.z)));
+  }
+  // A stout post on either side of every mire: one pull of the winch gets a truck through
+  for (const [i, m] of net.mires.entries()) for (const e of [-1, 1]) {
+    const f = t.fix(m.x, m.z), p = net.pointAt(m.s + e * POST_AT, (e * (i & 1 ? 1 : -1)) * ((f?.hw ?? 1.8) + 1)), y = top(p.x, p.z);
+    wood.push(tint(new THREE.CylinderGeometry(0.17, 0.2, 2, 9).translate(p.x, y + 0.55, p.z), 0x5b4630), tint(new THREE.CylinderGeometry(0.185, 0.185, 0.2, 9).translate(p.x, y + 1.3, p.z), 0xe8b21c));
+    solid(p.x, p.z, y, 1.6, 0.2);
+    t.winchAnchors.push({ id: `mire-${i}-${e}`, position: new THREE.Vector3(p.x, y + 0.75, p.z), kind: 'post' });
   }
   mesh(wood, paint, 'RegionPlaces');
   mesh(cloths, cloth, 'RegionCloth');

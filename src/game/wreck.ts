@@ -19,6 +19,11 @@ export class Wreck {
   private readonly ctrl = { throttle: 0, brake: 0, steer: 0, handbrake: true };
   private readonly fwd = new THREE.Vector3();
   private rest = 0;
+  /** Trucks that have to pull before it leaves a mire, and how many have a rope on it */
+  need = 1;
+  ropes = 0;
+  /** Sits fast until enough ropes are on */
+  held = false;
 
   constructor(private readonly scene: THREE.Scene, private readonly world: GameWorld, private readonly player: VehiclePhysics, id: VehicleId, x: number, z: number, heading: number) {
     const spec = VEHICLE_SPECS[id];
@@ -41,9 +46,12 @@ export class Wreck {
   get linked(): boolean { return this.player.winch.active && (this.player.winch.anchor === this.front || this.player.winch.anchor === this.rear); }
 
   /** Together with every step of the player's truck */
-  step(dt: number): void {
+  step(dt: number, others: ReadonlyArray<ExternalWinchConstraint> = []): void {
     const p = this.physics, w = this.player.winch, on = this.linked, c = this.ctrl;
     this.links.length = 0;
+    this.ropes = others.length + (on ? 1 : 0);
+    this.held = this.ropes < this.need && (this.world.mireAt?.(p.position.x, p.position.z) ?? 0) > 0.2;
+    if (this.held) { p.velocity.set(0, 0, 0); p.angularVelocity.set(0, 0, 0); this.sync(); return; }
     if (on) {
       const front = w.anchor === this.front, k = this.link;
       k.localHook = front ? 'front' : 'rear';
@@ -55,19 +63,24 @@ export class Wreck {
       w.isPeerTarget = true;
       w.peerTargetVelocity.copy(p.velocity);
       this.links.push(k);
+    }
+    for (const o of others) this.links.push(o);
+    const k = this.links[0];
+    if (k) {
+      const front = k.localHook === 'front';
       this.fwd.set(0, 0, front ? 1 : -1).applyQuaternion(p.quaternion);
       const a = Math.atan2(this.fwd.z, this.fwd.x) - Math.atan2(k.remotePoint.z - p.position.z, k.remotePoint.x - p.position.x), e = Math.atan2(Math.sin(a), Math.cos(a));
       c.steer = Math.max(-1, Math.min(1, e * 1.7)) * (front ? 1 : -1);
       // The driver brakes softly before running into the tow truck
-      const gap = k.remotePoint.distanceTo(front ? this.front.position : this.rear.position), slack = gap < w.restLength - 0.4;
+      const gap = k.remotePoint.distanceTo(front ? this.front.position : this.rear.position), slack = gap < k.restLength - 0.4;
       const v = p.velocity.length();
       c.brake = slack && v > 0.6 ? 0.2 : 0;
-      c.throttle = front && !slack && w.tensionN > 600 && v < 2.6 ? 0.55 : 0;
+      c.throttle = front && !slack && (!on || w.tensionN > 600) && v < 2.6 ? 0.55 : 0;
     } else { c.steer = c.brake = c.throttle = 0; }
-    c.handbrake = !on;
+    c.handbrake = this.ropes === 0;
     // Standing still far away it needs no physics
     const d = p.position.distanceToSquared(this.player.position);
-    if (!on && p.velocity.lengthSq() < 0.01) this.rest += dt; else this.rest = 0;
+    if (!this.ropes && p.velocity.lengthSq() < 0.01) this.rest += dt; else this.rest = 0;
     if (this.rest > 3 && d > 64) return;
     p.step(dt, c, this.world, this.me, this.links);
     this.sync();

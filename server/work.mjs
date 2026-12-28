@@ -7,7 +7,9 @@
 const LEFT_GRACE_MS = 20000;
 const MAX_LOADS = 8;
 /** slot, kind, generation: a finished job makes room for the next one in its slot */
-const ID = /^(([hrdqb])\d)-(\d{1,6})$/;
+const ID = /^(([hrdqbtk])\d)-(\d{1,6})$/;
+/** t = stranded in a mire, needs two ropes; k = one precious load that the others escort. Neither works alone. */
+const PAIRS = 'tk';
 /** q comes from older pages */
 const CREWS = 'dq';
 
@@ -35,7 +37,7 @@ export function workView(room) {
 
 /** One load for everybody who is there; in a crew nobody brings two */
 function refit(job) {
-  if (job.kind === 'rescue') return;
+  if (job.kind === 'rescue' || job.id[0] === 'k') return;
   if (job.crew) { job.need = job.crew = Math.max(1, job.done + people(job).filter((m) => !m.gave).length); return; }
   const n = Math.min(MAX_LOADS, people(job).length);
   job.need = Math.max(1, loaded(job) + job.done, job.done ? Math.min(job.need, n) : n);
@@ -86,7 +88,7 @@ export function onWork(room, client, msg, say) {
       const m = typeof msg.id === 'string' && ID.exec(msg.id);
       if (!m || job?.id === msg.id) break;
       const there = W.jobs.get(msg.id), [, slot, kind, gen] = m, crew = CREWS.includes(kind) ? drivers(room).length : 0;
-      if (there ? places(there) <= 0 : crew === 1) break;
+      if (there ? places(there) <= 0 : crew === 1 || (PAIRS.includes(kind) && drivers(room).length < 2)) break;
       if (!there) {
         // Work begun before the room, or before the server was restarted, goes on in it
         if (!Object.keys(W.gens).length && !W.jobs.size && /^\d{4}-\d\d-\d\d$/.test(msg.day)) W.day = msg.day;
@@ -96,7 +98,7 @@ export function onWork(room, client, msg, say) {
       if (job) { takeOut(job, client); refit(job); }
       client.declined = null;
       if (there) { there.members.set(client.id, { gave: false }); refit(there); break; }
-      const next = { id: msg.id, kind: kind === 'r' ? 'rescue' : 'haul', crew, by: client.id, need: crew || 1, done: 0, sum: 0, carry: new Set(), members: new Map([[client.id, { gave: false }]]), away: new Map(), owner: kind === 'r' ? client.id : null, tow: false, aim: kind === 'b' ? slot : typeof msg.aim === 'string' && NEED.test(msg.aim) ? msg.aim : undefined };
+      const next = { id: msg.id, kind: 'rt'.includes(kind) ? 'rescue' : 'haul', crew, by: client.id, need: crew || 1, done: 0, sum: 0, carry: new Set(), members: new Map([[client.id, { gave: false }]]), away: new Map(), owner: 'rt'.includes(kind) ? client.id : null, tow: false, aim: kind === 'b' ? slot : typeof msg.aim === 'string' && NEED.test(msg.aim) ? msg.aim : undefined };
       W.jobs.set(next.id, next);
       fill(room, next);
       break;

@@ -2187,6 +2187,7 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 .lobby-label b { font-size: 13px; }
 .lobby-label span { color: #ffcf7a; font-size: 12.5px; }
 .map-mode { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); }
+.map-mode[hidden] { display: none; }
 .map-mode button { padding: 3px 11px; border: 0; border-radius: 999px; background: none; color: #b6c2d1; font: 600 12px var(--font); cursor: pointer; }
 .map-mode button.active { background: rgba(56, 189, 248, 0.24); color: var(--text); }
 @media (min-width: 641px) { .map-mode-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -2279,3 +2280,12 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 .rg-need { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
 .rg-need i { flex: 1; max-width: 150px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
 .rg-need u { display: block; height: 100%; background: #ffb02e; }
+
+/* Two switches side by side in the menu of a small screen */
+.map-mode button { white-space: nowrap; }
+@media (max-width: 760px) {
+  .lobby-label { gap: 6px; }
+  .map-mode button { padding: 3px 7px; font-size: 11px; }
+  .lobby-label:not(.guest *):has(#map-hard:not([hidden])) #lobby-map-note { display: none; }
+}
+@media (max-width: 760px) and (max-height: 380px) { #garage-overlay .garage-card { padding-top: 5px; padding-bottom: 5px; gap: 5px; } }

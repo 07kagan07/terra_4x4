@@ -65,6 +65,8 @@ export interface HeightQueryWorld {
   carveRut(x: number, z: number, targetRutDepth: number): void;
   /** Rich volume-conserving soil collapse, raised mud berms & persistent tread imprints */
   stampWheelSoil?(stamp: WheelSoilStamp): void;
+  /** 0 = firm .. 1 and more: a bottomless hole that holds the wheels */
+  mireAt?(x: number, z: number): number;
   /** Solid obstacles within a few metres of the vehicle */
   obstaclesNear?(x: number, z: number): ReadonlyArray<Obstacle>;
   /** Optional: horizontal speed of the water at a point (m/s), written into `out`; pushes on a wading truck. */

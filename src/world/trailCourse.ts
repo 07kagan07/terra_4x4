@@ -250,6 +250,7 @@ export abstract class TrailCourse<K extends string = string> implements WorldThe
   /** Share of the bank beside the way: none at the ends */
   protected rim(s: number): number { return this.net ? this.net.rim(s) : smooth(50, 80, s) * (1 - smooth(this.length - 80, this.length - 50, s)); }
   /** Between two roads of a network the count jumps */
+  mireAt(x: number, z: number): number { return this.net ? this.net.inMire(x, z) * this.net.hard : 0; }
   gap(s: number): boolean { return this.net !== null && this.net.gap(s); }
 
   sectionAt(s: number): TrailSection<K> {

@@ -236,6 +236,8 @@ export interface WorldTheme {
   readonly ways?: NavWay[];
   /** Starting points where trucks are mended; all if missing */
   stations?(): string[];
+  /** Bottomless places in the roads, 0 = firm */
+  mireAt?(x: number, z: number): number;
   /** Share of tree places with a tree; below 0 no crag stands there either */
   cover(x: number, z: number, y: number): number;
   /** Middle lines of the rivers, for the maps */
@@ -553,6 +555,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   readonly mapId: MapId;
   readonly group = new THREE.Group();
   readonly spawns: Record<string, ProvingGroundSpawn> = {};
+  mireAt?: (x: number, z: number) => number;
   readonly winchAnchors: WinchAnchor[];
   readonly bounds: WorldBounds;
   readonly halfSize: number;
@@ -637,6 +640,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   constructor(data: KonyaaltiMapJson, private readonly renderer: THREE.WebGLRenderer, tex: GameTextures, city: CityJson | null = null, private readonly theme: WorldTheme | null = null) {
     this.mapId = theme?.mapId ?? 'konyaalti_feslikan';
     this.winchAnchors = theme?.winchAnchors ?? [];
+    if (theme?.mireAt) this.mireAt = (x, z) => theme.mireAt!(x, z);
     this.group.name = 'KonyaaltiFeslikanWorld';
     this.dem = data.dem;
     this.demHeights = Float32Array.from(data.dem.heights);

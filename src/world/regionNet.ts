@@ -61,6 +61,10 @@ export interface RegionDef<K extends string> {
 /** Height of the bridge deck over the water, and half of its span */
 export const DECK = 4.6;
 export const SPAN = 13;
+/** Half the length of a mire (m): short enough for one pull of the winch from the post behind it */
+export const MIRE = 5.5;
+/** Metres from the middle of a mire to its posts */
+export const POST_AT = 18;
 /** Metres from the middle of a broken place to where goods are set down */
 export const WORK_AT = 36;
 export const regionSpawns = (d: { places: Place[] }): Array<[string, string]> => d.places.map((p) => [p.id, p.name]);
@@ -162,11 +166,18 @@ export interface RegionLook {
 }
 
 /** The network with its river and its repairs, laid over the ground of a course */
+const cell = (x: number, z: number): number => Math.floor(x / 64) * 4096 + Math.floor(z / 64);
+
 export class RegionNet<K extends string = string> {
   readonly ways: NavWay[] = [];
   /** Middle of the bridge and of the closed place along their ways */
   bridge!: Mark;
   slide!: Mark;
+  /** Short bottomless places in the roads, with a good stretch of driving between them */
+  readonly mires: Mark[] = [];
+  /** Asked for every spot of ground: by squares of 64 m, no two are that close */
+  private readonly mireAt = new Map<number, Mark>();
+  hard = 1;
   fineWhere = '';
   readonly state: Record<Role, boolean> = { kopru: false, heyelan: false, depo: false, kule: false };
   look: RegionLook | null = null;
@@ -192,7 +203,42 @@ export class RegionNet<K extends string = string> {
     // Wheels roll on raised ground; what is seen under the planks is the river
     const f5 = (v: number): string => v.toFixed(5), q = `p - vec2(${f5(this.bridge.x)}, ${f5(this.bridge.z)})`, a = this.bridge.heading;
     this.fineWhere = `max(abs(dot(${q}, vec2(${f5(Math.sin(a))}, ${f5(Math.cos(a))}))) - ${f5(SPAN + 1.5)}, abs(dot(${q}, vec2(${f5(-Math.cos(a))}, ${f5(Math.sin(a))}))) - 2.3) > 0.0`;
+    this.layMires();
     this.layWays();
+  }
+
+  /** About every half kilometre, where the road is level and straight enough to winch, the most level place of each stretch */
+  private layMires(): void {
+    const EVERY = 520, at = (s: number): Mark => ({ s, ...this.pointAt(s) }), bad = new Set(['bridge', 'ford', 'rocks', 'swamp', 'bog', 'slush', 'logs', 'twist', 'steps', 'side', 'ridge', 'crevasse', 'slot', 'shelf']);
+    for (const w of this.roads) {
+      const from = w.from + 130, to = w.to - 130, n = Math.max(1, Math.round((to - from) / EVERY));
+      if (to - from < 120) continue;
+      for (let i = 0; i < n; i++) {
+        let best = 1e9, m: Mark | null = null;
+        const a = from + ((to - from) * (i + 0.22)) / n, b = from + ((to - from) * (i + 0.78)) / n;
+        for (let s = a; s <= b; s += 6) {
+          if (bad.has(this.t.sectionAt(s).kind) || (w.mid !== null && Math.abs(s - w.mid) < 75)) continue;
+          const p = at(s), q0 = at(s - POST_AT), q1 = at(s + POST_AT), f = this.river.fix(p.x, p.z);
+          if (f && f.d < f.w + 22) continue;
+          const bend = Math.abs(Math.atan2(Math.sin(q1.heading - q0.heading), Math.cos(q1.heading - q0.heading))), rise = Math.abs(q1.y - q0.y) / (2 * POST_AT);
+          if (bend > 0.5 || rise > 0.085) continue;
+          const v = bend + rise * 6;
+          if (v < best) { best = v; m = p; }
+        }
+        if (m) this.mires.push(m);
+      }
+    }
+    for (const m of this.mires) for (const x of [m.x - 10, m.x + 10]) for (const z of [m.z - 10, m.z + 10]) this.mireAt.set(cell(x, z), m);
+  }
+
+  /** 0 on firm ground .. 1 in the middle of a mire, without regard to how hard the game is */
+  inMire(x: number, z: number): number {
+    const m = this.mireAt.get(cell(x, z));
+    if (!m) return 0;
+    const dx = x - m.x, dz = z - m.z;
+    if (dx * dx + dz * dz > 100) return 0;
+    const s = Math.sin(m.heading), c = Math.cos(m.heading), u = Math.abs(dx * s + dz * c), v = Math.abs(dx * c - dz * s), edge = (valueNoise(x * 0.5, z * 0.5) - 0.5) * 1.2;
+    return (1 - smooth(MIRE - 1.4, MIRE + 0.4, u + edge)) * (1 - smooth(3.4, 5.6, v + edge));
   }
 
   /** Room for a tree or a rock: neither in the river nor on a place or a repair site */
@@ -295,6 +341,14 @@ export class RegionNet<K extends string = string> {
       b.dirt = b.dirt * keep + g * 0.62; b.rock = b.rock * keep + g * (0.42 + 0.18 * tone); b.sand = b.sand * keep + g * (0.22 - 0.16 * tone);
       b.wet = b.wet * keep + g * (0.25 + 0.6 * (1 - smooth(-0.5, 2.5, f.d - f.w)));
     }
+    const mire = this.inMire(x, z);
+    if (mire > 0.02) {
+      const keep = 1 - mire * 0.9;
+      b.grass *= keep; b.litter *= keep; b.snow *= keep; b.rock *= keep; b.dirt *= keep;
+      if (b.ice) b.ice *= 1 - mire;
+      if (this.def.heap === 'sand') { b.sand += mire * 1.2; b.mud += mire * 1.6; } else b.mud += mire * 2.8;
+      b.wet = Math.max(b.wet, mire);
+    }
     if (!this.state.heyelan) {
       const k = this.heap(x, z);
       if (k > 0.05) {
@@ -328,6 +382,8 @@ export class RegionNet<K extends string = string> {
       o.dirtRoad *= 0.06 + 0.94 * smooth(f.w + 1, f.w + 5, f.d);
       if (f.d < f.w + 3.4) o.waterY = f.level;
     }
+    const mire = this.inMire(x, z);
+    if (mire > 0) { o.height -= 0.24 * mire + 0.1 * mire * (valueNoise(x * 0.9, z * 0.9) - 0.5); o.dirtRoad *= 1 - 0.94 * mire; }
     if (!this.state.heyelan) o.height += this.heap(x, z);
     if (this.onDeck(x, z, 2.6, SPAN + 2) !== null) { o.dirtRoad *= 0.06; o.waterY = this.bridge.y - 5; }
   }
@@ -343,7 +399,7 @@ export class RegionNet<K extends string = string> {
   /** False in the river and around the repairs, where no plant may grow */
   grows(x: number, z: number): boolean {
     const f = this.river.fix(x, z);
-    return !(f && f.d < f.w + 3) && Math.hypot(this.slide.x - x, this.slide.z - z) >= 26 && Math.hypot(this.bridge.x - x, this.bridge.z - z) >= 46;
+    return !(f && f.d < f.w + 3) && this.mires.every((m) => Math.hypot(m.x - x, m.z - z) > 8) && Math.hypot(this.slide.x - x, this.slide.z - z) >= 26 && Math.hypot(this.bridge.x - x, this.bridge.z - z) >= 46;
   }
 
   // --- map ---------------------------------------------------------------------------------------------------------------------
@@ -368,6 +424,7 @@ export class RegionNet<K extends string = string> {
       checkpoints: [
         ...this.places.map((p) => { const y = this.t.height(p.x, p.z); return { id: p.id, nameTr: p.name, x: p.x, y, z: p.z, headingRad: first(p.id), distKm: 0, altM: Math.round(y) }; }),
         ...this.sites().map((p) => ({ id: p.id, nameTr: p.name, x: p.x, y: p.y, z: p.z, headingRad: p.heading, distKm: 0, altM: Math.round(p.y), bare: true as const })),
+        ...this.mires.map((m, i) => ({ id: `mire-${i}`, nameTr: this.t.sectionAt(m.s).name, x: m.x, y: m.y, z: m.z, headingRad: m.heading, distKm: 0, altM: Math.round(m.y), hidden: true as const })),
         // Where stranded trucks are looked for
         ...this.sections.filter((q) => q.level >= 3).map((q) => { const p = this.pointAt(q.from + 3); return { id: q.id, nameTr: q.name, x: p.x, y: p.y, z: p.z, headingRad: p.heading, distKm: 0, altM: Math.round(p.y), hidden: true as const }; })
       ]

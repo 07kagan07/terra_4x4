@@ -44,6 +44,7 @@ import { InputManager } from './controls/inputManager';
 import type { PadAction } from './controls/controlSettings';
 import { AxleWatch } from './ui/axleWatch';
 import { axleList } from './physics/axleStress';
+import { hardnessOf } from './game/hardness';
 import { Airlift } from './game/airlift';
 import { discover, flightPrice, knownPlaces } from './game/knownPlaces';
 import { Helicopter, slingPoints } from './vehicles/helicopter';
@@ -293,6 +294,10 @@ class OffroadProvingGroundApp {
   private workPanel!: WorkPanel;
   /** The host's choice counts for everybody in the room. */
   private roomDamage: number | null = null;
+  private roomHard: number | null = null;
+  private toldHard = -1;
+  /** Ropes of friends on the stranded truck this game looks after */
+  private readonly wreckRopes: ExternalWinchConstraint[] = [];
   private readonly friend: { d: number; name: string } = { d: Infinity, name: '' };
   private readonly truckList: TrafficTruck[] = [];
 
@@ -637,8 +642,9 @@ class OffroadProvingGroundApp {
         this.syncRoomControl();
         this.shareRoomSettings();
       },
-      onRoomSettings: (wx, slow, joined, damage) => {
+      onRoomSettings: (wx, slow, joined, damage, hard) => {
         this.roomDamage = damage;
+        this.roomHard = hard;
         this.syncRoomControl();
         if (this.mp.isHost()) {
           this.shareRoomSettings();
@@ -862,6 +868,7 @@ class OffroadProvingGroundApp {
       onMpCopyLink: () => this.copyInviteLink(),
       onMpSendChat: (text) => this.mp.sendChat(text),
       onMpTeleportToPeer: (peerId) => this.teleportToPeer(peerId),
+      onHardness: (n) => { this.settingsPanel.setHard(n); this.shareRoomSettings(); },
       mayOpenGarage: () => {
         if (!this.lift.busy) return true;
         this.hud.showAlert('Helikopter aracı bırakınca garaj açılır', 'warn', 2400);
@@ -1897,7 +1904,15 @@ class OffroadProvingGroundApp {
     }
   }
 
+  /** The convoy carrier cannot use its own winch */
+  private winchLocked(): boolean {
+    if (!this.jobs.winchBusy) return false;
+    this.hud.showAlert('💉 Vincin elektriği aşı dolabını soğutuyor. Arkadaşın önüne geçip seni çeksin.', 'warn', 4200);
+    return true;
+  }
+
   private handleWinchAction(): void {
+    if (!this.physics.winch.active && this.winchLocked()) return;
     if (this.lift.busy) { this.hud.showAlert('Helikopter aracı bırakınca vinç kullanılır', 'warn', 2200); return; }
     if (!this.physics.winch.active) {
       this.winchPickerOpen = !this.winchPickerOpen;
@@ -1965,11 +1980,12 @@ class OffroadProvingGroundApp {
   }
 
   private formatWorldAnchorLabel(kind: WinchAnchor['kind'], id = ''): string {
-    if (id.startsWith('wreck:')) return id === 'wreck:front' ? 'Mahsur araç • Ön' : 'Mahsur araç • Arka';
+    if (id.startsWith('wreck')) return id.endsWith(':front') ? 'Mahsur araç • Ön' : 'Mahsur araç • Arka';
     return kind === 'tree' ? 'Ağaç' : kind === 'post' ? 'Direk' : 'Kaya';
   }
 
   private attachByKey(key: string): void {
+    if (this.winchLocked()) return;
     if (key.startsWith('world:')) {
       const rawId = key.slice(6);
       let found: WinchAnchor | null = null;
@@ -2066,6 +2082,12 @@ class OffroadProvingGroundApp {
       return;
     }
 
+    if (this.winchLocked()) return;
+    // On a rescue the stranded truck comes before any tree
+    if (this.jobs.active?.kind === 'rescue') {
+      const p = this.physics.position, near = this._combinedAnchors.filter((a) => a.id.startsWith('wreck') && a.position.distanceTo(p) < 30);
+      if (near.length) this._combinedAnchors.splice(0, this._combinedAnchors.length, ...near);
+    }
     const res = this.physics.attachOrToggleWinch(this._combinedAnchors, this.winchSelectedHook);
     if (!res.attached || !this.physics.winch.anchor) {
       this.audio.playWinchClank(false);
@@ -2311,6 +2333,10 @@ class OffroadProvingGroundApp {
             // A stranded truck moves with the rope
             req.endPos.copy(own.position);
             hasEnd = true;
+          } else if (lnk.targetId.startsWith('wreck@')) {
+            const [pid, end] = lnk.targetId.slice(6).split(':'), mine = pid === localId ? this.jobs.wreck : null;
+            if (mine) { req.endPos.copy(end === 'rear' ? mine.rear.position : mine.front.position); hasEnd = true; }
+            else hasEnd = this.remotePlayers.getWreckHook(pid, end === 'rear' ? 'rear' : 'front', req.endPos);
           } else if (lnk.targetId.startsWith('wreck:')) {
             hasEnd = this.remotePlayers.getWreckHook(lnk.ownerId, lnk.targetId === 'wreck:rear' ? 'rear' : 'front', req.endPos);
           } else if (lnk.targetPos) {
@@ -2491,7 +2517,7 @@ class OffroadProvingGroundApp {
   private shareRoomSettings(): void {
     window.clearTimeout(this.shareTimer);
     if (!this.mp.isConnected() || !this.mp.isHost()) return;
-    this.mp.sendRoomSettings(this.env.weather.getState(), SLOWMO_STEPS[this.slowMoIdx], this.input.settings.damage);
+    this.mp.sendRoomSettings(this.env.weather.getState(), SLOWMO_STEPS[this.slowMoIdx], this.input.settings.damage, this.input.settings.hard);
     this.shareTimer = window.setTimeout(() => this.shareRoomSettings(), 8000);
   }
 
@@ -2709,6 +2735,21 @@ class OffroadProvingGroundApp {
     // Update remote multiplayer players & stamp their mud tracks BEFORE physics & GPU flush!
     this.remotePlayers.update(rawDt, this.camera, this.interpPos);
 
+    // A rope on the stranded truck of a friend's game
+    const far = this.physics.winch.active ? this.physics.winch.anchor : null;
+    if (far?.id.startsWith('wreck@')) {
+      const v = this.remotePlayers.wreckVelocity(far.id.slice(6).split(':')[0]);
+      if (v) { this.physics.winch.isPeerTarget = true; this.physics.winch.peerTargetVelocity.copy(v); } else this.physics.releaseWinch();
+    }
+    this.wreckRopes.length = 0;
+    if (this.jobs.wreck && this.mp.isConnected()) for (const l of this.roomWinchLinks.values()) {
+      if (!l.targetId.startsWith(`wreck@${this.mp.localId}:`)) continue;
+      const remotePoint = new THREE.Vector3(), remoteVelocity = new THREE.Vector3();
+      if (this.remotePlayers.getPeerHookPosAndVel(l.ownerId, l.ownerHook, remotePoint, remoteVelocity)) {
+        this.wreckRopes.push({ linkId: l.linkId, localHook: l.targetId.endsWith(':rear') ? 'rear' : 'front', remotePoint, remoteVelocity, mode: l.mode, restLength: l.restLength, isPeerLink: true });
+      }
+    }
+
     // Sync live peer target velocity for outgoing winch link
     if (this.physics.winch.active && this.physics.winch.isPeerTarget && this.physics.winch.anchor) {
       const aid = this.physics.winch.anchor.id;
@@ -2756,13 +2797,13 @@ class OffroadProvingGroundApp {
     const fixedDt = 1 / 120;
     const wreck = this.jobs.wreck, remoteColliders = wreck ? [...this.remotePlayers.getColliders(), wreck.collider] : this.remotePlayers.getColliders();
     this.updateTraffic(simDt, rawDt);
-    // On the rope the truck feels nothing but the rope
-    if (!this.lift.holds) this.accumulator += simDt;
+    // On the rope the truck feels nothing but the rope; while a map is loading it still stands where the old one was
+    if (!this.lift.holds && !this.isLoadingMap) this.accumulator += simDt;
     let steps = 0;
     while (this.accumulator >= fixedDt && steps < 6) {
       this.snapshotPrevState();
       this.physics.step(fixedDt, ctrl, this.world, remoteColliders, this._externalWinchConstraints);
-      this.jobs.wreck?.step(fixedDt);
+      this.jobs.wreck?.step(fixedDt, this.wreckRopes);
       const physExt = this.physics as ExtendedVehiclePhysics;
       if (typeof physExt.driveshaftAngle !== 'number') {
         const w2 = this.physics.wheels[2];
@@ -2773,6 +2814,11 @@ class OffroadProvingGroundApp {
       }
       this.accumulator -= fixedDt;
       steps++;
+    }
+    const { position: at0, velocity: v0, angularVelocity: w0 } = this.physics;
+    if (!Number.isFinite(at0.x + at0.y + at0.z + v0.lengthSq() + w0.lengthSq()) || Math.abs(at0.y) > 1e5) {
+      // Never leave a player with a truck that is nowhere
+      this.teleportTo(this.activeSpawnId);
     }
     if (steps === 6) {
       this.accumulator = Math.min(this.accumulator, fixedDt * 0.999);
@@ -2800,6 +2846,13 @@ class OffroadProvingGroundApp {
       const at2 = this.remotePlayers.getPeerPosition(q.id), d = at2 ? Math.hypot(at2.x - at.x, at2.z - at.z) : Infinity;
       if (d < f.d) { f.d = d; f.name = q.name; }
     }
+    const hard = !this.mp.mayControlRoom() && this.roomHard !== null ? this.roomHard : this.input.settings.hard;
+    if (hard !== this.toldHard) {
+      if (this.toldHard >= 0 && this.inRegion && !this.garageOpen) this.hud.showAlert(`Bölge zorluğu: ${hardnessOf(hard).name}`, 'success', 3000);
+      this.toldHard = hard;
+      this.hud.setHardness(hard);
+    }
+    this.jobs.setHardness(hard);
     this.condition.level = !this.mp.mayControlRoom() && this.roomDamage !== null ? this.roomDamage : this.input.settings.damage;
     this.condition.update(this.garageOpen || onRope ? 0 : simDt, this.physics, this.garageOpen ? 0 : this.physics.impactSpeed);
     this.care.update(simDt, this.physics, at.heading, this.world.stations ?? this.world.spawns, !this.garageOpen);

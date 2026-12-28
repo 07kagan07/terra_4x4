@@ -87,6 +87,8 @@ export interface WheelState {
 }
 
 export type VehicleHookEnd = 'front' | 'rear';
+/** Share of its grip a wheel loses in a mire, and what holds it back against its load */
+const MIRE_SLIP = 0.42, MIRE_HOLD = 0.3;
 export type VehicleWinchMode = 'reel_in' | 'tether' | 'spool_out';
 
 export interface ExternalWinchConstraint {
@@ -537,6 +539,8 @@ export class VehiclePhysics {
     this.releaseWinch();
     this.incomingWinchTensionN = 0;
     this.incomingWinchCount = 0;
+    this.loadAcc.set(0, 0, 0);
+    this.loadVel.set(0, 0, 0);
 
     const frontStaticSag = this.staticSag(true);
     const rearStaticSag = this.staticSag(false);
@@ -1001,7 +1005,11 @@ export class VehiclePhysics {
       inp.caked = w.mudCoat;
       inp.dt = dt;
       inp.gripScale = gripScale(w.surface, w.contactPoint.y) * (noAir ? 0.62 : this.tyreGrip ? this.tyreGrip(w.surface) : 1);
+      // A mire: the lugs find little to push against, and the wheels have to shove their way through
+      const mire = w.grounded && world.mireAt ? world.mireAt(w.contactPoint.x, w.contactPoint.z) : 0;
+      if (mire > 0) inp.gripScale *= Math.max(0.3, 1 - MIRE_SLIP * mire);
       const soilOut = computeTireSoilForces(inp, this._soilOut);
+      if (mire > 0) soilOut.rollingResistN += w.normalForce * MIRE_HOLD * mire;
 
       // Slip-based forces vanish at standstill, which lets a parked truck creep downhill. Near zero speed the
       // tread behaves like a spring anchored to the ground instead, limited by the available friction.

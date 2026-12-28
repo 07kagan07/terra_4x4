@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 import { truckShape } from '../vehicles/truckShape';
 
-export type CargoId = 'logs' | 'barrels' | 'crates' | 'sand' | 'generator' | 'hay';
+export type CargoId = 'logs' | 'barrels' | 'crates' | 'sand' | 'generator' | 'hay' | 'medic';
 export interface CargoKind { id: CargoId; icon: string; name: string; kg: number; /** how much a knock hurts it */ fragile: number }
 export const CARGO: CargoKind[] = [
   { id: 'logs', icon: '🪵', name: 'Tomruk', kg: 560, fragile: 0.3 },
@@ -13,7 +13,9 @@ export const CARGO: CargoKind[] = [
   { id: 'generator', icon: '🔌', name: 'Jeneratör', kg: 380, fragile: 1.6 },
   { id: 'hay', icon: '🌾', name: 'Saman balyaları', kg: 190, fragile: 0.2 }
 ];
-export const cargoKind = (id: unknown): CargoKind | null => CARGO.find((c) => c.id === id) ?? null;
+/** Only for convoys: its cooler runs on the current of the winch, so the friends have to pull */
+export const MEDIC: CargoKind = { id: 'medic', icon: '💉', name: 'Aşı dolabı', kg: 450, fragile: 1.3 };
+export const cargoKind = (id: unknown): CargoKind | null => (id === 'medic' ? MEDIC : CARGO.find((c) => c.id === id) ?? null);
 
 const cache = new Map<string, THREE.BufferGeometry>();
 let material: THREE.MeshStandardMaterial | null = null;
@@ -66,6 +68,11 @@ function build(id: CargoId): THREE.BufferGeometry {
     for (const e of [-1, 1]) for (const f of [-1, 1]) box(0.045, 0.74, 0.045, e * 0.41, 0.05, f * 0.57, 0x2b2d30);
     for (const e of [-1, 1]) { box(0.045, 0.045, 1.18, e * 0.41, 0.76, 0, 0x2b2d30); box(0.82, 0.045, 0.045, 0, 0.76, e * 0.57, 0x2b2d30); }
     strap(0.2, 0.8, 0.86);
+  } else if (id === 'medic') {
+    box(0.98, 0.1, 1.24, 0, 0, 0, 0x6b573f); box(0.9, 0.72, 1.14, 0, 0.1, 0, 0xe9edf0); box(0.94, 0.05, 1.18, 0, 0.82, 0, 0xb9c4cc);
+    for (const e of [-1, 1]) { box(0.012, 0.32, 0.1, e * 0.456, 0.3, 0.1, 0xc4302b); box(0.012, 0.1, 0.32, e * 0.456, 0.41, 0.1, 0xc4302b); }
+    box(0.1, 0.3, 0.012, 0, 0.31, -0.576, 0xc4302b); box(0.3, 0.1, 0.012, 0, 0.41, -0.576, 0xc4302b); box(0.5, 0.3, 0.05, 0, 0.36, 0.58, 0x3a434a);
+    strap(0.36, 0.87, 0.94); strap(-0.36, 0.87, 0.94);
   } else {
     for (let i = 0; i < 4; i++) {
       box(0.5, 0.36, 0.98, i & 1 ? 0.26 : -0.26, (i >> 1) * 0.37, 0, 0xc7a04b, 0.9 + (i % 3) * 0.07);

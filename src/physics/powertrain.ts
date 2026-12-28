@@ -92,7 +92,7 @@ export class Powertrain {
     this.edl.fill(0);
     this.shaftNm.fill(0);
     this.wasBroken = 0;
-    if (cold) this.coolantC = 84;
+    if (cold || !Number.isFinite(this.coolantC)) this.coolantC = 84;
   }
 
   get rpm(): number { return this.omegaE * RPM; }

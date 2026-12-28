@@ -331,7 +331,7 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
 /** Mud that is not soaked is this much stiffer. */
 const DRY_MUD = 0.15;
 /** How much less a quick wheel sinks into soft ground than a slow one. */
-const HURRY = 0.5;
+export const SOIL_TUNE = { hurry: 0.5 };
 /** Drag of the soil thrown aside at speed, N per (m of sinkage x m/s) squared. */
 const PLOUGH = 500;
 /** Sideways hold of the soil beside a sunken wheel, against its resistance ahead. */
@@ -443,7 +443,7 @@ export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput):
       Math.pow(Math.max(0, pressureKPa / Math.max(1, bekkerModulus * strength)), 1 / soil.n)
     );
     // Soft ground needs time to give way: a quick wheel is gone before it has sunk in.
-    if (soil.deformable) staticSinkage = Math.min(maxSink, staticSinkage * (1 - HURRY * Math.max(0, absGroundVel - 2.5) / (absGroundVel + 4)));
+    if (soil.deformable) staticSinkage = Math.min(maxSink, staticSinkage * (1 - SOIL_TUNE.hurry * Math.max(0, absGroundVel - 2.5) / (absGroundVel + 4)));
     intactStaticSink = staticSinkage;
   }
 

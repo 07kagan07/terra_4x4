@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { RemoteVehicleCollider } from '../physics/vehiclePhysics';
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 import { createVehicleVisual, type RemoteVehicleVisualPose, type VehicleVisualRig } from '../vehicles/vehicleModels';
+import type { WinchAnchor } from '../world/testBenchTerrain';
 import type { GameWorld } from '../world/worldTypes';
 
 /** Vehicle, position [x, y, z], quaternion [x, y, z, w] */
@@ -16,6 +17,9 @@ export class RemoteWreck {
   private readonly to = new THREE.Quaternion();
   private readonly was = new THREE.Vector3();
   private fresh = true;
+  /** Everybody can tie a rope to it, not only its owner */
+  readonly front: WinchAnchor;
+  readonly rear: WinchAnchor;
 
   /** Null for anything that is not a proper wreck: it comes from the network */
   static valid(w: unknown): WreckNetState | null {
@@ -23,7 +27,10 @@ export class RemoteWreck {
       && w.slice(1).every(Number.isFinite) && Math.hypot(w[4], w[5], w[6], w[7]) > 0.5 ? w as WreckNetState : null;
   }
 
-  constructor(private readonly scene: THREE.Scene, peerId: string, readonly vehicle: string) {
+  constructor(private readonly scene: THREE.Scene, peerId: string, readonly vehicle: string, private readonly world: GameWorld) {
+    this.front = { id: `wreck@${peerId}:front`, position: new THREE.Vector3(0, -100, 0), kind: 'post' };
+    this.rear = { id: `wreck@${peerId}:rear`, position: new THREE.Vector3(0, -100, 0), kind: 'post' };
+    world.winchAnchors.push(this.front, this.rear);
     const spec = VEHICLE_SPECS[vehicle as VehicleId], hub = spec.tireRadius - spec.cgHeight;
     this.visual = createVehicleVisual(spec, '#b9a13a', { disableSpotLights: true, isRemote: true });
     scene.add(this.visual.root);
@@ -53,6 +60,8 @@ export class RemoteWreck {
     this.fresh = false;
     p.skipTireDeform = camera.position.distanceToSquared(p.position) > 484;
     this.visual.syncFromRemotePose(p);
+    this.hook('front', this.front.position);
+    this.hook('rear', this.rear.position);
   }
 
   /** Where the rope is tied */
@@ -63,6 +72,8 @@ export class RemoteWreck {
   }
 
   dispose(): void {
+    const l = this.world.winchAnchors;
+    for (const a of [this.front, this.rear]) { const i = l.indexOf(a); if (i >= 0) l.splice(i, 1); }
     this.scene.remove(this.visual.root);
     this.visual.dispose();
   }

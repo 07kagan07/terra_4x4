@@ -459,6 +459,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             wx: room.wx,
             slow: room.slow,
             dmg: room.dmg,
+            hard: room.hard,
             listed: room.listed,
             started: room.started,
             work: workView(room),
@@ -552,11 +553,12 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           if (!room || room.hostId !== client.id) return;
           const wx = sanitizeWeather(msg.wx), slow = SLOWMO_STEPS.includes(msg.slow) ? msg.slow : null;
           const dmg = typeof msg.dmg === 'number' && msg.dmg >= 0 && msg.dmg <= 2 ? msg.dmg : null;
+          if ([0, 1, 2].includes(msg.hard)) room.hard = msg.hard;
           if (!wx && slow === null && dmg === null) return;
           if (dmg !== null) room.dmg = dmg;
           if (wx) room.wx = wx;
           if (slow !== null) room.slow = slow;
-          broadcastRoom(room, { t: 'room_set', wx: room.wx, slow: room.slow, dmg: room.dmg }, client.id);
+          broadcastRoom(room, { t: 'room_set', wx: room.wx, slow: room.slow, dmg: room.dmg, hard: room.hard }, client.id);
           break;
         }
 

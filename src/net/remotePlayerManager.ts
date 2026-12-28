@@ -220,7 +220,10 @@ export class RemotePlayerManager {
   }
 
   setWorld(world: GameWorld): void {
-    if (world !== this.world) this.clearTracks();
+    if (world !== this.world) {
+      this.clearTracks();
+      for (const e of this.peers.values()) { e.wreck?.dispose(); e.wreck = undefined; }
+    }
     this.world = world;
     for (const entry of this.peers.values()) {
       entry.lastGroundX = -9999;
@@ -459,6 +462,9 @@ export class RemotePlayerManager {
     return s?.length ? RemoteWreck.valid(s[s.length - 1].state.wr) : null;
   }
 
+  /** Speed of the stranded truck a player looks after, null if there is none */
+  wreckVelocity(peerId: string): THREE.Vector3 | null { return this.peers.get(peerId)?.wreck?.collider.velocity ?? null; }
+
   getWreckHook(peerId: string, end: HookEnd, out: THREE.Vector3): boolean {
     const w = this.peers.get(peerId)?.wreck;
     if (w) w.hook(end, out);
@@ -518,7 +524,7 @@ export class RemotePlayerManager {
       entry.wreck = undefined;
     }
     if (!w) return;
-    entry.wreck ??= new RemoteWreck(this.scene, entry.profile.id, w[0]);
+    entry.wreck ??= new RemoteWreck(this.scene, entry.profile.id, w[0], this.world);
     entry.wreck.update(dt, w, this.world, camera);
     this.colliders.push(entry.wreck.collider);
   }
