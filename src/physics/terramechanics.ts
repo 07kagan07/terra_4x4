@@ -30,6 +30,10 @@ export interface SoilProfile {
   suctionDrag: number;       // viscous mud drag when deeply sunk
   slipSinkageRate: number;   // how aggressively wheel spin digs deeper (m/s at full slip)
   deformable: boolean;       // leaves persistent ruts
+  packs: number;             // 0..1 share of the sinking work an earlier wheel has already done for the next one
+  packGrip: number;          // traction gained (< 0 lost) on a track that has been driven before
+  wetSoft: number;           // 0..1 bearing strength lost when soaked through
+  caked: number;             // 0..1 grip a tread full of mud loses here
   particleColor: number;
 }
 
@@ -52,6 +56,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 0,
     slipSinkageRate: 0,
     deformable: false,
+    packs: 0,
+    packGrip: 0,
+    wetSoft: 0,
+    caked: 0.24,
     particleColor: 0x64748b
   },
   packed_dirt: {
@@ -72,6 +80,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 0,
     slipSinkageRate: 0.004,
     deformable: false,
+    packs: 0,
+    packGrip: 0,
+    wetSoft: 0.62,
+    caked: 0.14,
     particleColor: 0x8b6b43
   },
   grass: {
@@ -92,6 +104,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 0,
     slipSinkageRate: 0.03,
     deformable: false,
+    packs: 0,
+    packGrip: 0,
+    wetSoft: 0.58,
+    caked: 0.18,
     particleColor: 0x6b5a3a
   },
   forest_soil: {
@@ -112,6 +128,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 0,
     slipSinkageRate: 0.06,
     deformable: true,
+    packs: 0.35,
+    packGrip: 0.04,
+    wetSoft: 0.36,
+    caked: 0.14,
     particleColor: 0x5a4028
   },
   gravel: {
@@ -132,6 +152,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 0,
     slipSinkageRate: 0.015,
     deformable: false,
+    packs: 0,
+    packGrip: 0,
+    wetSoft: 0.2,
+    caked: 0.08,
     particleColor: 0x9c9588
   },
   mud: {
@@ -152,6 +176,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 260,
     slipSinkageRate: 0.095,
     deformable: true,
+    packs: 0.3,
+    packGrip: -0.05,
+    wetSoft: 0,
+    caked: 0.2,
     particleColor: 0x3b2616
   },
   soupy_bog: {
@@ -172,6 +200,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 420,
     slipSinkageRate: 0.19,
     deformable: true,
+    packs: 0.12,
+    packGrip: -0.05,
+    wetSoft: 0,
+    caked: 0.16,
     particleColor: 0x26180d
   },
   sand: {
@@ -192,6 +224,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 35,
     slipSinkageRate: 0.11,
     deformable: true,
+    packs: 0.5,
+    packGrip: 0.1,
+    wetSoft: 0,
+    caked: 0.05,
     particleColor: 0xd9b36c
   },
   snow: {
@@ -212,6 +248,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 55,
     slipSinkageRate: 0.13,
     deformable: true,
+    packs: 0.5,
+    packGrip: 0.16,
+    wetSoft: 0,
+    caked: 0.08,
     particleColor: 0xf1f5f9
   },
   rock: {
@@ -232,6 +272,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 0,
     slipSinkageRate: 0,
     deformable: false,
+    packs: 0,
+    packGrip: 0,
+    wetSoft: 0,
+    caked: 0.24,
     particleColor: 0x7a7f85
   },
   ice: {
@@ -252,6 +296,10 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 0,
     slipSinkageRate: 0,
     deformable: false,
+    packs: 0,
+    packGrip: 0,
+    wetSoft: 0,
+    caked: 0.05,
     particleColor: 0xdcecf6
   },
   water_bed: {
@@ -272,9 +320,22 @@ export const SOIL_PROFILES: Record<SurfaceType, SoilProfile> = {
     suctionDrag: 110,
     slipSinkageRate: 0.04,
     deformable: false,
+    packs: 0,
+    packGrip: 0,
+    wetSoft: 0,
+    caked: 0.1,
     particleColor: 0x7dd3fc
   }
 };
+
+/** Mud that is not soaked is this much stiffer. */
+const DRY_MUD = 0.15;
+/** How much less a quick wheel sinks into soft ground than a slow one. */
+const HURRY = 0.5;
+/** Drag of the soil thrown aside at speed, N per (m of sinkage x m/s) squared. */
+const PLOUGH = 500;
+/** Sideways hold of the soil beside a sunken wheel, against its resistance ahead. */
+const SIDEWALL = 1.1;
 
 export interface TireSoilInput {
   surface: SurfaceType;
@@ -289,6 +350,10 @@ export interface TireSoilInput {
   prevSinkage: number;       // current dynamic rut/sinkage under wheel (m)
   priorRut?: number;         // rut an earlier wheel already left here (m)
   layerM?: number;           // thickness of the loose layer (m); unlimited when missing
+  /** 0 dry .. 1 soaked soil (see world/groundWetness); missing = as the profile describes it */
+  soak?: number;
+  /** 0..1 how full of mud the tread is */
+  caked?: number;
   /** Weather: share of dry traction available (see world/groundWetness), default 1 */
   gripScale?: number;
   dt: number;
@@ -302,6 +367,7 @@ export interface TireSoilOutput {
   slipRatio: number;         // -1..1 signed longitudinal slip
   maxTractionN: number;
   gripEfficiency: number;    // 0..1 indicator for HUD
+  sideWallN?: number;        // part of the sideways hold that comes from the soil beside a sunken wheel
 }
 
 export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput): TireSoilOutput {
@@ -327,6 +393,7 @@ export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput):
     res.slipRatio = 0;
     res.maxTractionN = 0;
     res.gripEfficiency = 0;
+    res.sideWallN = 0;
     return res;
   }
 
@@ -342,8 +409,11 @@ export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput):
 
   // Bekker-Wong static pressure-sinkage: p = (kc/b + kphi) * z^n => z = (p / (kc/b + kphi))^(1/n)
   const bekkerModulus = soil.kc / contactWidth + soil.kphi;
+  const absGroundVel = Math.abs(inp.groundLongVel);
   const isSoupyBog = inp.surface === 'soupy_bog';
   const isMud = inp.surface === 'mud';
+  // The profile of mud is that of a wet hole; drier it is stiffer. Everything else softens when soaked.
+  const strength = isMud ? 1 + DRY_MUD * (1 - (inp.soak ?? 1)) : 1 - soil.wetSoft * (inp.soak ?? 0);
 
   // Crust-collapse mechanics for 'soupy_bog':
   // Below ~65 kPa (8-13 PSI flotation), organic bog crust holds tires around ~12-18 cm.
@@ -370,8 +440,10 @@ export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput):
   } else {
     staticSinkage = Math.min(
       maxSink,
-      Math.pow(Math.max(0, pressureKPa / Math.max(1, bekkerModulus)), 1 / soil.n)
+      Math.pow(Math.max(0, pressureKPa / Math.max(1, bekkerModulus * strength)), 1 / soil.n)
     );
+    // Soft ground needs time to give way: a quick wheel is gone before it has sunk in.
+    if (soil.deformable) staticSinkage = Math.min(maxSink, staticSinkage * (1 - HURRY * Math.max(0, absGroundVel - 2.5) / (absGroundVel + 4)));
     intactStaticSink = staticSinkage;
   }
 
@@ -429,10 +501,15 @@ export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput):
       sinkageM = Math.max(maxAllowedSink, Math.min(sinkageM, inp.prevSinkage + (slowDig > 0 ? slowDig : -0.35) * inp.dt));
     }
   } else {
-    sinkageM = inp.prevSinkage + (staticSinkage - inp.prevSinkage) * Math.min(1, inp.dt * 18);
+    // Firm ground gives way only to a spinning wheel, which tears it up down to the hard layer.
+    const dig = Math.max(0, absSlip - 0.35) * Math.min(2.6, Math.abs(inp.wheelLinVel) * 0.38) * soil.slipSinkageRate * (1 + 2 * soil.wetSoft * (inp.soak ?? 0));
+    sinkageM = dig > 0 && inp.prevSinkage >= staticSinkage ? inp.prevSinkage + dig * inp.dt : inp.prevSinkage + (staticSinkage - inp.prevSinkage) * Math.min(1, inp.dt * 18);
   }
 
-  sinkageM = Math.max(0, Math.min(maxSink, sinkageM));
+  // Rolling out onto firmer ground the wheel climbs the edge; it does not jump up to the new level.
+  const top = inp.prevSinkage > maxSink ? Math.max(maxSink, inp.prevSinkage - inp.dt * (0.3 + absGroundVel * 0.45)) : maxSink;
+  sinkageM = Math.max(0, Math.min(top, sinkageM));
+  if (top > maxSink) sinkageM = top;
 
   // Janosi-Hanamoto shear stress for deformable soil + rigid friction blend
   const phiRad = (soil.frictionAngleDeg * Math.PI) / 180;
@@ -467,6 +544,15 @@ export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput):
 
   maxTractionN *= inp.gripScale ?? 1;
 
+  // Trodden snow and sand carry better, kneaded mud worse. Scaled so that one truck on fresh ground, whose rear wheels
+  // run in the track of the front ones, has the same as ever; whoever follows in the track gains.
+  const trodden = soil.deformable && prior > 0.004 ? Math.min(1, prior / Math.max(0.01, sinkageM)) : 0;
+  maxTractionN *= (1 + soil.packGrip * trodden) / (1 + soil.packGrip * 0.4);
+
+  // A tread full of mud is a slick; in the mud itself a clean one bites and a clogged one slips.
+  const caked = inp.caked ?? 0;
+  maxTractionN *= isMud || isSoupyBog ? 1 + soil.caked * (0.8 - caked) : 1 - soil.caked * Math.min(1, caked * 1.15);
+
   // Mud / soupy bog tread clogging penalty when spinning wildly past 0.55 slip
   if (isSoupyBog && absSlip > 0.55) {
     const clogLoss = 1 - (absSlip - 0.55) * 0.88;
@@ -494,15 +580,22 @@ export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput):
   // Past its peak a sliding tread loses grip on firm ground; loose ground piles up in front of it instead.
   const hard = inp.surface === 'asphalt' || inp.surface === 'rock' || inp.surface === 'packed_dirt';
   const slide = hard ? 1 - 0.17 * Math.max(0, Math.min(1, (Math.hypot(absSlip, latSlipAngle) - 0.22) / 0.6)) : 1;
+  let sideWallN = 0;
   const longForceN = useX * janosi * maxTractionN * slide;
-  const latForceN = useY * janosi * maxTractionN * slide * soil.lateralGripFactor * sidewallFactor;
+  let latForceN = useY * janosi * maxTractionN * slide * soil.lateralGripFactor * sidewallFactor;
 
   // Motion Resistance: tire hysteresis + Bekker compaction + bulldozing + nonlinear mud suction & slurry drag
   const psiHysteresis = 1 + Math.max(-0.08, (32 - psiNorm) * 0.018);
   // Soil an earlier wheel has already compacted costs no work a second time.
   const dragSink = staticSinkage > 1e-4 ? sinkageM * Math.min(1, firstPass / staticSinkage) : sinkageM;
-  const compactionResist = Fz * (soil.rollingResistBase * psiHysteresis + dragSink * soil.bulldozingFactor);
-  const absGroundVel = Math.abs(inp.groundLongVel);
+  // The first wheel does most of the work; the share is balanced so that both axles together pay what they always did.
+  // Standing still there is no track to follow yet, so pulling away costs nothing extra.
+  const track = (1 - soil.packs * Math.pow(trodden, 1.6)) * (1 + (1 / (1 - soil.packs * 0.3) - 1) * Math.min(1, absGroundVel / 1.5));
+  const plough = dragSink * dragSink * absGroundVel * absGroundVel * PLOUGH * (soil.deformable ? 1 : 0);
+  const compactionResist = Fz * (soil.rollingResistBase * psiHysteresis + dragSink * soil.bulldozingFactor * track) + plough;
+  // A sunken wheel that is pushed sideways has to shove the soil beside it out of the way.
+  sideWallN = soil.deformable ? Fz * Math.min(0.42, sinkageM * soil.bulldozingFactor * SIDEWALL) : 0;
+  latForceN -= Math.tanh(inp.groundLatVel / 0.6) * sideWallN;
   let suctionResist = 0;
   if (dragSink > 0.05 && soil.suctionDrag > 0) {
     const velScale = Math.min(2.2, absGroundVel * 0.85 + 0.35);
@@ -529,5 +622,6 @@ export function computeTireSoilForces(inp: TireSoilInput, out?: TireSoilOutput):
   res.slipRatio = slipRatio;
   res.maxTractionN = maxTractionN;
   res.gripEfficiency = gripEfficiency;
+  res.sideWallN = sideWallN;
   return res;
 }

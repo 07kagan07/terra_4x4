@@ -33,6 +33,12 @@ export const WET_GRIP: Record<SurfaceType, number> = {
   ice: 0.75
 };
 
+/** 0 dry .. 1 soaked: the ground under a wheel, out of its own water (`local`, see NearBase.wet) and the rain. */
+export function soaked(surface: SurfaceType, local: number | undefined): number | undefined {
+  if (surface === 'mud') return local === undefined ? undefined : Math.min(1, local + GROUND.wet * 0.7);
+  return GROUND.wet;
+}
+
 /** Grip left where fresh snow covers a firm surface. */
 const SNOW_GRIP = 0.45;
 

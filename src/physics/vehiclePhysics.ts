@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DriveMode, VehicleSpec } from '../vehicles/specs';
 import { AxleStress } from './axleStress';
-import { gripScale } from '../world/groundWetness';
+import { gripScale, soaked } from '../world/groundWetness';
 import { SOIL_PROFILES, computeTireSoilForces, SurfaceType, TireSoilInput, TireSoilOutput } from './terramechanics';
 import { WheelSoilStamp } from './soilDeformationTypes';
 import {
@@ -997,6 +997,8 @@ export class VehiclePhysics {
       inp.prevSinkage = w.sinkage;
       inp.priorRut = w.priorRut;
       inp.layerM = w.layer;
+      inp.soak = soaked(w.surface, this.contacts[i].soilWet);
+      inp.caked = w.mudCoat;
       inp.dt = dt;
       inp.gripScale = gripScale(w.surface, w.contactPoint.y) * (noAir ? 0.62 : this.tyreGrip ? this.tyreGrip(w.surface) : 1);
       const soilOut = computeTireSoilForces(inp, this._soilOut);
@@ -1007,7 +1009,7 @@ export class VehiclePhysics {
       if (stick > 0) {
         const kBrush = 11 * w.normalForce;
         const cBrush = 1.3 * Math.sqrt(kBrush * mTotal * 0.25);
-        const holdLat = soilOut.maxTractionN * SOIL_PROFILES[w.surface].lateralGripFactor;
+        const holdLat = soilOut.maxTractionN * SOIL_PROFILES[w.surface].lateralGripFactor + (soilOut.sideWallN ?? 0);
         w.brushLat = Math.max(-holdLat / kBrush, Math.min(holdLat / kBrush, w.brushLat + vLat * dt));
         const fLat = Math.max(-holdLat, Math.min(holdLat, -kBrush * w.brushLat - cBrush * vLat));
         soilOut.latForceN += (fLat - soilOut.latForceN) * stick;
@@ -1102,11 +1104,10 @@ export class VehiclePhysics {
         if (w.surface === 'soupy_bog') {
           w.mudCoat = Math.min(1.0, w.mudCoat + dt * (0.65 + wheelSpeedMs * 0.45));
         } else if (w.surface === 'mud') {
-          if (w.mudCoat < 0.92) {
-            w.mudCoat = Math.min(0.92, w.mudCoat + dt * (0.35 + wheelSpeedMs * 0.30));
-          } else {
-            w.mudCoat = Math.max(0.92, w.mudCoat - dt * 0.06);
-          }
+          // Mud packs into the tread; a wheel that spins fast throws it out again, stiff clay less willingly than soup.
+          const wet = this.contacts[i].soilWet ?? 1, full = 0.92 - (0.3 + 0.2 * wet) * Math.min(1, Math.max(0, wheelSpeedMs - 4) / 7);
+          if (w.mudCoat < full) w.mudCoat = Math.min(full, w.mudCoat + dt * (0.35 + Math.min(4, wheelSpeedMs) * 0.30));
+          else w.mudCoat = Math.max(full, w.mudCoat - dt * (0.06 + Math.max(0, wheelSpeedMs - 4) * 0.05));
         } else if (w.surface === 'water_bed') {
           if (w.mudCoat > 0.15) {
             w.mudCoat = Math.max(0.15, w.mudCoat - dt * (0.25 + wheelSpeedMs * 0.15));

@@ -588,6 +588,7 @@ export class NearGround {
     const S = this.soft;
     s.soft = (S[z0 + x0] * (1 - fx) + S[z0 + x1] * fx) * (1 - fz) + (S[z1 + x0] * (1 - fx) + S[z1 + x1] * fx) * fz;
     s.disp = disp;
+    s.wet = s.surface === 'mud' ? this.slurry[near] / 0.75 : undefined;
     if (this.layered) s.layer = s.surface === 'snow' || s.surface === 'mud' ? s.soft : undefined;
     return s;
   }

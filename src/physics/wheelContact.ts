@@ -49,6 +49,7 @@ export class WheelContact {
   waterY = -1e9;
   priorRut = 0;
   layer: number | undefined = undefined;
+  soilWet: number | undefined = undefined;
   rutStep = 0;
   rutDepth = 0;
   /** Load-weighted ground normal. */
@@ -133,6 +134,7 @@ export class WheelContact {
         if (k === 6) {
           centerRutDepth = sC.rutDepth;
           this.layer = sC.layer;
+          this.soilWet = sC.wet;
           if (sC.waterDepth > 0) waterY = sC.height + sC.waterDepth;
         }
         const softC = sC.soft ?? 0;
@@ -342,6 +344,7 @@ export class WheelContact {
       this._binSurface[6] = sFlip.surface;
       centerRutDepth = sFlip.rutDepth;
       this.layer = sFlip.layer;
+      this.soilWet = sFlip.wet;
       wheelWaterDepth = sFlip.waterDepth;
       if (sFlip.waterDepth > 0) waterY = sFlip.height + sFlip.waterDepth;
     }
