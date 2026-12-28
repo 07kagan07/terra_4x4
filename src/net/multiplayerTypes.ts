@@ -52,6 +52,8 @@ export interface VehicleNetState {
   cg?: string;
   /** The stranded truck of a rescue job */
   wr?: WreckNetState;
+  /** Helicopter that carries the truck: x, y, z, yaw, pitch, metres of rope, 1 = the truck hangs on it */
+  he?: [number, number, number, number, number, number, number];
   /** Forest course: metres done, seconds, 1 when finished */
   tr?: [number, number, number];
 }
@@ -72,7 +74,7 @@ export interface RoomSummary {
 export interface RoomJob {
   id: string;
   kind: 'haul' | 'rescue';
-  /** Exactly so many people with one load each; 0 = any number */
+  /** So many people with one load each, follows who is there; 0 = any number */
   crew: number;
   by: string;
   /** Loads: all, delivered, and who has one on board */

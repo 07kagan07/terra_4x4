@@ -190,6 +190,32 @@ export class OffroadSoundEngine {
     }
   }
 
+  private rotor: { gain: GainNode; lp: BiquadFilterNode } | null = null;
+  /** Soft beat of a helicopter `metres` away; Infinity = none */
+  setRotor(metres: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.sum || (!this.rotor && metres > 900)) return;
+    if (!this.rotor) {
+      // Four seconds of dull noise, swelling with every blade; quiet highs, so that a long flight does not tire
+      const n = ctx.sampleRate * 4, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0), beat = 13;
+      let a = 0, b = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / ctx.sampleRate, ph = (t * beat) % 1, edge = Math.min(1, i / 2000, (n - i) / 2000);
+        a += ((Math.random() * 2 - 1) - a) * 0.09;
+        b += (a - b) * 0.09;
+        d[i] = (b * 2.4 * (0.35 + 0.65 * Math.exp(-ph * 5)) + 0.3 * Math.exp(-ph * 7) * Math.sin(ph * 26) + 0.02 * Math.sin(t * 2 * Math.PI * 210)) * (0.4 + 0.6 * edge);
+      }
+      const src = ctx.createBufferSource(), lp = ctx.createBiquadFilter(), gain = ctx.createGain();
+      src.buffer = buf; src.loop = true; lp.type = 'lowpass'; lp.frequency.value = 700; gain.gain.value = 0;
+      src.connect(lp); lp.connect(gain); gain.connect(this.sum);
+      src.start();
+      this.rotor = { gain, lp };
+    }
+    const near = metres > 900 ? 0 : 1 / (1 + (metres / 70) ** 1.6);
+    this.rotor.gain.gain.setTargetAtTime(0.42 * near, ctx.currentTime, 0.2);
+    this.rotor.lp.frequency.setTargetAtTime(250 + 700 * near, ctx.currentTime, 0.2);
+  }
+
   setLevels(master: number, engine: number): void {
     this.masterLevel = clamp(master, 0, 1.5);
     this.engineLevel = clamp(engine, 0, 1.5);

@@ -41,6 +41,9 @@ export interface MultiplayerClientEvents {
   /** Lap times of the room; `live` when somebody has just driven one */
   onLaps: (laps: unknown[], live: boolean) => void;
   onSoilReset: (id: string, name: string) => void;
+  /** Somebody who came later wants to know the holes dug so far */
+  onTracksAsk: (id: string, map: string) => void;
+  onTracks: (data: string, last: boolean) => void;
   /** Somebody else (or this player) now decides about the room */
   onHost: (id: string) => void;
   /** Weather and slow motion of the room; `joined` when they come with the welcome */
@@ -315,6 +318,7 @@ export class MultiplayerClient {
       compact.wa = [r3(state.wa[0]), r3(state.wa[1]), r3(state.wa[2])];
     }
     if (state.rd) compact.rd = [r3(state.rd[0]), r3(state.rd[1]), r3(state.rd[2]), r3(state.rd[3])];
+    if (state.he) compact.he = state.he;
     if (state.tr) compact.tr = state.tr;
     if (state.ax) compact.ax = state.ax;
     if (state.up) compact.up = state.up;
@@ -350,6 +354,22 @@ export class MultiplayerClient {
   /** In small packets: the server takes 4 KB at a time. */
   sendLaps(laps: unknown[]): void {
     for (let i = 0; i < laps.length && this.isConnected(); i += 20) this.sendRaw({ t: 'laps', l: laps.slice(i, i + 20) });
+  }
+
+  askTracks(): void { this.sendRaw({ t: 'tracks_ask', map: this.map }); }
+
+  /** Tells the holes a little at a time, so that the game itself never has to wait; stops when `go` says so */
+  tellTracks(to: string, parts: Iterator<string>, go: () => boolean): void {
+    const more = (): void => {
+      if (!this.isConnected() || !go()) return;
+      for (let i = 0; i < 2 && this.ws!.bufferedAmount < 16384; i++) {
+        const r = parts.next();
+        this.sendRaw({ t: 'tracks', to, d: r.done ? '' : r.value, last: r.done === true });
+        if (r.done) return;
+      }
+      window.setTimeout(more, 50);
+    };
+    more();
   }
 
   sendSoilReset(): void {
@@ -598,6 +618,14 @@ export class MultiplayerClient {
       }
       case 'laps': {
         if (Array.isArray(msg.l)) this.events.onLaps(msg.l, msg.live === true);
+        break;
+      }
+      case 'tracks_ask': {
+        this.events.onTracksAsk(String(msg.id), String(msg.map));
+        break;
+      }
+      case 'tracks': {
+        if (typeof msg.d === 'string') this.events.onTracks(msg.d, msg.last === true);
         break;
       }
       case 'soil_reset': {

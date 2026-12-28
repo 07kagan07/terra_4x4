@@ -7,7 +7,9 @@ import {
 } from '../vehicles/vehicleModels';
 import { RemoteVehicleCollider } from '../physics/vehiclePhysics';
 import { WheelSoilStamp } from '../physics/soilDeformationTypes';
+import { BELLY, Helicopter, RING, slingPoints, type HeliPose } from '../vehicles/helicopter';
 import { FarTracks } from './farTracks';
+import { TrackHistory } from './trackHistory';
 import { WinchAnchor } from '../world/testBenchTerrain';
 import { cargoKind, TruckExtras } from '../game/cargo';
 import { hasBit } from '../game/upgrades';
@@ -78,6 +80,7 @@ interface RemotePeerEntry {
   axles: number;
   extras: TruckExtras;
   wreck?: RemoteWreck;
+  heli?: { model: Helicopter; pose: HeliPose; ring: THREE.Vector3; corners: THREE.Vector3[] };
 }
 
 const INTERP_DELAY_MS = 100;
@@ -202,10 +205,22 @@ export class RemotePlayerManager {
   ) {}
 
   /** All tracks were wiped away */
-  clearTracks(): void { this.farTracks.clear(); }
+  clearTracks(): void { this.farTracks.clear(); this.history.clear(); }
+
+  /** All holes dug on this map since one came, for those who come later */
+  readonly history = new TrackHistory();
+
+  /** Holes that were dug before one came */
+  takeTracks(data: string): void {
+    if (!this.world.holdsTracks) return;
+    TrackHistory.unpack(data, this._stamp, (s) => {
+      this.history.put(s.x, s.z, s.prevX, s.prevZ, s.fwdX, s.fwdZ, s.sinkageM, s.tireWidthM, s.mudCoat);
+      this.farTracks.add(s);
+    });
+  }
 
   setWorld(world: GameWorld): void {
-    if (world !== this.world) this.farTracks.clear();
+    if (world !== this.world) this.clearTracks();
     this.world = world;
     for (const entry of this.peers.values()) {
       entry.lastGroundX = -9999;
@@ -390,6 +405,7 @@ export class RemotePlayerManager {
     entry.nameplateMat.dispose();
     this.scene.remove(entry.nameplate);
     entry.wreck?.dispose();
+    entry.heli?.model.dispose();
 
     this.peers.delete(id);
   }
@@ -507,6 +523,26 @@ export class RemotePlayerManager {
     this.colliders.push(entry.wreck.collider);
   }
 
+  /** The helicopter that carries a friend's truck */
+  private updateHeli(entry: RemotePeerEntry, a: VehicleNetState, b: VehicleNetState, alpha: number, dt: number): void {
+    const ok = (h: unknown): h is number[] => Array.isArray(h) && h.length === 7 && h.every(Number.isFinite);
+    const A = ok(a.he) ? a.he : b.he, B = ok(b.he) ? b.he : a.he;
+    if (!ok(A) || !ok(B)) { entry.heli?.model.dispose(); entry.heli = undefined; return; }
+    const h = (entry.heli ??= { model: new Helicopter(this.scene), pose: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, rope: 0 }, ring: new THREE.Vector3(), corners: [0, 1, 2, 3].map(() => new THREE.Vector3()) });
+    const mix = (i: number): number => A[i] + (B[i] - A[i]) * alpha, p = h.pose;
+    p.x = mix(0); p.y = mix(1); p.z = mix(2); p.yaw = A[3] + wrapAnglePi(B[3] - A[3]) * alpha; p.pitch = mix(4); p.rope = mix(5);
+    const on = (alpha < 0.5 ? A : B)[6] === 1, { position, quaternion } = entry.pose;
+    if (on) h.ring.set(0, RING, 0).applyQuaternion(quaternion).add(position);
+    else h.ring.set(p.x, p.y - BELLY - p.rope, p.z);
+    h.model.update(dt, p, h.ring, on ? slingPoints(VEHICLE_SPECS[entry.profile.vehicleId], position, quaternion, h.corners) : null);
+  }
+  /** Nearest helicopter of a friend, for the ear (m) */
+  heliDistance(from: THREE.Vector3): number {
+    let d = Infinity;
+    for (const { heli } of this.peers.values()) if (heli) d = Math.min(d, Math.hypot(heli.pose.x - from.x, heli.pose.y - from.y, heli.pose.z - from.z));
+    return d;
+  }
+
   /** One wheel of a friend into the ground */
   private press(st: WheelSoilStamp): void {
     st.normalLoadN = 5400;
@@ -592,6 +628,7 @@ export class RemotePlayerManager {
       pose.steerAngle = a.st + (b.st - a.st) * alpha;
       pose.tirePsi = a.psi + (b.psi - a.psi) * alpha;
 
+      this.updateHeli(entry, a, b, alpha, dt);
       const flags = alpha < 0.5 ? a.fl : b.fl;
       pose.braking = (flags & FLAG_BRAKE) !== 0;
       pose.inReverse = (flags & FLAG_REVERSE) !== 0;
@@ -683,8 +720,10 @@ export class RemotePlayerManager {
           const da = a.rd?.[w], db = b.rd?.[w];
           if (holds && Number.isFinite(da) && Number.isFinite(db)) {
             const from = entry.hasWheelStamp[w];
-            if (da! < 0 || db! < 0) { entry.hasWheelStamp[w] = false; continue; }
-            const near = holds(wx, wz), depth = Math.min(0.6, da! + (db! - da!) * alpha), moved = from ? Math.hypot(wx - entry.prevWheelX[w], wz - entry.prevWheelZ[w]) : 1;
+            const depth = da! < 0 || db! < 0 ? -1 : Math.min(0.6, da! + (db! - da!) * alpha);
+            this.history.wheel(`${entry.profile.id}/${w}`, wx, wz, fX, fZ, depth, spec.tireWidth, mudCoat);
+            if (depth < 0) { entry.hasWheelStamp[w] = false; continue; }
+            const near = holds(wx, wz), moved = from ? Math.hypot(wx - entry.prevWheelX[w], wz - entry.prevWheelZ[w]) : 1;
             // Standing still counts too while the hole gets deeper
             if (moved < (near ? 0.14 : 0.6) && depth < entry.prevDepth[w] + 0.004) continue;
             const st = this._stamp, on = from && moved < 1.4;

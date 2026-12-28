@@ -12,6 +12,8 @@ const CHAT_COOLDOWN_MS = 400;
 const HORN_COOLDOWN_MS = 600;
 const SOIL_RESET_COOLDOWN_MS = 2000;
 const MAX_BUFFERED_BYTES = 65536;
+const MAX_TRACKS_BUFFERED = 2e6;
+const TRACKS_ASK_COOLDOWN_MS = 4000;
 /** Radio: voice comes as 40 ms packets of 8 kHz u-law (320 bytes). */
 const RADIO_CHANNELS = 16;
 /** Limits for strangers: a game sends well under half of this */
@@ -673,6 +675,26 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           if (now - client.lastHornMs < HORN_COOLDOWN_MS) return;
           client.lastHornMs = now;
           broadcastRoom(room, { t: 'horn', id: client.id }, client.id);
+          break;
+        }
+
+        // Whoever comes later asks for the holes dug so far; the player who has been driving for longest tells them.
+        case 'tracks_ask': {
+          const room = rooms.get(client.roomCode), now = Date.now();
+          if (!room || now - (client.lastTracksAskMs ?? 0) < TRACKS_ASK_COOLDOWN_MS) return;
+          client.lastTracksAskMs = now;
+          const teller = [...room.peers.values()].find((p) => p !== client && p.lastState && p.ws.readyState === 1);
+          client.tracksFrom = teller?.id ?? null;
+          (teller ?? client).ws.send(JSON.stringify(teller ? { t: 'tracks_ask', id: client.id, map: String(msg.map).slice(0, 40) } : { t: 'tracks', d: '', last: true }));
+          break;
+        }
+
+        case 'tracks': {
+          const to = rooms.get(client.roomCode)?.peers.get(String(msg.to));
+          if (!to || to.tracksFrom !== client.id || typeof msg.d !== 'string' || to.ws.readyState !== 1) return;
+          if (msg.last === true) to.tracksFrom = null;
+          if (to.ws.bufferedAmount > MAX_TRACKS_BUFFERED) return;
+          to.ws.send(JSON.stringify({ t: 'tracks', d: msg.d, last: msg.last === true }));
           break;
         }
 

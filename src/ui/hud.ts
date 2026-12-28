@@ -70,6 +70,13 @@ export interface HudCallbacks {
   onMpCopyLink: () => void;
   onMpSendChat: (text: string) => void;
   onMpTeleportToPeer: (peerId: string) => void;
+  mayOpenGarage: () => boolean;
+  /** Where a drive on this map may begin; null = everywhere */
+  startsOf: (map: MapId) => Array<[string, string]> | null;
+  /** Flights from here on the present map; null = the menu sets the truck down at once */
+  flights: () => Array<{ id: string; text: string; can: boolean }> | null;
+  /** Text of the button beside a friend */
+  tripTo: (peerId: string) => string;
   onToggleListed: () => void;
   /** True when the drive may begin; otherwise the player is marked as ready */
   onStartPressed: () => boolean;
@@ -436,13 +443,14 @@ export class OffroadHud {
     });
 
     document.getElementById('btn-open-garage')?.addEventListener('click', () => {
+      if (!this.cb.mayOpenGarage()) return;
       this.openGarage();
       this.cb.onOpenGarage();
     });
 
     const selTp = document.getElementById('select-teleport') as HTMLSelectElement | null;
     selTp?.addEventListener('change', () => {
-      this.cb.onSelectTeleport(selTp.value);
+      if (selTp.value) this.cb.onSelectTeleport(selTp.value);
       selTp.blur();
     });
 
@@ -520,6 +528,7 @@ export class OffroadHud {
     });
     const showMore = (on: boolean): void => {
       calm();
+      if (on) this.syncFlights();
       more?.classList.toggle('hidden', !on);
       btnMore?.setAttribute('aria-expanded', String(on));
     };
@@ -593,8 +602,11 @@ export class OffroadHud {
     document.querySelectorAll<HTMLElement>('#map-mode button').forEach((b) => { b.classList.toggle('active', b.dataset.mode === mode); b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); });
   }
 
+  /** The list of starting points anew: a place was found, or the garage opened in the middle of a drive */
+  refreshStarts(): void { this.renderSpawnOptionsForMap(this.selectedMap); }
+
   private renderSpawnOptionsForMap(mapId: MapId): void {
-    const items = spawnsOf(mapId);
+    const items = this.cb.startsOf(mapId) ?? spawnsOf(mapId);
 
     this.selectedSpawn = items[0][0];
     if (this.elSpawnPickLabel) {
@@ -604,7 +616,7 @@ export class OffroadHud {
 
     this.elSpawnSelect?.replaceChildren(...items.map(([id, label]) => new Option(label, id)));
 
-    this.syncTeleportDropdown(mapId, items, this.selectedSpawn);
+    this.syncTeleportDropdown(mapId, spawnsOf(mapId), this.selectedSpawn);
   }
 
   /** 0..1, null where nothing is used up */
@@ -613,6 +625,16 @@ export class OffroadHud {
     const text = share === null ? '' : `⛽ %${Math.ceil(share * 100)}`;
     if (this.elFuel.textContent !== text) this.elFuel.textContent = text;
     this.elFuel.classList.toggle('low', share !== null && share < 0.12);
+  }
+
+  /** "Şuraya git", or in a region the flights with their prices */
+  private syncFlights(): void {
+    const list = this.cb.flights(), sel = this.elSelectTeleport, name = document.querySelector('.menu-go span');
+    if (name) name.textContent = list ? 'Helikopter' : 'Şuraya git';
+    if (!list || !sel) return;
+    const first = new Option('Nereye uçalım?', '');
+    sel.replaceChildren(first, ...list.map((f) => { const o = new Option(f.text, f.id); o.disabled = !f.can; return o; }));
+    sel.value = '';
   }
 
   syncTeleportDropdown(mapId: MapId, items?: Array<[string, string]>, activeId?: string): void {
@@ -640,6 +662,7 @@ export class OffroadHud {
   }
 
   openGarage(): void {
+    this.refreshStarts();
     document.getElementById('garage-overlay')?.classList.remove('hidden');
     document.getElementById('hud')?.classList.add('hidden');
   }
@@ -925,7 +948,7 @@ export class OffroadHud {
         const tpBtn = document.createElement('button');
         tpBtn.type = 'button';
         tpBtn.className = 'mp-tp-btn';
-        tpBtn.textContent = '📍 Yanına Git';
+        tpBtn.textContent = this.cb.tripTo(tpPeerId);
         tpBtn.addEventListener('click', () => this.cb.onMpTeleportToPeer(tpPeerId));
         row.appendChild(tpBtn);
       }

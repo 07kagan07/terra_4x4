@@ -4,7 +4,9 @@ import type { GpsFriendMarker } from './gpsMiniMap';
 import { MapPainter } from './mapPainter';
 
 export interface MapStop { x: number; z: number; text: string; /** Where to go now, not later */ now: boolean }
-export interface BigMapView { x: number; z: number; heading: number; friends: ReadonlyArray<GpsFriendMarker>; stops: MapStop[]; /** x and z in turn: way to the next goal */ path: number[]; left: number }
+/** A place of a region and the flight there */
+export interface MapTrip { id: string; name: string; x: number; z: number; known: boolean; /** What the button says, or why there is none */ text: string; can: boolean }
+export interface BigMapView { trips: MapTrip[]; x: number; z: number; heading: number; friends: ReadonlyArray<GpsFriendMarker>; stops: MapStop[]; /** x and z in turn: way to the next goal */ path: number[]; left: number }
 
 /** Every road is the same see-through black, so the land shows through; only the way to the goal has a colour */
 export const ROAD = 'rgba(0,0,0,.6)', SEA = '#5e9793';
@@ -31,11 +33,17 @@ export class BigMap {
   private painted = false;
   private readonly fingers = new Map<number, { x: number; y: number }>();
 
-  constructor(private readonly view: () => BigMapView, private readonly toJobs: () => void) {
+  /** Place that was clicked */
+  private picked: string | null = null;
+  private readonly trip = document.createElement('div');
+
+  constructor(private readonly view: () => BigMapView, private readonly toJobs: () => void, private readonly fly: (id: string) => void) {
     this.root.className = 'big-map hidden';
     this.root.innerHTML = `<div class="bm-head"><b></b><span></span><button type="button" class="dt-btn" data-do="jobs">İşler</button><button type="button" class="hud-icon-btn" data-do="close" aria-label="Haritayı kapat">✕</button></div>
       <canvas></canvas><div class="bm-tools"><button type="button" class="dt-btn" data-do="in" aria-label="Yaklaş">+</button><button type="button" class="dt-btn" data-do="out" aria-label="Uzaklaş">−</button><button type="button" class="dt-btn" data-do="me">Beni göster</button><button type="button" class="dt-btn" data-do="all">Tüm harita</button></div>`;
     document.getElementById('app')!.appendChild(this.root);
+    this.trip.className = 'bm-trip hidden';
+    this.root.append(this.trip);
     this.canvas = this.root.querySelector('canvas')!;
     this.head = this.root.querySelector('b')!;
     this.note = this.root.querySelector('span')!;
@@ -49,6 +57,7 @@ export class BigMap {
         case 'out': this.zoom(1 / 1.5); break;
         case 'me': { const v = this.view(); this.cx = v.x; this.cz = v.z; this.k = Math.max(this.k, 0.35); this.follow = true; break; }
         case 'all': this.fitAll(); break;
+        case 'fly': { const id = this.picked; this.toggle(false); if (id) this.fly(id); return; }
         default: return;
       }
       this.draw();
@@ -68,6 +77,10 @@ export class BigMap {
       this.draw();
     });
     for (const t of ['pointerup', 'pointercancel'] as const) c.addEventListener(t, (e) => this.fingers.delete(e.pointerId));
+    // A click, not a drag, chooses a place
+    let downX = 0, downY = 0;
+    c.addEventListener('pointerdown', (e) => { downX = e.offsetX; downY = e.offsetY; });
+    c.addEventListener('pointerup', (e) => { if (Math.hypot(e.offsetX - downX, e.offsetY - downY) < 7) { this.pick(e.offsetX, e.offsetY); this.draw(); } });
   }
 
   /** The picture of the land, also for the small map */
@@ -112,6 +125,7 @@ export class BigMap {
     if (on === this.open) return;
     this.open = on;
     this.fingers.clear();
+    this.picked = null;
     this.root.classList.toggle('hidden', !on);
     if (!on) return;
     const v = this.view(), goal = v.stops.find((s) => s.now);
@@ -119,6 +133,26 @@ export class BigMap {
     if (goal) this.fit([v.x, v.z, goal.x, goal.z, ...v.path]);
     else this.fitAll();
     this.draw();
+  }
+
+  private pick(px: number, py: number): void {
+    let best = 34;
+    this.picked = null;
+    for (const t of this.view().trips) {
+      const d = Math.hypot((t.x - this.cx) * this.k + this.canvas.clientWidth / 2 - px, (t.z - this.cz) * this.k + this.canvas.clientHeight / 2 - py);
+      if (d < best) { best = d; this.picked = t.id; }
+    }
+  }
+  private showTrip(t: MapTrip | undefined): void {
+    this.trip.classList.toggle('hidden', !t);
+    const key = t ? `${t.id}|${t.text}|${t.can}` : '';
+    if (!t || this.trip.dataset.key === key) return;
+    this.trip.dataset.key = key;
+    const name = document.createElement('b'), what = document.createElement(t.can ? 'button' : 'span');
+    name.textContent = t.name;
+    what.textContent = t.text;
+    if (what instanceof HTMLButtonElement) { what.type = 'button'; what.className = 'dt-btn active'; what.dataset.do = 'fly'; }
+    this.trip.replaceChildren(name, what);
   }
 
   /** A bridge was built or a road cleared */
@@ -242,7 +276,10 @@ export class BigMap {
     const dot = (x: number, y: number, rad: number, colour: string, edge = '#0b1118', w = 2): void => { g.beginPath(); g.arc(x, y, rad, 0, 7); g.fillStyle = colour; g.fill(); g.strokeStyle = edge; g.lineWidth = w; g.stroke(); };
     const inside = (x: number, y: number): boolean => x > -10 && y > -10 && x < W + 10 && y < H + 10;
     const mx = X(v.x), my = Y(v.z);
-    for (const p of nav.checkpoints) dot(X(p.x), Y(p.z), 4, '#e2e8f0');
+    const unknown = new Set(v.trips.filter((t) => !t.known).map((t) => t.id)), picked = v.trips.find((t) => t.id === this.picked);
+    this.showTrip(picked);
+    for (const p of nav.checkpoints) dot(X(p.x), Y(p.z), v.trips.some((t) => t.id === p.id && t.known) ? 6 : 4, unknown.has(p.id) ? '#77828c' : '#e2e8f0');
+    if (picked) { g.beginPath(); g.arc(X(picked.x), Y(picked.z), 13, 0, 7); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(); }
     taken.push([mx - 14, my - 14, 28, 28]);
     for (const s of v.stops) taken.push([X(s.x) - 11, Y(s.z) - 11, 22, 22]);
     for (const s of [...v.stops].sort((a, b) => Number(b.now) - Number(a.now))) {
@@ -266,7 +303,7 @@ export class BigMap {
     for (const p of nav.checkpoints) {
       const x = X(p.x), y = Y(p.z);
       if (!inside(x, y) || v.stops.some((s) => Math.hypot(s.x - p.x, s.z - p.z) < 5)) continue;
-      label(x, y, k > 0.2 && p.altM ? `${p.nameTr} • ${p.altM} m` : p.nameTr, 12, 'rgba(11,17,24,.78)', '#fff', false, 8);
+      label(x, y, k > 0.2 && p.altM ? `${p.nameTr} • ${p.altM} m` : p.nameTr, 12, 'rgba(11,17,24,.78)', unknown.has(p.id) ? '#a9b4bd' : '#fff', false, 8);
     }
 
     // Scale
@@ -278,6 +315,6 @@ export class BigMap {
 
     const goal = v.stops.find((s) => s.now);
     this.head.textContent = goal ? `${goal.text}: ${farText(v.left)}` : 'Harita';
-    this.note.textContent = goal ? 'Turuncu çizgiyi izle' : 'Hedef için bir iş al';
+    this.note.textContent = goal ? 'Turuncu çizgiyi izle' : v.trips.length ? 'Uçmak için keşfettiğin bir yere tıkla' : 'Hedef için bir iş al';
   }
 }
