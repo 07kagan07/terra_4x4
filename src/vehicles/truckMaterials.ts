@@ -67,8 +67,11 @@ const ENV_MAPS = /* glsl */ `
  */
 const DIRT_GLSL = /* glsl */ `
 vec2 truckUv(vec3 p) { return vec2(p.z + 0.37 * p.x, p.y + 0.91 * p.x); }
+// Sides and ends of the body without stretching; the flakes on bonnet and roof need the other one
+vec2 dirtUv(vec3 p) { return vec2(p.z + p.x, p.y + 0.35 * p.x); }
+float dirtSpot(vec3 p) { return uMud > 0.08 ? dot(texture2D(uNoise, dirtUv(p) * 7.3).rg, vec2(0.6, 0.4)) : 0.5; }
 float truckDirt(vec3 p, float hold, float spot) {
-  float n = texture2D(uNoise, truckUv(p) * 1.3).r;
+  float n = texture2D(uNoise, dirtUv(p) * 1.3).r;
   float h = p.y - uSill;
   float wheel = min(abs(p.z - uWheels.x), abs(p.z - uWheels.y));
   float reach = 0.10 + uMud * (0.42 + 0.34 * exp(-wheel * wheel * 2.2));
@@ -214,7 +217,7 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, u: TruckUniforms & Recor
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= 0.45 + 1.6 * vColor.rgb;')
         .replace(
           '#include <roughnessmap_fragment>',
-          `float spot = dot(texture2D(uNoise, truckUv(vObj) * 7.3).rg, vec2(0.6, 0.4));
+          `float spot = dirtSpot(vObj);
            gDirt = vPrm.z > 0.01 ? truckDirt(vObj, vPrm.z, spot) : 0.0;
            diffuseColor.rgb = mix(diffuseColor.rgb, dirtTone(gDirt, spot), gDirt);
            float roughnessFactor = mix(roughness * vPrm.x, 0.95, gDirt);`
@@ -225,16 +228,16 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, u: TruckUniforms & Recor
       f = f
         .replace(
           '#include <roughnessmap_fragment>',
-          `vec4 flake = texture2D(uNoise, truckUv(vObj) * 7.3);
-           gDirt = truckDirt(vObj, 1.0, flake.r * 0.6 + flake.g * 0.4);
-           diffuseColor.rgb = mix(diffuseColor.rgb, dirtTone(gDirt, flake.r), gDirt);
+          `float spot = dirtSpot(vObj);
+           gDirt = truckDirt(vObj, 1.0, spot);
+           diffuseColor.rgb = mix(diffuseColor.rgb, dirtTone(gDirt, spot), gDirt);
            float roughnessFactor = mix(roughness, 0.95, gDirt);`
         )
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * (1.0 - gDirt);')
         // Metallic flake: tiny facets tilt the base-coat normal, fading out before they alias. Clearcoat stays smooth.
         .replace(
           '#include <normal_fragment_maps>',
-          `vec2 facet = flake.ba - 0.5;
+          `vec2 facet = texture2D(uNoise, truckUv(vObj) * 7.3).ba - 0.5;
            normal = normalize(normal + vec3(facet, 0.0) * (0.11 * (1.0 - gDirt)));`
         )
         .replace(

@@ -52,7 +52,8 @@ async function loadArray(urls: string[], srgb: boolean): Promise<THREE.DataArray
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
-  tex.anisotropy = 4;
+  // Costs a millisecond per step on integrated graphics; the relief does without the second one.
+  tex.anisotropy = srgb ? 4 : 2;
   tex.needsUpdate = true;
   return tex;
 }
