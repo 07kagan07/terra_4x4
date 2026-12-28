@@ -45,6 +45,8 @@ const speed = (v: number): string => (v < 0.75 ? `Yavaş (${v.toFixed(1)}×)` : 
 /** Controls and cockpit preferences. Changes apply at once and are stored in the browser. */
 export class SettingsPanel {
   open = false;
+  /** The host's choice has to reach the room. */
+  onDamage: (() => void) | null = null;
 
   private readonly root = document.createElement('div');
   private readonly sliders: Array<{ spec: SliderSpec; input: HTMLInputElement; out: HTMLElement; pad: boolean }> = [];
@@ -101,6 +103,7 @@ export class SettingsPanel {
     this.addSlider('cab', { key: 'head', label: 'Baş hareketi', min: 0, max: 1, step: 0.05, text: (v) => (v === 0 ? 'Kapalı' : pct(v)), get: () => st.headMotion, set: (v) => { st.headMotion = v; } });
     this.addSlider('cab', { key: 'fov', label: 'Kokpit görüş açısı', min: 42, max: 78, step: 1, text: (v) => `${Math.round(v)}°`, get: () => st.cockpitFov, set: (v) => { st.cockpitFov = v; } });
     this.addSlider('car', { key: 'axle', label: 'Aks kırılması', min: 0, max: 2, step: 0.25, text: (v) => (v === 0 ? 'Kapalı' : v < 1 ? 'Seyrek' : v === 1 ? 'Gerçekçi' : 'Sık'), get: () => st.axleWear, set: (v) => { st.axleWear = v; } });
+    this.addSlider('car', { key: 'dmg', label: 'Yakıt ve hasar', min: 0, max: 2, step: 0.25, text: (v) => (v === 0 ? 'Kapalı' : v < 1 ? 'Hafif' : v === 1 ? 'Gerçekçi' : 'Hassas'), get: () => st.damage, set: (v) => { st.damage = v; this.onDamage?.(); } });
     this.addSlider('keys', { key: 'ksteer', label: 'Direksiyon hızı', min: 0.4, max: 2, step: 0.1, text: speed, get: () => st.keySteer, set: (v) => { st.keySteer = v; } });
     this.addSlider('keys', { key: 'kpedal', label: 'Pedal hızı', min: 0.4, max: 2, step: 0.1, text: speed, get: () => st.keyPedal, set: (v) => { st.keyPedal = v; } });
     const tune = (key: 'steerDead' | 'steerCurve' | 'pedalDead' | 'pedalCurve' | 'rumble', label: string, min: number, max: number, step: number, text: (v: number) => string): void =>

@@ -10,11 +10,18 @@ import {
 import { KonyaaltiFeslikanWorld, KonyaaltiMapJson } from './world/konyaaltiMapWorld';
 import type { CityJson } from './world/cityPlan';
 import { COURSES } from './world/courses';
+import { Career } from './game/career';
+import { CareWatch } from './game/care';
+import { TruckExtras } from './game/cargo';
+import { TANK_L, TruckCondition } from './game/condition';
+import { Jobs } from './game/jobs';
+import { packUpgrades, tuned, tyreGrip } from './game/upgrades';
+import { lira, WorkPanel } from './ui/workPanel';
 import { TrailRun } from './ui/trailRun';
 import { viewTarget } from './render/foliage';
 import type { GameWorld, MapId } from './world/worldTypes';
 import { GpsFriendMarker, GpsMiniMap } from './ui/gpsMiniMap';
-import { VEHICLE_SPECS, VehicleId, DriveMode } from './vehicles/specs';
+import { VEHICLE_SPECS, VehicleId, VehicleSpec, DriveMode } from './vehicles/specs';
 import { ExternalWinchConstraint, VehiclePhysics } from './physics/vehiclePhysics';
 import { createVehicleVisual, VehicleVisualRig } from './vehicles/vehicleModels';
 import { CableRenderRequest, WinchCableVisualManager } from './vehicles/winchCableVisual';
@@ -241,7 +248,21 @@ class OffroadProvingGroundApp {
   private readonly _netLocalHub = new THREE.Vector3();
   private readonly _combinedAnchors: WinchAnchor[] = [];
   private readonly _truckState = { x: 0, z: 0, heading: 0, speed: 0, rearLock: false };
-  private readonly axleWatch = new AxleWatch(document.getElementById('hud')!, {
+  private readonly career = new Career();
+  private readonly condition = new TruckCondition();
+  private extras!: TruckExtras;
+  private jobs!: Jobs;
+  private workPanel!: WorkPanel;
+  /** The host's choice counts for everybody in the room. */
+  private roomDamage: number | null = null;
+  private readonly friend: { d: number; name: string } = { d: Infinity, name: '' };
+  private readonly nearestFriend = (): { d: number; name: string } | null => (this.friend.d < Infinity ? this.friend : null);
+  private readonly care = new CareWatch(document.getElementById('status-stack')!, this.condition, this.career, {
+    alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
+    sound: (k) => this.audio.playAxle(k === 'bang' ? 'snap' : 'repair', 0),
+    friend: this.nearestFriend
+  });
+  private readonly axleWatch = new AxleWatch(document.getElementById('status-stack')!, {
     alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
     sound: (k, d) => this.audio.playAxle(k, d)
   });
@@ -301,6 +322,23 @@ class OffroadProvingGroundApp {
     this.gpsMiniMap = new GpsMiniMap(document.getElementById('gps-canvas') as HTMLCanvasElement | null);
     this.particles = new TerrainParticleSystem();
     this.scene.add(this.particles.points);
+    this.jobs = new Jobs(this.scene, document.getElementById('status-stack')!, this.career, {
+      alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
+      sound: (k) => (k === 'paid' ? this.audio.playAxle('repair', 0) : this.audio.playMechanicalClunk(k === 'drop' ? 120 : 160)),
+      friend: this.nearestFriend,
+      changed: () => { this.syncExtras(); this.workPanel?.refresh(); }
+    });
+    this.workPanel = new WorkPanel({
+      jobs: this.jobs, career: this.career, vehicle: () => this.activeVehicleId,
+      take: (id) => this.jobs.take(id, this.physics),
+      cancel: () => this.jobs.cancel(this.physics),
+      part: (id, buy) => {
+        if (buy ? !this.career.buy(this.activeVehicleId, id) : (this.career.sell(this.activeVehicleId, id), false)) return;
+        this.refit();
+        this.audio.playAxle('repair', 0);
+      }
+    });
+    document.getElementById('btn-work')?.addEventListener('click', (e) => { (e.currentTarget as HTMLElement).blur(); this.workPanel.toggle(); });
 
     this.audio = new OffroadSoundEngine();
     this.winchVisuals = new WinchCableVisualManager(this.scene, this.world);
@@ -453,7 +491,8 @@ class OffroadProvingGroundApp {
         this.syncRoomControl();
         this.shareRoomSettings();
       },
-      onRoomSettings: (wx, slow, joined) => {
+      onRoomSettings: (wx, slow, joined, damage) => {
+        this.roomDamage = damage;
         this.syncRoomControl();
         if (this.mp.isHost()) {
           this.shareRoomSettings();
@@ -481,7 +520,7 @@ class OffroadProvingGroundApp {
 
     // Initialize default vehicle (Ford Ranger Wildtrak V6) on calibration pad for garage showcase
     const spec = VEHICLE_SPECS[this.activeVehicleId];
-    this.physics = new VehiclePhysics(spec);
+    this.physics = new VehiclePhysics(this.fitted(this.activeVehicleId));
     this.physics.tirePsi = 22;
     this.physics.setDriveMode(spec.defaultMode);
     this.visual = createVehicleVisual(spec);
@@ -712,6 +751,9 @@ class OffroadProvingGroundApp {
       onToggleSettings: () => {
         if (!this.garageOpen) this.settingsPanel.toggle();
       },
+      onToggleWork: () => {
+        if (!this.garageOpen && !this.settingsPanel.open) this.workPanel.toggle();
+      },
       onPsiStep: (d) => {
         if (this.isUiModalOpen()) return;
         this.hud.stepPsi(d);
@@ -734,6 +776,10 @@ class OffroadProvingGroundApp {
     });
 
     this.settingsPanel = new SettingsPanel(this.input);
+    this.settingsPanel.onDamage = () => {
+      window.clearTimeout(this.shareTimer);
+      this.shareTimer = window.setTimeout(() => this.shareRoomSettings(), 300);
+    };
     this.radio = new Radio(this.mp, {
       onChange: () => this.radioPanel?.refresh(),
       onNotice: (text, kind) => this.hud.showAlert(text, kind, 5000),
@@ -772,6 +818,41 @@ class OffroadProvingGroundApp {
     });
   }
 
+  /** The current truck with the parts its owner has bought; also hands them to fuel and tyres. */
+  private fitted(vid: VehicleId): VehicleSpec {
+    const own = this.career.has(vid), c = this.condition, share = c.fuel / c.tank;
+    c.tank = TANK_L * (own.has('tank') ? 1.5 : 1);
+    c.fuel = share * c.tank;
+    c.skid = own.has('skid');
+    return tuned(VEHICLE_SPECS[vid], own);
+  }
+
+  /** After buying or selling a part: same place, same switches, other truck underneath. */
+  private refit(): void {
+    const p = this.physics, { tirePsi: psi, driveMode: mode, manualTrans: manual } = p, wear = p.axles.wear.slice(), broken = p.axles.broken, x = p.position.x, z = p.position.z;
+    this._fwd.set(0, 0, 1).applyQuaternion(p.quaternion);
+    const heading = Math.atan2(this._fwd.x, this._fwd.z);
+    p.initFromSpec(this.fitted(this.activeVehicleId));
+    p.tirePsi = psi;
+    p.manualTrans = manual;
+    p.setDriveMode(mode);
+    p.axles.wear.set(wear);
+    p.axles.broken = broken;
+    p.resetAt(x, z, heading, this.world);
+    this.jobs.reseat(p, this.activeVehicleId);
+    this.syncInterpToCurrent();
+    this.syncExtras();
+    this.hud.syncDrivetrainButtons(p);
+  }
+
+  private syncExtras(): void {
+    if (!this.extras || !this.physics) return;
+    const own = this.career.has(this.activeVehicleId);
+    this.extras.set(this.jobs.cargoOnBoard?.id ?? null, own.has('snorkel'));
+    this.physics.tyreGrip = own.has('mudTires') ? (s) => tyreGrip(own, s) : null;
+    for (const s of this.visual.spotLights) s.distance = own.has('lamps') ? 190 : 95;
+  }
+
   /** The truck fills a quarter of the screen: drawn first, it saves shading the ground behind it. */
   private addVehicleToScene(): void {
     this.visual.root.traverse((o) => {
@@ -779,6 +860,8 @@ class OffroadProvingGroundApp {
       if (m.isMesh && m.renderOrder === 0 && !(m.material as THREE.Material).transparent) m.renderOrder = -8;
     });
     this.scene.add(this.visual.root);
+    this.extras = new TruckExtras(this.visual.bodyGroup, this.activeVehicleId);
+    this.syncExtras();
   }
 
   /** Compiles everything in the scene on the driver's threads while the page stays responsive. */
@@ -798,7 +881,7 @@ class OffroadProvingGroundApp {
 
   private isUiModalOpen(): boolean {
     if (this.garageOpen) return true;
-    if (this.settingsPanel?.open) return true;
+    if (this.settingsPanel?.open || this.workPanel.open) return true;
     const helpModal = document.getElementById('help-modal');
     return Boolean(helpModal && !helpModal.classList.contains('hidden'));
   }
@@ -830,6 +913,7 @@ class OffroadProvingGroundApp {
       this.remotePlayers.setWorld(this.world);
       this.winchVisuals.setWorld(this.world);
       this.gpsMiniMap.setNavData(null);
+      this.jobs.setWorld(this.world, null, this.physics);
       this.hud.syncTeleportDropdown('proving_ground', undefined, 'rocks');
       return true;
     }
@@ -849,6 +933,11 @@ class OffroadProvingGroundApp {
         if (old) { this.scene.remove(old.group); old.dispose(); }
         this.trailRun?.dispose();
         this.trailRun = new TrailRun(trail, (m, l, ms) => this.hud.showAlert(m, l, ms));
+        this.trailRun.onFinish = (time, record) => {
+          const prize = Math.round((trail.length / 1000) * (record ? 160 : 100)) * 1;
+          this.career.earn(prize);
+          window.setTimeout(() => this.hud.showAlert(`💰 Tur ödülü: +${lira(prize)}`, 'success', 4000), 4500);
+        };
       }
       if (!trailMap && !this.konyaaltiDataCache) {
         const res = await fetch('/maps/konyaalti_feslikan.json');
@@ -876,6 +965,7 @@ class OffroadProvingGroundApp {
       }
       this.remotePlayers.setWorld(this.world);
       this.winchVisuals.setWorld(this.world);
+      this.jobs.setWorld(this.world, course ? this.trailRun!.trail : null, this.physics);
       await this.warmUpShaders();
       this.gpsMiniMap.setNavData(next.getMapNavData());
       this.hud.syncTeleportDropdown(mapId, undefined, Object.keys(next.spawns)[0]);
@@ -1002,7 +1092,8 @@ class OffroadProvingGroundApp {
       (this.visual as DisposableVisualRig).dispose?.();
       this.scene.remove(this.visual.root);
       this.activeVehicleId = vid;
-      this.physics.initFromSpec(spec);
+      this.physics.initFromSpec(this.fitted(vid));
+      this.jobs.reseat(this.physics, vid);
       this.physics.tirePsi = currentPsi;
       this.physics.setDriveMode(spec.defaultMode);
       this.visual = createVehicleVisual(spec, colorHex);
@@ -1032,7 +1123,8 @@ class OffroadProvingGroundApp {
       (this.visual as DisposableVisualRig).dispose?.();
       this.scene.remove(this.visual.root);
       this.activeVehicleId = vid;
-      this.physics.initFromSpec(spec);
+      this.physics.initFromSpec(this.fitted(vid));
+      this.jobs.reseat(this.physics, vid);
       this.visual = createVehicleVisual(spec, colorHex);
       this.addVehicleToScene();
     } else {
@@ -1058,6 +1150,8 @@ class OffroadProvingGroundApp {
     this.world.updateStreaming?.(new THREE.Vector3(sp.x, 20, sp.z), true);
     this.physics.resetAt(sp.x, sp.z, sp.headingRad, this.world);
     this.physics.axles.repair(); // starting points are repair stations
+    this.condition.repair();
+    this.jobs.moved(this.physics, this.garageOpen);
     this.physics.setDriveMode(this.getDefaultDriveModeForSpawn(sp.id));
     this.syncInterpToCurrent();
     const gY = this.world.sampleGround(sp.x, sp.z).height;
@@ -1860,7 +1954,7 @@ class OffroadProvingGroundApp {
   private shareRoomSettings(): void {
     window.clearTimeout(this.shareTimer);
     if (!this.mp.isConnected() || !this.mp.isHost()) return;
-    this.mp.sendRoomSettings(this.env.weather.getState(), SLOWMO_STEPS[this.slowMoIdx]);
+    this.mp.sendRoomSettings(this.env.weather.getState(), SLOWMO_STEPS[this.slowMoIdx], this.input.settings.damage);
     this.shareTimer = window.setTimeout(() => this.shareRoomSettings(), 8000);
   }
 
@@ -2144,6 +2238,16 @@ class OffroadProvingGroundApp {
     at.speed = this.physics.velocity.length();
     at.rearLock = this.physics.rearDiffLock;
     this.axleWatch.update(simDt, this.physics.axles, at, this.world.spawns, !this.garageOpen);
+    const f = this.friend;
+    f.d = Infinity;
+    if (this.mp.isConnected()) for (const q of this.remotePlayers.getPeerSummaries(this.interpPos)) {
+      const at2 = this.remotePlayers.getPeerPosition(q.id), d = at2 ? Math.hypot(at2.x - at.x, at2.z - at.z) : Infinity;
+      if (d < f.d) { f.d = d; f.name = q.name; }
+    }
+    this.condition.level = !this.mp.mayControlRoom() && this.roomDamage !== null ? this.roomDamage : this.input.settings.damage;
+    this.condition.update(this.garageOpen ? 0 : simDt, this.physics, this.garageOpen ? 0 : this.physics.impactSpeed);
+    this.care.update(simDt, this.physics, at.heading, this.world.spawns, !this.garageOpen);
+    if (!this.garageOpen) this.jobs.update(simDt, this.physics, this.activeVehicleId, this.physics.impactSpeed, at.heading);
     this.impactFelt = Math.max(this.impactFelt * Math.exp(-rawDt * 14), this.physics.impactSpeed);
     this.physics.impactSpeed = 0;
     this.input.pads.rumble(this.physics, this.impactFelt, !modalOpen);
@@ -2229,6 +2333,8 @@ class OffroadProvingGroundApp {
       }
       ns.fl = flags;
       ns.ax = this.physics.axles.broken;
+      ns.up = packUpgrades(this.career.has(this.activeVehicleId));
+      ns.cg = this.jobs.cargoOnBoard?.id;
       if (COURSES[this.activeMapId] && this.trailRun) ns.tr = this.trailRun.report();
       else delete ns.tr;
       this.mp.sendState(ns);
@@ -2306,6 +2412,7 @@ class OffroadProvingGroundApp {
       if (this.hudTimer >= 0.08) {
         this.hudTimer = 0;
         this.hud.update(this.physics, ctrl.handbrake, this.lightsOn);
+        this.hud.setFuel(this.condition.level > 0 ? this.condition.fuel / this.condition.tank : null);
         this.syncWinchStripHud();
       }
       if (COURSES[this.activeMapId]) this.trailRun?.update(simDt, this.interpPos.x, this.interpPos.z, this.activeVehicleId, () => (this.mp.isConnected() ? this.remotePlayers.getTrailRivals() : []));
@@ -2322,6 +2429,8 @@ class OffroadProvingGroundApp {
               this._gpsFriends.push({ x: pos.x, z: pos.z, color: pr.color, name: pr.name });
             }
           }
+          const goal = this.jobs.target;
+          if (goal) this._gpsFriends.push({ x: goal.x, z: goal.z, color: '#ffb02e', name: 'Hedef' });
           this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
           const heading = Math.atan2(this._fwd.x, this._fwd.z);
           const stats = this.gpsMiniMap.update(

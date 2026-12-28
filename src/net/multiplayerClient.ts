@@ -38,7 +38,7 @@ export interface MultiplayerClientEvents {
   /** Somebody else (or this player) now decides about the room */
   onHost: (id: string) => void;
   /** Weather and slow motion of the room; `joined` when they come with the welcome */
-  onRoomSettings: (wx: Partial<WeatherState> | null, slow: number, joined: boolean) => void;
+  onRoomSettings: (wx: Partial<WeatherState> | null, slow: number, joined: boolean, damage: number | null) => void;
   onWinchLinkSet: (link: RoomWinchLink) => void;
   onWinchLinkUpdate: (linkId: string, mode: WinchMode, restLength: number) => void;
   onWinchLinkRemove: (linkId: string, byName?: string) => void;
@@ -122,8 +122,8 @@ export class MultiplayerClient {
     return !this.isConnected() || this.isHost();
   }
 
-  sendRoomSettings(wx: WeatherState, slow: number): void {
-    if (this.isHost()) this.sendRaw({ t: 'room_set', wx, slow });
+  sendRoomSettings(wx: WeatherState, slow: number, dmg: number): void {
+    if (this.isHost()) this.sendRaw({ t: 'room_set', wx, slow, dmg });
   }
 
   connectAndJoin(
@@ -263,6 +263,8 @@ export class MultiplayerClient {
     }
     if (state.tr) compact.tr = state.tr;
     if (state.ax) compact.ax = state.ax;
+    if (state.up) compact.up = state.up;
+    if (state.cg) compact.cg = state.cg;
     this.sendRaw({ t: 'state', s: compact });
   }
 
@@ -416,7 +418,7 @@ export class MultiplayerClient {
         this.hostId = typeof msg.host === 'string' ? msg.host : null;
         this.setStatus('connected', room);
         this.events.onWelcome(this.localId, this.localSlot, room, peers, winchLinks);
-        this.events.onRoomSettings(msg.wx && typeof msg.wx === 'object' ? (msg.wx as Partial<WeatherState>) : null, Number(msg.slow) || 1, true);
+        this.events.onRoomSettings(msg.wx && typeof msg.wx === 'object' ? (msg.wx as Partial<WeatherState>) : null, Number(msg.slow) || 1, true, typeof msg.dmg === 'number' ? msg.dmg : null);
         this.takeRoomMap(msg.map);
         this.sendRaw({ t: 'ping', ct: performance.now() });
         break;
@@ -431,7 +433,7 @@ export class MultiplayerClient {
         break;
       }
       case 'room_set': {
-        this.events.onRoomSettings(msg.wx && typeof msg.wx === 'object' ? (msg.wx as Partial<WeatherState>) : null, Number(msg.slow) || 1, false);
+        this.events.onRoomSettings(msg.wx && typeof msg.wx === 'object' ? (msg.wx as Partial<WeatherState>) : null, Number(msg.slow) || 1, false, typeof msg.dmg === 'number' ? msg.dmg : null);
         break;
       }
       case 'peer_join': {

@@ -2016,3 +2016,61 @@ input[type="text"]:focus {
   .sf-room { grid-column: 1 / -1; }
   .start-actions .btn-primary { padding: 12px 8px; font-size: 14px; }
 }
+
+/* Job, condition and half shafts share one column under the alerts */
+.status-stack {
+  position: absolute;
+  top: max(94px, calc(env(safe-area-inset-top) + 84px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}
+.status-stack .axle-chip { position: relative; top: auto; left: auto; transform: none; }
+.job-chip {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  max-width: 92vw;
+  padding: 6px 13px 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 176, 46, 0.5);
+  background: rgba(15, 23, 42, 0.78);
+  color: #ffe3b0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.job-chip span { font-variant-numeric: tabular-nums; }
+.job-chip i { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: #ffb02e; }
+.hud[data-level='off'] .status-stack { display: none; }
+#val-fuel.low { color: #f87171; font-weight: 700; }
+
+.work-card { width: min(720px, 100%); display: flex; flex-direction: column; overflow: hidden; }
+.work-card .help-head { gap: 12px; }
+.work-tabs { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
+.work-tabs button { padding: 7px 13px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: 600 14px var(--font); cursor: pointer; }
+.work-tabs button.active { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+.work-money { color: #4ade80; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.work-body { overflow-y: auto; min-height: 0; }
+.work-list { display: grid; gap: 7px; }
+.work-list.parts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.work-job, .work-part { display: flex; align-items: center; gap: 11px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 11px; background: rgba(255, 255, 255, 0.04); color: var(--text); font-family: var(--font); text-align: left; }
+.work-job { cursor: pointer; }
+.work-job:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
+.work-job:disabled { opacity: 0.5; cursor: default; }
+.work-part.own { border-color: rgba(74, 222, 128, 0.45); }
+.work-part .dt-btn { white-space: nowrap; }
+.work-part .dt-btn:disabled { opacity: 0.45; }
+.wj-i { font-size: 21px; }
+.wj-t { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.wj-t b { font-size: 13.5px; }
+.wj-t small { color: var(--muted); font-size: 11.5px; }
+.work-job strong { color: #4ade80; font-size: 15px; white-space: nowrap; }
+.work-note { margin: 10px 2px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.work-now { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 9px; padding: 9px 12px; border-radius: 11px; background: rgba(255, 176, 46, 0.13); font-size: 13px; }
+@media (max-width: 640px) { .work-list.parts { grid-template-columns: 1fr; } }

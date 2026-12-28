@@ -124,6 +124,7 @@ export class OffroadHud {
   private modes: DriveMode[] = [];
   private readonly elLamps = Array.from(document.querySelectorAll<HTMLElement>('#hud-lamps span'));
   private readonly lampOn: boolean[] = this.elLamps.map(() => false);
+  private readonly elFuel = document.getElementById('val-fuel');
   private readonly elTemp = document.getElementById('val-temp')!;
   private lastTemp = NaN;
   private lastShifting = false;
@@ -569,6 +570,14 @@ export class OffroadHud {
     this.elSpawnSelect?.replaceChildren(...items.map(([id, label]) => new Option(label, id)));
 
     this.syncTeleportDropdown(mapId, items, this.selectedSpawn);
+  }
+
+  /** 0..1, null where nothing is used up */
+  setFuel(share: number | null): void {
+    if (!this.elFuel) return;
+    const text = share === null ? '' : `⛽ %${Math.ceil(share * 100)}`;
+    if (this.elFuel.textContent !== text) this.elFuel.textContent = text;
+    this.elFuel.classList.toggle('low', share !== null && share < 0.12);
   }
 
   syncTeleportDropdown(mapId: MapId, items?: Array<[string, string]>, activeId?: string): void {

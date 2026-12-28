@@ -42,6 +42,9 @@ export interface VehicleNetState {
   wa?: [number, number, number];
   /** Broken half shafts, bit i = wheel i */
   ax?: number;
+  /** Fitted parts, bit by bit (see game/upgrades.ts), and goods in the bed */
+  up?: number;
+  cg?: string;
   /** Forest course: metres done, seconds, 1 when finished */
   tr?: [number, number, number];
 }

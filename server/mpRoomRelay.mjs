@@ -349,7 +349,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
 
           const key = sanitizeKey(msg.key), founder = room && key !== null && key === room.founderKey;
           if (!room) {
-            room = { code: targetCode, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1 };
+            room = { code: targetCode, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null };
             rooms.set(targetCode, room);
           }
 
@@ -372,6 +372,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             host: founder ? client.id : room.hostId,
             wx: room.wx,
             slow: room.slow,
+            dmg: room.dmg,
             lanUrl,
             peers: existingPeers,
             winchLinks: Array.from(room.winchLinks.values())
@@ -401,10 +402,12 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           const room = client.roomCode && rooms.get(client.roomCode);
           if (!room || room.hostId !== client.id) return;
           const wx = sanitizeWeather(msg.wx), slow = SLOWMO_STEPS.includes(msg.slow) ? msg.slow : null;
-          if (!wx && slow === null) return;
+          const dmg = typeof msg.dmg === 'number' && msg.dmg >= 0 && msg.dmg <= 2 ? msg.dmg : null;
+          if (!wx && slow === null && dmg === null) return;
+          if (dmg !== null) room.dmg = dmg;
           if (wx) room.wx = wx;
           if (slow !== null) room.slow = slow;
-          broadcastRoom(room, { t: 'room_set', wx: room.wx, slow: room.slow }, client.id);
+          broadcastRoom(room, { t: 'room_set', wx: room.wx, slow: room.slow, dmg: room.dmg }, client.id);
           break;
         }
 

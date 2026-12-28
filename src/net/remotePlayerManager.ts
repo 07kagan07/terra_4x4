@@ -8,6 +8,8 @@ import {
 import { RemoteVehicleCollider } from '../physics/vehiclePhysics';
 import { WheelSoilStamp } from '../physics/soilDeformationTypes';
 import { WinchAnchor } from '../world/testBenchTerrain';
+import { cargoKind, TruckExtras } from '../game/cargo';
+import { hasBit } from '../game/upgrades';
 import type { GameWorld } from '../world/worldTypes';
 import { SOIL_PATCH_BOUNDS } from '../world/deformableSoil';
 import {
@@ -68,6 +70,7 @@ interface RemotePeerEntry {
   lastGroundY: number;
   collider: RemoteVehicleCollider;
   axles: number;
+  extras: TruckExtras;
 }
 
 const INTERP_DELAY_MS = 100;
@@ -215,6 +218,7 @@ export class RemotePlayerManager {
         const newSpec = VEHICLE_SPECS[profile.vehicleId];
         existing.visual = createVehicleVisual(newSpec, profile.color, { disableSpotLights: true, isRemote: true });
         this.scene.add(existing.visual.root);
+        existing.extras = new TruckExtras(existing.visual.bodyGroup, profile.vehicleId);
         existing.collider.halfLength = newSpec.length * 0.5;
         existing.collider.halfWidth = newSpec.width * 0.5;
       } else if (colorChanged) {
@@ -330,7 +334,8 @@ export class RemotePlayerManager {
         halfLength: spec.length * 0.5,
         halfWidth: spec.width * 0.5
       },
-      axles: 0
+      axles: 0,
+      extras: new TruckExtras(visual.bodyGroup, profile.vehicleId)
     };
 
     // Hide visual until first valid state arrives
@@ -555,6 +560,7 @@ export class RemotePlayerManager {
           entry.nameplateTex.needsUpdate = true;
         }
       }
+      entry.extras.set(cargoKind(b.cg)?.id ?? null, hasBit(Number(b.up) || 0, 'snorkel'));
       const axles = Number.isInteger(b.ax) ? b.ax! & 15 : 0;
       if (axles !== entry.axles) {
         const added = axles & ~entry.axles, whole = axles === 0;

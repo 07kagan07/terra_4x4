@@ -8,6 +8,7 @@ export const clock = (t: number): string => { const m = Math.floor(t / 60); retu
 
 /** Timing, gates and standings on the forest course. */
 export class TrailRun {
+  onFinish: ((time: number, record: boolean) => void) | null = null;
   private phase: Phase = 'free';
   private time = 0;
   private gate = 0;
@@ -112,5 +113,6 @@ export class TrailRun {
     const record = !b || this.time < b.total;
     if (record) try { localStorage.setItem(this.key(vehicle), JSON.stringify({ total: this.time, splits: this.splits })); } catch { /* private window: no record kept */ }
     this.say(`🏆 Finiş! ${clock(this.time)}${record ? ' • YENİ REKOR' : gap}`, 'success', 8000);
+    this.onFinish?.(this.time, record);
   }
 }

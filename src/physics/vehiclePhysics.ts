@@ -142,6 +142,18 @@ export class VehiclePhysics {
   /** Half shafts: they wear when overloaded and can snap. Survives resetAt(); only repair() mends them. */
   readonly axles = new AxleStress();
   manualTrans = false;
+  /** Bit i = tyre i has no air. */
+  flats = 0;
+  fuelEmpty = false;
+  /** Share of the engine's power that is left. */
+  powerScale = 1;
+  /** Grip of the fitted tyres against the standard ones. */
+  tyreGrip: ((surface: string) => number) | null = null;
+  /** Goods in the bed: mass and place in the body frame. */
+  loadKg = 0;
+  readonly loadPos = new THREE.Vector3();
+  private readonly loadAcc = new THREE.Vector3();
+  private readonly loadVel = new THREE.Vector3();
   tirePsi = 32; // 8..40 PSI
 
   // Live powertrain state
@@ -193,6 +205,9 @@ export class VehiclePhysics {
   private readonly request: DriveRequest = {
     throttle: 0, brake: 0, handbrake: false, mode: '4H', manual: false, rearLock: false, frontLock: false, traction: true, flooded: false,
     forwardSpeed: 0, effRadius: 0.4, steerAbs: 0, massKg: 2000, broken: 0
+  };
+  private readonly flatCarcass: CarcassParams = {
+    kBase: 9000, cMax: 900, maxSidewall: 0.1, rimGuardStart: 0.08, rimZone: 0.03, smoothAlpha: 1, bulgeBoost: 1.35
   };
   private readonly carcass: CarcassParams = {
     kBase: 0, cMax: 0, maxSidewall: 0.1, rimGuardStart: 0.08, rimZone: 0.03, smoothAlpha: 1, bulgeBoost: 1
@@ -347,14 +362,7 @@ export class VehiclePhysics {
     this.incomingWinchCount = 0;
 
     // Inertia tensor approximation for ladder-frame pickup truck
-    const m = spec.massKg;
-    const L = spec.length;
-    const W = spec.width;
-    const H = spec.height;
-    const Ixx = (m * (L * L + H * H)) / 12 * 1.05; // pitch
-    const Iyy = (m * (L * L + W * W)) / 12 * 1.12; // yaw
-    const Izz = (m * (W * W + H * H)) / 12 * 1.15; // roll
-    this.invInertiaBody.set(1 / Ixx, 1 / Iyy, 1 / Izz);
+    this.setInertia();
 
     // Wheel longitudinal placement around CG
     const zFront = spec.wheelbase * (1 - spec.frontWeightBias);
@@ -449,6 +457,23 @@ export class VehiclePhysics {
       { pos: new THREE.Vector3(halfW * 0.78, roofY - 0.16, -0.8), radius: 0.16 },
       { pos: new THREE.Vector3(-halfW * 0.78, roofY - 0.16, -0.8), radius: 0.16 }
     ];
+  }
+
+  /** Puts goods into the bed (0 kg = empty). `y` and `z` in the body frame. */
+  setLoad(kg: number, y = 0, z = 0): void {
+    this.loadKg = kg;
+    this.loadPos.set(0, y, z);
+    this.loadAcc.set(0, 0, 0);
+    this.setInertia();
+  }
+
+  private setInertia(): void {
+    const s = this.spec, m = s.massKg, L = s.length, W = s.width, H = s.height, q = this.loadKg, y = this.loadPos.y, z = this.loadPos.z;
+    this.invInertiaBody.set(
+      1 / (((m * (L * L + H * H)) / 12) * 1.05 + q * (y * y + z * z + 0.15)), // pitch
+      1 / (((m * (L * L + W * W)) / 12) * 1.12 + q * (z * z + 0.2)), // yaw
+      1 / (((m * (W * W + H * H)) / 12) * 1.15 + q * (y * y + 0.15)) // roll
+    );
   }
 
   /** How far the springs are pressed by the standing truck (m). */
@@ -738,7 +763,7 @@ export class VehiclePhysics {
   ): void {
     const spec = this.spec;
     const g = GRAVITY;
-    const mTotal = spec.massKg;
+    const mTotal = spec.massKg + this.loadKg;
     const mSprung = mTotal - 2 * (spec.frontUnsprungKg + spec.rearUnsprungKg);
     const train = this.train;
     const om = this.loads.omega;
@@ -810,6 +835,16 @@ export class VehiclePhysics {
       mTotal * gPerpZ + mSprung * gPar * this._up.z
     );
     this._torqueAcc.set(0, 0, 0);
+    if (this.loadKg > 0) {
+      // The goods press on the bed with their weight and lean against it when the truck speeds up, brakes or turns.
+      const k = Math.min(1, dt * 9), a = this.loadAcc, v = this.velocity, o = this.loadVel;
+      a.x += (Math.max(-12, Math.min(12, (v.x - o.x) / dt)) - a.x) * k;
+      a.y += (Math.max(-12, Math.min(12, (v.y - o.y) / dt)) - a.y) * k;
+      a.z += (Math.max(-12, Math.min(12, (v.z - o.z) / dt)) - a.z) * k;
+      const r = this._v1.copy(this.loadPos).applyQuaternion(this.quaternion);
+      this._torqueAcc.add(this._v2.set(-a.x, -g - a.y, -a.z).multiplyScalar(this.loadKg).cross(r).negate());
+    }
+    this.loadVel.copy(this.velocity);
 
     // 1. Tyre footprints, then each axle's suspension
     const psi = Math.max(8, Math.min(40, this.tirePsi));
@@ -825,6 +860,10 @@ export class VehiclePhysics {
     carc.rimZone = Math.max(0.02, carc.maxSidewall - carc.rimGuardStart);
     carc.smoothAlpha = Math.min(1, dt * 70);
     carc.bulgeBoost = 0.72 + 0.58 * ((40 - psi) / 32);
+    const flat = this.flatCarcass;
+    if (this.flats) {
+      flat.maxSidewall = carc.maxSidewall; flat.rimGuardStart = carc.rimGuardStart; flat.rimZone = carc.rimZone; flat.smoothAlpha = carc.smoothAlpha;
+    }
 
     const tilt = Math.atan2(this.wheels[2].compression - this.wheels[3].compression, spec.trackRear);
     const cosT = Math.cos(tilt), sinT = Math.sin(tilt);
@@ -846,7 +885,7 @@ export class VehiclePhysics {
         ct.left.multiplyScalar(cosT).addScaledVector(this._up, sinT);
         ct.up.multiplyScalar(cosT).addScaledVector(this._left, -sinT);
       }
-      ct.solve(w, spec, world, carc);
+      ct.solve(w, spec, world, this.flats & (1 << i) ? flat : carc);
       if (ct.waterDepth > maxWaterDepth) maxWaterDepth = ct.waterDepth;
     }
     this.rearAxleTiltDeg = (tilt * 180) / Math.PI;
@@ -859,7 +898,7 @@ export class VehiclePhysics {
       const vMount = this._v2.crossVectors(this.angularVelocity, rMount).add(this.velocity);
       const restLen = w.isFront ? spec.frontRestLength : spec.rearRestLength;
       w.worldHubPos.copy(rMount).add(this.position).addScaledVector(this._up, w.compression - restLen);
-      ct.finish(w, spec, w.compression - w.prevCompression, carc);
+      ct.finish(w, spec, w.compression - w.prevCompression, this.flats & (1 << i) ? flat : carc);
 
       // Springs, dampers, stops and suspension links press on the frame along its own up axis
       const f = this._v3.copy(this._up).multiplyScalar(this.chassisUp[i]);
@@ -941,7 +980,8 @@ export class VehiclePhysics {
       inp.normalLoadN = w.grounded ? w.normalForce : 0;
       inp.tireWidthM = spec.tireWidth;
       inp.tireRadiusM = spec.tireRadius;
-      inp.tirePsi = psi;
+      const noAir = (this.flats & (1 << i)) !== 0;
+      inp.tirePsi = noAir ? 8 : psi;
       inp.wheelLinVel = w.omega * effRadius;
       inp.groundLongVel = vLong;
       inp.groundLatVel = vLat;
@@ -950,7 +990,7 @@ export class VehiclePhysics {
       inp.priorRut = w.priorRut;
       inp.layerM = w.layer;
       inp.dt = dt;
-      inp.gripScale = gripScale(w.surface, w.contactPoint.y);
+      inp.gripScale = gripScale(w.surface, w.contactPoint.y) * (noAir ? 0.62 : this.tyreGrip ? this.tyreGrip(w.surface) : 1);
       const soilOut = computeTireSoilForces(inp, this._soilOut);
 
       // Slip-based forces vanish at standstill, which lets a parked truck creep downhill. Near zero speed the
@@ -958,7 +998,7 @@ export class VehiclePhysics {
       const stick = w.grounded ? 1 - Math.min(1, Math.max(0, (Math.hypot(vLong, vLat) - 0.3) / 0.9)) : 0;
       if (stick > 0) {
         const kBrush = 11 * w.normalForce;
-        const cBrush = 1.3 * Math.sqrt(kBrush * spec.massKg * 0.25);
+        const cBrush = 1.3 * Math.sqrt(kBrush * mTotal * 0.25);
         const holdLat = soilOut.maxTractionN * SOIL_PROFILES[w.surface].lateralGripFactor;
         w.brushLat = Math.max(-holdLat / kBrush, Math.min(holdLat / kBrush, w.brushLat + vLat * dt));
         const fLat = Math.max(-holdLat, Math.min(holdLat, -kBrush * w.brushLat - cBrush * vLat));
@@ -980,7 +1020,7 @@ export class VehiclePhysics {
       w.gripEfficiency = soilOut.gripEfficiency;
       w.longForce = soilOut.longForceN;
       w.latForce = soilOut.latForceN;
-      this.rolling[i] = soilOut.rollingResistN;
+      this.rolling[i] = soilOut.rollingResistN + (noAir ? w.normalForce * 0.09 : 0);
 
       // Brakes: pedal with front bias and ABS, auto-hold, and the handbrake on the rear drums only
       this.updateAbs(dt, w, effectiveBrake, absSpeed);
@@ -1010,7 +1050,7 @@ export class VehiclePhysics {
 
     // 3. Engine, converter, gearbox, transfer case, differentials and brakes in one solve
     const req = this.request;
-    req.throttle = throttle;
+    req.throttle = throttle * this.powerScale;
     req.brake = effectiveBrake;
     req.handbrake = input.handbrake;
     req.mode = this.driveMode;
@@ -1018,7 +1058,7 @@ export class VehiclePhysics {
     req.rearLock = this.rearDiffLock;
     req.frontLock = this.frontDiffLock;
     req.traction = this.tractionControl;
-    req.flooded = this.engineFlooded;
+    req.flooded = this.engineFlooded || this.fuelEmpty;
     req.forwardSpeed = this.forwardSpeedMs;
     req.effRadius = sumEffR * 0.25;
     req.steerAbs = Math.abs(this.currentSteer);

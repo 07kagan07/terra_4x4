@@ -1,0 +1,90 @@
+import type { Career } from '../game/career';
+import type { Jobs } from '../game/jobs';
+import { farText } from '../game/jobs';
+import { UPGRADES } from '../game/upgrades';
+import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
+
+interface Deps {
+  jobs: Jobs;
+  career: Career;
+  vehicle: () => VehicleId;
+  take: (id: string) => void;
+  cancel: () => void;
+  /** Buys or sells for the current truck */
+  part: (id: (typeof UPGRADES)[number]['id'], buy: boolean) => void;
+}
+const LEVEL = ['', '🟢 kolay', '🟡 orta', '🟠 zor', '🔴 çok zor'];
+export const lira = (n: number): string => `${Math.round(n).toLocaleString('tr')} ₺`;
+
+/** Work, workshop and (added by others) further pages behind the J key. */
+export class WorkPanel {
+  open = false;
+  private tab = 'jobs';
+  private readonly root = document.createElement('div');
+  private readonly body: HTMLElement;
+  private readonly money: HTMLElement;
+  private readonly tabs: HTMLElement;
+  private readonly extra = new Map<string, () => HTMLElement>();
+
+  constructor(private readonly d: Deps) {
+    this.root.className = 'overlay hidden';
+    this.root.id = 'work-modal';
+    this.root.innerHTML = `<div class="help-card work-card" role="dialog" aria-label="İşler ve atölye">
+      <div class="help-head"><nav class="work-tabs"><button type="button" data-tab="jobs">İşler</button><button type="button" data-tab="parts">Atölye</button></nav><b class="work-money"></b><button type="button" class="hud-icon-btn" data-close aria-label="Kapat">✕</button></div>
+      <div class="work-body"></div></div>`;
+    document.getElementById('app')!.appendChild(this.root);
+    this.body = this.root.querySelector('.work-body')!;
+    this.money = this.root.querySelector('.work-money')!;
+    this.tabs = this.root.querySelector('.work-tabs')!;
+    this.root.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (e.target === this.root || b?.hasAttribute('data-close')) return this.toggle(false);
+      if (!b) return;
+      const { tab, take, part } = b.dataset;
+      if (tab) { this.tab = tab; this.refresh(); }
+      else if (take) { this.d.take(take); this.toggle(false); }
+      else if (part) { this.d.part(part as never, b.dataset.buy === '1'); this.refresh(); }
+      else if (b.hasAttribute('data-cancel')) { this.d.cancel(); this.refresh(); }
+      b.blur();
+    });
+    window.addEventListener('keydown', (e) => { if (e.code === 'Escape' && this.open) this.toggle(false); });
+  }
+
+  addTab(id: string, label: string, make: () => HTMLElement): void {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.tab = id;
+    b.textContent = label;
+    this.tabs.appendChild(b);
+    this.extra.set(id, make);
+  }
+
+  toggle(on = !this.open, tab?: string): void {
+    this.open = on;
+    if (tab) this.tab = tab;
+    this.root.classList.toggle('hidden', !on);
+    if (on) this.refresh();
+  }
+
+  refresh(): void {
+    if (!this.open) return;
+    const { career, jobs } = this.d, v = this.d.vehicle();
+    this.money.textContent = lira(career.money);
+    for (const b of this.tabs.querySelectorAll<HTMLElement>('button')) b.classList.toggle('active', b.dataset.tab === this.tab);
+    const page = this.extra.get(this.tab);
+    if (page) { this.body.replaceChildren(page()); return; }
+    if (this.tab === 'jobs') {
+      const a = jobs.active;
+      this.body.innerHTML = `${a ? `<div class="work-now"><span>Şu anki iş: <b>${a.cargo?.icon ?? '🆘'} ${a.fromName} → ${a.toName}</b> • ${lira(a.pay)}</span><button type="button" class="dt-btn danger" data-cancel>İşi bırak</button></div>` : ''}
+        <div class="work-list">${jobs.list.map((j) => `<button type="button" class="work-job" data-take="${j.id}"${a === j ? ' disabled' : ''}><span class="wj-i">${j.cargo?.icon ?? '🆘'}</span>
+          <span class="wj-t"><b>${j.cargo?.name ?? 'Mahsur kalan aracı kurtar'}</b><small>${j.kind === 'rescue' ? j.fromName : `${j.fromName} → ${j.toName}`}</small><small>${farText(j.km * 1000)} • ${LEVEL[j.level]}${j.cargo ? ` • ${j.cargo.kg} kg` : ''}</small></span><strong>${lira(j.pay)}</strong></button>`).join('')}</div>
+        <p class="work-note">Halkanın içinde durunca yük kasaya konur. Sert darbede yük zarar görür, devrilirse düşer. Teslimde yanında bir arkadaşın varsa <b>yarısı kadar fazla</b> kazanırsın.</p>`;
+      return;
+    }
+    const own = career.has(v);
+    this.body.innerHTML = `<p class="work-note">${VEHICLE_SPECS[v].displayName} için. Parçalar her araca ayrı alınır, satınca parasının yüzde 70'i geri gelir.</p><div class="work-list parts">${UPGRADES.map((u) => {
+      const has = own.has(u.id), can = career.money >= u.price;
+      return `<div class="work-part${has ? ' own' : ''}"><span class="wj-i">${u.icon}</span><span class="wj-t"><b>${u.name}</b><small>${u.text}</small></span><button type="button" class="dt-btn${has ? '' : ' active'}" data-part="${u.id}" data-buy="${has ? 0 : 1}"${has || can ? '' : ' disabled'}>${has ? 'Sök ve sat' : lira(u.price)}</button></div>`;
+    }).join('')}</div>`;
+  }
+}
