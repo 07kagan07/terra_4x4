@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HAZE, HAZE_GLSL } from '../render/atmosphere';
 
 /**
  * Animated Fresnel River Water Material with dual scrolling procedural normal waves,
@@ -30,6 +31,8 @@ export const WATER_LIGHT = {
   uSunC: { value: new Float32Array([1, 1, 1]) },
   uFogC: { value: new Float32Array([1, 1, 1]) },
   uFogA: { value: new Float32Array([0, 0]) },
+  /** Sky overhead as it is drawn, for mirroring */
+  uSkyZ: { value: new Float32Array([0.165, 0.375, 0.69]) },
   /** Rings left by the truck: x, z, birth time, strength (0 = unused) */
   uWake: { value: new Float32Array(4 * WAKE_RINGS) },
   uWakeT: { value: new Float32Array([0, 0]) }
@@ -44,8 +47,6 @@ export function createRealisticWaterMaterial(opts: WaterMaterialOptions = {}): {
   const uniforms = {
     uTime: { value: 0 },
     uSunDir: { value: new THREE.Vector3(0.55, 0.42, 0.48).normalize() },
-    uSkyColor: { value: new THREE.Color(0x88b3d8) },
-    uHorizonColor: { value: new THREE.Color(0xccd8e2) },
     uShallowColor: { value: new THREE.Color(opts.shallowColor ?? 0x275452) },
     uDeepColor: { value: new THREE.Color(opts.deepColor ?? 0x0b222e) },
     uSunColor: { value: new THREE.Color(0xffe6bd) },
@@ -53,7 +54,8 @@ export function createRealisticWaterMaterial(opts: WaterMaterialOptions = {}): {
     uFogDensity: { value: opts.fogDensity ?? 0.0028 },
     uWaveScale: { value: waveScale },
     uOpacityBase: { value: opacityBase },
-    ...WATER_LIGHT
+    ...WATER_LIGHT,
+    ...HAZE
   };
 
   const material = new THREE.ShaderMaterial({
@@ -83,15 +85,14 @@ export function createRealisticWaterMaterial(opts: WaterMaterialOptions = {}): {
       uniform float uWaveScale;
       uniform float uOpacityBase;
       uniform vec3 uSunDir;
-      uniform vec3 uSkyColor;
-      uniform vec3 uHorizonColor;
       uniform vec3 uShallowColor;
       uniform vec3 uDeepColor;
       uniform vec3 uSunColor;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
-      uniform vec3 uLit; uniform vec3 uSunC; uniform vec3 uFogC; uniform vec2 uFogA;
+      uniform vec3 uLit; uniform vec3 uSunC; uniform vec3 uFogC; uniform vec2 uFogA; uniform vec3 uSkyZ;
       uniform vec4 uWake[10]; uniform vec2 uWakeT;
+      ${HAZE_GLSL}
 
       varying vec3 vWorldPos;
       varying float vFogDepth;
@@ -139,9 +140,9 @@ export function createRealisticWaterMaterial(opts: WaterMaterialOptions = {}): {
         float NdotV = max(0.0, dot(N, V));
         float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 4.2);
 
-        // Sky reflection tint
+        // The sky as it is right now: warm at dusk, grey in the rain
         vec3 R = reflect(-V, N);
-        vec3 skyRefl = mix(uHorizonColor, uSkyColor, smoothstep(0.0, 0.55, max(0.0, R.y)));
+        vec3 skyRefl = mix(uFogC, uSkyZ, (1.0 - exp(-max(0.0, R.y) * 3.0)) * 0.8);
 
         // Water body color
         float rippleMod = sin(vWorldPos.x * 0.6 * uWaveScale + uTime) * 0.5 + 0.5;
@@ -152,8 +153,8 @@ export function createRealisticWaterMaterial(opts: WaterMaterialOptions = {}): {
         float specTight = pow(max(0.0, dot(N, H)), 240.0) * 2.2;
         float specBroad = pow(max(0.0, dot(N, H)), 28.0) * 0.25;
 
-        vec3 col = mix(waterCol, skyRefl, clamp(fresnel * 0.88 + 0.08, 0.0, 0.92));
-        col = col * uLit + uSunColor * uSunC * (specTight + specBroad);
+        vec3 col = mix(waterCol * uLit, skyRefl, clamp(fresnel * 0.88 + 0.08, 0.0, 0.92));
+        col += uSunColor * uSunC * (specTight + specBroad);
 
         // Subtle animated current foam streaks
         float foamWave = sin(vWorldPos.x * 1.9 * uWaveScale + sin(vWorldPos.z * 0.8 * uWaveScale) * 2.0 + uTime * 2.2);
@@ -165,8 +166,7 @@ export function createRealisticWaterMaterial(opts: WaterMaterialOptions = {}): {
         col = mix(col, vec3(0.92, 0.96, 0.98) * uLit, foam);
 
         // Exponential distance fog matching scene
-        float fogFactor = 1.0 - exp(-(uFogDensity + uFogA.x) * (uFogDensity + uFogA.x) * vFogDepth * vFogDepth);
-        col = mix(col, mix(uFogColor * uLit, uFogC, uFogA.y), clamp(fogFactor, 0.0, 1.0));
+        col = airHaze(col, vWorldPos - cameraPosition, uFogDensity + uFogA.x, mix(uFogColor * uLit, uFogC, uFogA.y));
 
         float alpha = clamp(uOpacityBase + fresnel * 0.28 + foam, uOpacityBase, 0.98);
         gl_FragColor = vec4(col, alpha);

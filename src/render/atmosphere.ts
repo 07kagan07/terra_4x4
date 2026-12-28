@@ -23,6 +23,22 @@ export const ATMO = {
   uSkyTint: arr(1, 1, 1)
 };
 
+/**
+ * Air between the eye and the land. uHaze: extinction per metre, its height scale (1/m), strength of the glow towards the sun, 0;
+ * uHazeC: tint of thin haze against the horizon colour, uHazeS: colour added towards the sun. Display colours, like the fog.
+ */
+export const HAZE = { uHaze: arr(0.00013, 1 / 480, 0.2, 0), uHazeC: arr(0.86, 0.94, 1.03), uHazeS: arr(1, 0.9, 0.74), uHazeD: arr(0, 1, 0) };
+
+/** `to` = world vector from the eye to the point. Haze is thicker down in the valleys than on the peaks above them. */
+export const HAZE_GLSL = /* glsl */ `
+uniform vec4 uHaze; uniform vec3 uHazeC; uniform vec3 uHazeS; uniform vec3 uHazeD;
+vec3 airHaze(vec3 c, vec3 to, float density, vec3 fogC) {
+  float d2 = dot(to, to), d = sqrt(d2), h = clamp(to.y * uHaze.y, -2.0, 8.0);
+  float air = abs(h) < 0.02 ? 1.0 : (1.0 - exp(-h)) / h, f = 1.0 - exp(-density * density * d2 - uHaze.x * d * air);
+  float s = max(dot(to, uHazeD) / max(d, 0.01), 0.0); s *= s; s *= s;
+  return mix(c, mix(fogC * uHazeC, fogC, f) + uHazeS * (s * s * uHaze.z), f);
+}`;
+
 /** Light level for unlit things such as dust, spray and rain. */
 export const UNLIT = arr(1, 1, 1);
 
@@ -209,11 +225,24 @@ export function litWindows(sh: { vertexShader: string; fragmentShader: string },
     }`);
 }
 
+/** Filmic curve, a little brighter, with open shadows and calmer greens than plain ACES. */
+const TONE = `vec3 CustomToneMapping(vec3 c) {
+  vec3 a = ACESFilmicToneMapping(c * 1.14);
+  return pow(max(mix(vec3(dot(a, vec3(0.2126, 0.7152, 0.0722))), a, 0.90), vec3(0.0)), vec3(0.91));
+}`;
+
 /** Call before any material compiles. */
 export function installAtmosphere(): void {
   const chunks = THREE.ShaderChunk as Record<string, string>;
   if (chunks.lights_physical_pars_fragment.includes('uAmbGnd')) return;
   for (const lib of [THREE.ShaderLib.standard, THREE.ShaderLib.physical]) Object.assign(lib.uniforms, ATMO);
+  for (const lib of Object.values(THREE.ShaderLib)) if (lib.uniforms.fogColor) Object.assign(lib.uniforms, HAZE);
+  chunks.fog_pars_vertex = '#ifdef USE_FOG\n varying vec3 vFogV;\n#endif';
+  chunks.fog_vertex = '#ifdef USE_FOG\n vFogV = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;\n#endif';
+  chunks.fog_pars_fragment = `#ifdef USE_FOG\n uniform vec3 fogColor; uniform float fogDensity; varying vec3 vFogV;\n${HAZE_GLSL}\n#endif`;
+  chunks.fog_fragment = '#ifdef USE_FOG\n gl_FragColor.rgb = airHaze(gl_FragColor.rgb, vFogV, fogDensity, fogColor);\n#endif';
+  chunks.tonemapping_pars_fragment = chunks.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', TONE);
+  if (!chunks.tonemapping_pars_fragment.includes(TONE)) console.warn('tone patch no longer applies');
   chunks.lights_physical_pars_fragment = PARS + chunks.lights_physical_pars_fragment;
   chunks.lights_physical_fragment = SURFACE + chunks.lights_physical_fragment;
 }

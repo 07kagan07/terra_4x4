@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ATMO, UNLIT } from '../render/atmosphere';
+import { ATMO, HAZE, UNLIT } from '../render/atmosphere';
 import type { SkyUniforms } from '../render/sky';
 import { Precipitation } from '../effects/precipitation';
 import { GROUND } from './groundWetness';
@@ -278,6 +278,14 @@ export class Weather {
     if (fog.density !== this.setFog) this.baseFog = fog.density;
     fog.density = this.setFog = this.baseFog + look.fog;
 
+    // Thin air by day; early and late the light has to come a longer way through it.
+    const hz = HAZE.uHaze.value, hc = HAZE.uHazeC.value, hs = HAZE.uHazeS.value, hd = HAZE.uHazeD.value, lowSun = smooth(26, 4, e) * smooth(-7, 0, e);
+    hz[0] = (0.00012 + 0.0001 * lowSun) * (1 + 1.2 * g);
+    hz[2] = night ? 0 : (0.10 + 0.22 * lowSun) * (1 - g) * smooth(-6, 1, e);
+    hc[0] = mixN(0.84 + 0.10 * lowSun, 0.98, g); hc[1] = mixN(0.93, 0.99, g); hc[2] = mixN(1.05, 1.0, g);
+    for (let c = 0; c < 3; c++) hs[c] = k.warm[c];
+    hd[0] = this.sunPos.x; hd[1] = this.sunPos.y; hd[2] = this.sunPos.z;
+
     const rH = ATMO.uRefH.value, rZ = ATMO.uRefZ.value, rG = ATMO.uRefG.value, rS = ATMO.uRefSun.value;
     const inv = 1.25 / level, mirror = 0.55 * look.sun * (night ? moonUp * 0.12 : k.sunI / 3.7) / level, white = 0.25;
     const h = [hor.x, hor.y, hor.z], z = [zen.x, zen.y, zen.z];
@@ -300,6 +308,7 @@ export class Weather {
     for (let c = 0; c < 3; c++) {
       WATER_LIGHT.uLit.value[c] = Math.min(1.1, h[c] / HOR[c]) * mixN(1, 0.9, g);
       WATER_LIGHT.uFogC.value[c] = h[c];
+      WATER_LIGHT.uSkyZ.value[c] = z[c];
       WATER_LIGHT.uSunC.value[c] = k.sun[c] / KEYS[5].sun[c] * (L.sun.intensity / 3.7);
     }
     WATER_LIGHT.uFogA.value[0] = look.fog;
