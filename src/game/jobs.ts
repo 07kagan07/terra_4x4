@@ -3,7 +3,7 @@ import type { VehiclePhysics } from '../physics/vehiclePhysics';
 import type { VehicleId } from '../vehicles/specs';
 import type { TrailCourse } from '../world/trailCourse';
 import type { GameWorld } from '../world/worldTypes';
-import { CARGO, ROOF_KG, bedOf, cargoKind, cargoMesh, type CargoKind } from './cargo';
+import { CARGO, ROOF_KG, onRoof, bedOf, cargoKind, cargoMesh, type CargoKind } from './cargo';
 import type { Career } from './career';
 import { JobGuide } from './jobGuide';
 import { Wreck } from './wreck';
@@ -307,7 +307,7 @@ export class Jobs {
       // Somebody else may be busy with the same rescue
       const others = this.d.others(), at = spots.find((o) => others.every((c) => Math.hypot(c.position.x - o.x, c.position.z - o.z) > 8)) ?? spots[0];
       // The little one cannot pull two tons through sand
-      const id = p.spec.id === 'jimny' ? 'jimny' : (['l200', 'amarok', 'ranger'] as const)[Number(j.id.slice(3)) % 3];
+      const id = p.spec.id === 'jimny' ? 'jimny' : (['l200', 'amarok', 'ranger', 'hilux'] as const)[Number(j.id.slice(3)) % 4];
       this.wreck = new Wreck(this.scene, this.world!, p, id, at.x, at.z, at.heading + 0.12);
     }
   }
@@ -436,7 +436,7 @@ export class Jobs {
 
   private load(p: VehiclePhysics): void {
     const vehicle = p.spec.id as VehicleId, b = bedOf(vehicle);
-    p.setLoad(this.kg = vehicle === 'jimny' ? Math.min(ROOF_KG, this.active!.kg) : this.active!.kg, b.y + 0.3, b.z);
+    p.setLoad(this.kg = onRoof(vehicle) ? Math.min(ROOF_KG, this.active!.kg) : this.active!.kg, b.y + 0.3, b.z);
     this.phase = 'haul';
     this.asked = false;
     this.spill = 0;
@@ -450,7 +450,7 @@ export class Jobs {
   /** Called when the truck is swapped or set down somewhere else: the goods stay in the bed. */
   reseat(p: VehiclePhysics, vehicle: VehicleId): void {
     const c = this.cargoOnBoard, b = bedOf(vehicle);
-    if (c) p.setLoad(this.kg = vehicle === 'jimny' ? Math.min(ROOF_KG, this.active!.kg) : this.active!.kg, b.y + 0.3, b.z);
+    if (c) p.setLoad(this.kg = onRoof(vehicle) ? Math.min(ROOF_KG, this.active!.kg) : this.active!.kg, b.y + 0.3, b.z);
     else p.setLoad(0);
   }
 

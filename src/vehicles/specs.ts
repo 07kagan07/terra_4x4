@@ -1,6 +1,6 @@
-export type VehicleId = 'ranger' | 'amarok' | 'l200' | 'jimny';
+export type VehicleId = 'ranger' | 'amarok' | 'l200' | 'jimny' | 'hilux' | 'rubicon';
 /** Anything unknown (an older client, a damaged message) becomes the first truck. */
-export const asVehicleId = (v: unknown): VehicleId => (v === 'amarok' || v === 'l200' || v === 'jimny' ? v : 'ranger');
+export const asVehicleId = (v: unknown): VehicleId => (typeof v === 'string' && Object.hasOwn(VEHICLE_SPECS, v) ? (v as VehicleId) : 'ranger');
 export type DriveMode = '2H' | '4A' | '4H' | '4L';
 
 export interface TorquePoint {
@@ -91,6 +91,12 @@ export interface VehicleSpec {
   winchLineSpeed: number;     // m/s without load
   frontShaftNm: number;       // what one half shaft carries before it starts to give way; the front ones have CV joints
   rearShaftNm: number;
+  /** Solid front axle: spacing of its coil springs / front track. Left out, the front wheels are independent. */
+  frontSpringBase?: number;
+  /** The front anti-roll bar lets go in 4L at walking speed, so the axle can follow the ground. */
+  frontBarRelease?: boolean;
+  /** Solid rear axle on links and coil springs instead of leaves (only drawn) */
+  rearCoils?: boolean;
 }
 
 export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
@@ -458,6 +464,192 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
     winchLineSpeed: 0.70,
     frontShaftNm: 1750,
     rearShaftNm: 2300
+  },
+  hilux: {
+    id: 'hilux',
+    make: 'Toyota',
+    model: 'Hilux 2.8 D-4D 4x4 (2021)',
+    displayName: 'Toyota Hilux 2.8 D-4D',
+    shortName: 'Toyota Hilux',
+    defaultColor: '#eceef0',
+    // Eighth generation facelift, double cab: long nose, stiff rear made for loads, more travel at the back than the L200
+    length: 5.325,
+    width: 1.855,
+    height: 1.815,
+    wheelbase: 3.085,
+    trackFront: 1.535,
+    trackRear: 1.55,
+    frontOverhang: 1.0,
+    rearOverhang: 1.24,
+    groundClearance: 0.235,
+    wadingDepth: 0.70,
+    massKg: 2130,
+    frontWeightBias: 0.55,
+    cgHeight: 0.75,
+    // 265/60 R18 A/T
+    tireRadius: 0.388,
+    tireWidth: 0.265,
+    rimRadius: 0.233,
+    // Double wishbones in front; the leaf springs carry a tonne and hardly notice an empty bed
+    frontSpringStiffness: 32000,
+    frontDamperComp: 2500,
+    frontDamperReb: 4700,
+    frontRestLength: 0.45,
+    frontMaxTravel: 0.30,
+    frontAntiRoll: 13500,
+    rearSpringStiffness: 30500,
+    rearDamperComp: 2350,
+    rearDamperReb: 4600,
+    rearRestLength: 0.48,
+    rearMaxTravel: 0.36,
+    rearAntiRoll: 0,
+    // 1GD-FTV 2.8: 204 PS at 3400 rpm, 500 Nm from 1600 to 2800 rpm; big slow four that pulls from idle
+    idleRpm: 750,
+    redlineRpm: 4400,
+    shiftUpRpm: 3400,
+    shiftDownRpm: 1400,
+    maxBoostBar: 1.75,
+    torqueCurve: [
+      { rpm: 700, torqueNm: 235 },
+      { rpm: 1000, torqueNm: 335 },
+      { rpm: 1300, torqueNm: 430 },
+      { rpm: 1600, torqueNm: 500 },
+      { rpm: 2800, torqueNm: 500 },
+      { rpm: 3100, torqueNm: 462 },
+      { rpm: 3400, torqueNm: 421 },
+      { rpm: 3900, torqueNm: 325 },
+      { rpm: 4300, torqueNm: 225 }
+    ],
+    engineBrakeNm: 138,
+    // Aisin AC60F 6-speed automatic
+    gearRatios: [3.600, 2.090, 1.488, 1.000, 0.687, 0.580],
+    reverseRatio: 3.732,
+    finalDriveRatio: 3.909,
+    lowRangeRatio: 2.566,
+    availableModes: ['2H', '4H', '4L'],
+    defaultMode: '4H',
+    awdFrontSplit: 0.50,
+    hasFrontLocker: false,
+    hasRearLocker: true,
+    hasEDL: true,
+    maxSteerDeg: 35,
+    maxBrakeTorqueNm: 5000,
+    brakeBiasFront: 0.68,
+    frontUnsprungKg: 50,
+    rearUnsprungKg: 80,
+    rearSpringBase: 0.66,
+    frontRollCentre: 0.12,
+    rearRollCentre: 0.43,
+    frontAntiDive: 0.12,
+    rearAntiSquat: 0.12,
+    bumpStopForceN: 21500,
+    engineInertia: 0.29,
+    naTorqueNm: 262,
+    turboLagS: 0.42,
+    stallRpm: 2050,
+    stallTorqueRatio: 1.85,
+    shiftTimeS: 0.40,
+    coolingKwPerK: 0.80,
+    steerRatio: 17.5,
+    winchStallN: 44000,
+    winchLineSpeed: 0.65,
+    frontShaftNm: 3200,
+    rearShaftNm: 4900
+  },
+  rubicon: {
+    id: 'rubicon',
+    make: 'Jeep',
+    model: 'Wrangler Unlimited Rubicon 2.0T (JL)',
+    displayName: 'Jeep Wrangler Rubicon',
+    shortName: 'Jeep Rubicon',
+    defaultColor: '#a3181f',
+    // Four doors: the wheelbase of the pickups with hardly any overhang, solid axles, both lockers, 33" tyres as delivered
+    length: 4.785,
+    width: 1.875,
+    height: 1.848,
+    wheelbase: 3.008,
+    trackFront: 1.598,
+    trackRear: 1.598,
+    frontOverhang: 0.715,
+    // to the bumper; the spare wheel stands a little further out
+    rearOverhang: 0.92,
+    groundClearance: 0.274,
+    wadingDepth: 0.76,
+    massKg: 2110,
+    frontWeightBias: 0.52,
+    cgHeight: 0.76,
+    // LT285/70 R17
+    tireRadius: 0.415,
+    tireWidth: 0.285,
+    rimRadius: 0.216,
+    // Five links and long soft coils at both ends
+    frontSpringStiffness: 27000,
+    frontDamperComp: 2250,
+    frontDamperReb: 4200,
+    frontRestLength: 0.52,
+    frontMaxTravel: 0.36,
+    frontAntiRoll: 15000,
+    rearSpringStiffness: 25500,
+    rearDamperComp: 2200,
+    rearDamperReb: 4150,
+    rearRestLength: 0.52,
+    rearMaxTravel: 0.38,
+    rearAntiRoll: 3000,
+    // 2.0 petrol turbo: 272 PS at 5250 rpm, 400 Nm at 3000 rpm. Little happens below 1800 rpm: the gearing has to do it
+    idleRpm: 750,
+    redlineRpm: 6000,
+    shiftUpRpm: 4300,
+    shiftDownRpm: 1750,
+    maxBoostBar: 1.5,
+    torqueCurve: [
+      { rpm: 700, torqueNm: 150 },
+      { rpm: 1000, torqueNm: 190 },
+      { rpm: 1500, torqueNm: 268 },
+      { rpm: 2000, torqueNm: 335 },
+      { rpm: 2500, torqueNm: 382 },
+      { rpm: 3000, torqueNm: 400 },
+      { rpm: 4400, torqueNm: 396 },
+      { rpm: 5250, torqueNm: 364 },
+      { rpm: 5900, torqueNm: 290 }
+    ],
+    engineBrakeNm: 82,
+    // 8-speed automatic, 4.10 axles and the 4:1 Rock-Trac transfer case: 77.2:1 in the lowest gear
+    gearRatios: [4.710, 3.140, 2.100, 1.670, 1.290, 1.000, 0.840, 0.670],
+    reverseRatio: 3.300,
+    finalDriveRatio: 4.100,
+    lowRangeRatio: 4.000,
+    availableModes: ['2H', '4H', '4L'],
+    defaultMode: '4H',
+    awdFrontSplit: 0.50,
+    hasFrontLocker: true,
+    hasRearLocker: true,
+    hasEDL: true,
+    maxSteerDeg: 34,
+    maxBrakeTorqueNm: 5000,
+    brakeBiasFront: 0.66,
+    frontUnsprungKg: 78,
+    rearUnsprungKg: 80,
+    rearSpringBase: 0.66,
+    frontRollCentre: 0.42,
+    rearRollCentre: 0.48,
+    frontAntiDive: 0.12,
+    rearAntiSquat: 0.14,
+    bumpStopForceN: 20000,
+    engineInertia: 0.17,
+    naTorqueNm: 205,
+    turboLagS: 0.35,
+    stallRpm: 2500,
+    stallTorqueRatio: 1.9,
+    shiftTimeS: 0.22,
+    coolingKwPerK: 0.82,
+    steerRatio: 15.6,
+    winchStallN: 44000,
+    winchLineSpeed: 0.70,
+    frontShaftNm: 4300,
+    rearShaftNm: 5300,
+    frontSpringBase: 0.60,
+    frontBarRelease: true,
+    rearCoils: true
   }
 };
 

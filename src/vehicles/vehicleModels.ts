@@ -12,7 +12,7 @@ import {
 import { CockpitRig, getCockpitGeometry } from './cockpitRig';
 import { Kit, Sink } from './panelMesher';
 import { BodySinks, buildBody } from './truckBody';
-import { buildChassis, createChassisLayout } from './truckChassis';
+import { BEAM, buildChassis, createChassisLayout } from './truckChassis';
 import { createTruckMaterials, getTruckAtlas } from './truckMaterials';
 import { truckShape } from './truckShape';
 
@@ -168,7 +168,7 @@ export function createVehicleVisual(
   const mats = createTruckMaterials(
     initialColor ?? spec.defaultColor,
     getTruckAtlas(spec.id).texture,
-    -spec.cgHeight + (isRanger ? 0.47 : 0.415),
+    -spec.cgHeight + (isRanger ? 0.47 : spec.id === 'rubicon' ? 0.53 : 0.415),
     zFront,
     zRear
   );
@@ -319,6 +319,35 @@ export function createVehicleVisual(
   let lastRemoteLights = false;
   let brokenAxles = 0;
 
+  const beamMid = new THREE.Vector3(), beamQuat = new THREE.Quaternion(), tab = [new THREE.Vector3(), new THREE.Vector3()] as const;
+  /** Solid front axle: the wheels lean with it; coils, dampers, arms and steering links follow. */
+  const poseFrontBeam = (axle: THREE.Group, fl: THREE.Vector3, fr: THREE.Vector3, steerL: number, steerR: number): void => {
+    beamMid.addVectors(fl, fr).multiplyScalar(0.5);
+    const roll = Math.atan2(fl.y - fr.y, Math.max(0.5, fl.x - fr.x));
+    beamQuat.setFromAxisAngle(zAxis, roll);
+    axle.position.copy(beamMid);
+    axle.quaternion.copy(beamQuat);
+    const on = (out: THREE.Vector3, x: number, y: number, z: number): THREE.Vector3 => out.set(x, y, z).applyQuaternion(beamQuat).add(beamMid);
+    for (let i = 0; i < 2; i++) {
+      const c = chassis.front[i], s = c.side, steer = i === 0 ? steerL : steerR;
+      c.knuckle.position.copy(i === 0 ? fl : fr);
+      c.knuckle.quaternion.copy(beamQuat);
+      c.knuckle.rotateY(steer);
+      // Pivot = body, lean, steer
+      wheelPivots[i].quaternion.copy(bodyGroup.quaternion).multiply(c.knuckle.quaternion);
+      if (brokenAxles & (1 << i)) wheelPivots[i].rotateZ(0.055 * s);
+      orientUnitBar(c.lca, c.lcaHinge, on(tmpB, s * BEAM.linkX, -0.07, -0.05), false);
+      on(tmpB, s * BEAM.coilX, 0.066, 0);
+      orientUnitBar(c.spring, tmpB, tmpA.set(s * BEAM.coilX, yHubStatic + 0.32, zFront), true);
+      orientTelescopingDamper(c.damperBody, c.damperRod, c.shockTop, on(tmpB, s * BEAM.damperX, 0.01, -0.11));
+      tab[i].set(-s * 0.135, 0.010, -0.145).applyQuaternion(c.knuckle.quaternion).add(c.knuckle.position);
+    }
+    orientUnitBar(chassis.front[0].uca, tmpA.set(0.16, tCasePos.y, tCasePos.z + 0.12), on(tmpB, BEAM.diffX, 0.012, -0.21), false);
+    orientUnitBar(chassis.front[1].uca, tmpA.set(0.42, yHubStatic + 0.20, zFront + 0.09), on(tmpB, -0.44, 0.06, 0.09), false);
+    orientUnitBar(chassis.front[0].tieRod, tab[0], tab[1], true);
+    orientUnitBar(chassis.front[1].tieRod, chassis.front[1].rackEnd, tmpB.copy(tab[1]).setY(tab[1].y + 0.04), true);
+  };
+
   /** Updates contact shadow, front double-wishbone IFS, solid rear axle, leaf springs, shocks & driveshaft */
   const applySharedChassisAndSuspension = (
     bodyPos: THREE.Vector3,
@@ -345,8 +374,9 @@ export function createVehicleVisual(
       0.80 - clearanceAboveGround * 0.45
     );
 
+    if (chassis.frontAxle) poseFrontBeam(chassis.frontAxle, flLocal, frLocal, steerFL, steerFR);
     // Animate Front Double-Wishbone IFS (0 = FL / side +1, 1 = FR / side -1)
-    for (let i = 0; i < 2; i++) {
+    else for (let i = 0; i < 2; i++) {
       const fs = chassis.front[i];
       const side = fs.side;
       const lHub = i === 0 ? flLocal : frLocal;
@@ -422,6 +452,14 @@ export function createVehicleVisual(
     // Flexing Multi-Leaf Spring Packs + Outboard Telescoping Rear Shocks
     for (const rs of chassis.rear) {
       const side = rs.side;
+      if (spec.rearCoils) {
+        tmpB.set(side * BEAM.rearCoilX, 0.062, 0).applyQuaternion(axleQuat).add(axleMid);
+        orientUnitBar(rs.leafFront, tmpB, tmpA.set(side * BEAM.rearCoilX, rs.rearAnchor.y + 0.235, zRear), false);
+        tmpB.set(side * 0.43, -0.07, 0.05).applyQuaternion(axleQuat).add(axleMid);
+        orientUnitBar(rs.leafRear, rs.frontAnchor, tmpB, false);
+        orientTelescopingDamper(rs.damperBody, rs.damperRod, rs.shockTop, tmpA.set(side * 0.61, -0.045, -0.075).applyQuaternion(axleQuat).add(axleMid));
+        continue;
+      }
       tmpB.set(side * leafX, 0.042, 0).applyQuaternion(axleQuat).add(axleMid);
 
       const droop = Math.max(-0.18, Math.min(0.22, (yHubStatic - tmpB.y)));

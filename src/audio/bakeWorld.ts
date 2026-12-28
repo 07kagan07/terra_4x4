@@ -1,6 +1,7 @@
 import {
   SR, Rng, add, chirp, env, filt, gauss, hit, hump, lerp, level, makeRng, mul, ring, shot, wander, white
 } from './dsp';
+import type { Truck } from './bakeEngine';
 
 /** Tyre/ground textures, chassis and machinery loops, and one-shots. All synthesised from grains and modes. */
 
@@ -322,9 +323,9 @@ export const SHOTS: Record<string, () => Float32Array[]> = {
 };
 
 /** Twin disc horns: a buzzing diaphragm (rich harmonics) with a pressure ramp and a trumpet resonance. */
-export function bakeHorn(truck: 'ranger' | 'amarok' | 'l200' | 'jimny'): Float32Array {
-  const r = makeRng({ ranger: 41, amarok: 43, l200: 47, jimny: 53 }[truck]), n = Math.round(0.62 * SR), x = new Float32Array(n);
-  const [a, b] = { ranger: [412, 507], amarok: [338, 426], l200: [445, 550], jimny: [490, 588] }[truck];
+export function bakeHorn(truck: Truck): Float32Array {
+  const r = makeRng({ ranger: 41, amarok: 43, l200: 47, jimny: 53, hilux: 59, rubicon: 61 }[truck]), n = Math.round(0.62 * SR), x = new Float32Array(n);
+  const [a, b] = { ranger: [412, 507], amarok: [338, 426], l200: [445, 550], jimny: [490, 588], hilux: [392, 494], rubicon: [364, 458] }[truck];
   for (const f of [a, b]) {
     let ph = r();
     for (let i = 0; i < n; i++) {

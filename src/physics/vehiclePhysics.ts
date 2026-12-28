@@ -80,7 +80,7 @@ export interface WheelState {
   slipLat: number;
   /** ABS is letting this wheel's brake go right now. */
   absActive: boolean;
-  /** Lean of the wheel with its beam axle against the body (rad, > 0 = left side up); 0 in front. */
+  /** Lean of the wheel with its beam axle against the body (rad, > 0 = left side up); 0 where the wheels are independent. */
   axleTilt: number;
   /** Share of the brake pressure ABS lets through. */
   brakePressure: number;
@@ -261,6 +261,8 @@ export class VehiclePhysics {
   private readonly _v2 = new THREE.Vector3();
   private readonly _v3 = new THREE.Vector3();
   private readonly _v4 = new THREE.Vector3();
+  /** 1 = front anti-roll bar connected, 0 = released */
+  private barHold = 1;
   private readonly _v5 = new THREE.Vector3();
   private readonly _mountWorld = new THREE.Vector3();
   private readonly _wheelFwd = new THREE.Vector3();
@@ -874,7 +876,8 @@ export class VehiclePhysics {
     }
 
     const tilt = Math.atan2(this.wheels[2].compression - this.wheels[3].compression, spec.trackRear);
-    const cosT = Math.cos(tilt), sinT = Math.sin(tilt);
+    const tiltF = spec.frontSpringBase ? Math.atan2(this.wheels[0].compression - this.wheels[1].compression, spec.trackFront) : 0;
+    this.barHold += ((spec.frontBarRelease && this.driveMode === '4L' && Math.abs(this.forwardSpeedMs) < 8 ? 0 : 1) - this.barHold) * Math.min(1, dt * 4);
     let maxWaterDepth = 0;
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i], ct = this.contacts[i];
@@ -886,11 +889,12 @@ export class VehiclePhysics {
       ct.fwd.copy(this._forward).multiplyScalar(cosS).addScaledVector(this._left, sinS);
       ct.left.copy(this._left).multiplyScalar(cosS).addScaledVector(this._forward, -sinS);
       ct.up.copy(this._up);
-      w.axleTilt = 0;
-      if (!w.isFront) {
-        // The beam axle leans its wheels with it.
-        w.axleTilt = tilt;
-        ct.left.multiplyScalar(cosT).addScaledVector(this._up, sinT);
+      const lean = (w.axleTilt = w.isFront ? tiltF : tilt);
+      if (lean !== 0) {
+        // A beam axle leans its wheels with it.
+        const cosT = Math.cos(lean), sinT = Math.sin(lean), across = this._v4.copy(this._left).multiplyScalar(cosT).addScaledVector(this._up, sinT);
+        ct.fwd.copy(this._forward).multiplyScalar(cosS).addScaledVector(across, sinS);
+        ct.left.copy(across).multiplyScalar(cosS).addScaledVector(this._forward, -sinS);
         ct.up.multiplyScalar(cosT).addScaledVector(this._left, -sinT);
       }
       ct.solve(w, spec, world, this.flats & (1 << i) ? flat : carc);
@@ -1635,15 +1639,15 @@ export class VehiclePhysics {
     const L = this.wheels[i], R = this.wheels[i + 1], cL = this.contacts[i], cR = this.contacts[i + 1];
     const maxTrav = front ? spec.frontMaxTravel : spec.rearMaxTravel;
     const k = front ? spec.frontSpringStiffness : spec.rearSpringStiffness;
-    const arb = front ? spec.frontAntiRoll : spec.rearAntiRoll;
+    const arb = front ? spec.frontAntiRoll * this.barHold : spec.rearAntiRoll;
     const cComp = front ? spec.frontDamperComp : spec.rearDamperComp;
     const cReb = front ? spec.frontDamperReb : spec.rearDamperReb;
     const track = front ? spec.trackFront : spec.trackRear;
     const m = front ? spec.frontUnsprungKg : spec.rearUnsprungKg;
-    const base = front ? 1 : spec.rearSpringBase;
+    const beam = front ? spec.frontSpringBase : spec.rearSpringBase, base = beam ?? 1;
     const a = (1 + base) * 0.5, b = (1 - base) * 0.5;
     // Beam axle: turning it (radius of gyration 0.62 m) couples the two ends.
-    const roll = front ? m * 0.5 : (2 * m * 0.62 * 0.62) / (track * track);
+    const roll = beam === undefined ? m * 0.5 : (2 * m * 0.62 * 0.62) / (track * track);
     const mD = m * 0.5 + roll, mO = m * 0.5 - roll;
 
     // Link forces: side load through the roll centre, brake and drive load through the arms, and the propshaft's twist.

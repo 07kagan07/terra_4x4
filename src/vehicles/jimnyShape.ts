@@ -1,15 +1,20 @@
 import { clamp, lerp, PlanCurve, smooth, Surface, V2 } from './panelMesher';
 import type { TruckShape } from './truckShape';
-import type { VehicleSpec } from './specs';
+import type { VehicleId, VehicleSpec } from './specs';
 
 /** Measures of the short, upright off-roader. Heights are metres above the ground, z from the centre of gravity. */
 export const J = {
   W: 0.735, sill: 0.42, belt: 1.09, roof: 1.695, nose: 1.60, tail: -1.72, doorFront: 0.50, doorRear: -0.55, archR: 0.40, archH: 0.44, archN: 3
 } as const;
 
-/** The cab is 15 cm narrower than that of the pickups. The shared interior is laid out for them and squeezed beyond the seats. */
-const KNEE = 0.55, SQUEEZE = 0.47;
-export const squeeze = (x: number): number => { const a = Math.abs(x); return a <= KNEE ? x : Math.sign(x) * (KNEE + (a - KNEE) * SQUEEZE); };
+/** These cabs are narrower than those of the pickups. The shared interior is laid out for them and squeezed beyond the seats. */
+export const KNEE = 0.55;
+const SQUEEZE = 0.47;
+const FACTOR: Partial<Record<VehicleId, number>> = { jimny: SQUEEZE, rubicon: 0.68 };
+export const squeezer = (id: VehicleId): ((x: number) => number) | null => {
+  const f = FACTOR[id];
+  return f ? (x) => { const a = Math.abs(x); return a <= KNEE ? x : Math.sign(x) * (KNEE + (a - KNEE) * f); } : null;
+};
 const widen = (x: number): number => { const a = Math.abs(x); return a <= KNEE ? x : Math.sign(x) * (KNEE + (a - KNEE) / SQUEEZE); };
 
 /** Half width of the body at a height */

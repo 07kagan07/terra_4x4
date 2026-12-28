@@ -851,9 +851,9 @@ export function createDeformableTireMesh(
 
   // 1. High-resolution GPU-Deforming Rubber Tire Mesh (finer for the local truck; cached and shared)
   // L200: six straight spokes, machined faces over dark pockets
-  const isL200 = spec.id === 'l200', isJimny = spec.id === 'jimny';
-  const sizeLabel = isRanger ? 'LT285/70R17' : isL200 ? '265/60R18' : isJimny ? '215/75R15' : 'LT255/60R18';
-  const tireTex = getSharedTireTextures(sizeLabel, isRanger);
+  const isL200 = spec.id === 'l200', isJimny = spec.id === 'jimny', isHilux = spec.id === 'hilux', isRubicon = spec.id === 'rubicon';
+  const sizeLabel = isRanger ? 'LT285/70R17' : isL200 || isHilux ? '265/60R18' : isRubicon ? 'LT285/70R17' : isJimny ? '215/75R15' : 'LT255/60R18';
+  const tireTex = getSharedTireTextures(sizeLabel, isRanger || isRubicon);
   const uniforms: TireShaderUniforms = {
     uArcIndents: { value: new Float32Array(TIRE_ARC_SAMPLES) },
     uArc: { value: new Float32Array(TIRE_ARC_SAMPLES * 3).fill(FREE) },
@@ -875,8 +875,8 @@ export function createDeformableTireMesh(
 
   // 2. Concave Machined Alloy Wheel Materials (2017 Ranger: deep-dish matte-black vs Amarok: diamond-cut silver)
   const rimFaceMat = new THREE.MeshStandardMaterial({
-    color: isRanger ? 0x181b20 : isJimny ? 0x23272c : 0xdde4ed,
-    roughness: isRanger ? 0.38 : 0.14,
+    color: isRanger ? 0x181b20 : isJimny ? 0x23272c : isRubicon ? 0xa3a8ad : 0xdde4ed,
+    roughness: isRanger ? 0.38 : isRubicon ? 0.30 : 0.14,
     metalness: isRanger ? 0.68 : 0.92,
     envMapIntensity: isRanger ? 1.1 : 1.5
   });
@@ -935,6 +935,10 @@ export function createDeformableTireMesh(
       ? { count: 6, a0: 0.13, a1: 0.25, w0: 0.036, w1: 0.03, x0: halfW * 0.38, x1: halfW * 0.78, depth: 0.03, r0: 0.05, r1: rimR * 0.97 }
       : isL200
       ? { count: 6, a0: 0.10, a1: 0.20, w0: 0.040, w1: 0.030, x0: halfW * 0.56, x1: halfW * 0.76, depth: 0.040, r0: 0.05, r1: rimR * 0.97 }
+      : isHilux // five Y-spokes that split right at the hub
+      ? { count: 5, a0: 0.12, a1: 0.30, w0: 0.036, w1: 0.026, x0: halfW * 0.58, x1: halfW * 0.78, depth: 0.036, r0: 0.05, r1: rimR * 0.97 }
+      : isRubicon // five broad spokes, dark windows between them
+      ? { count: 5, a0: 0.13, a1: 0.13, w0: 0.050, w1: 0.040, x0: halfW * 0.40, x1: halfW * 0.74, depth: 0.046, r0: 0.05, r1: rimR * 0.97 }
       : isJimny
       ? { count: 8, a0: 0.10, a1: 0.15, w0: 0.026, w1: 0.030, x0: halfW * 0.50, x1: halfW * 0.72, depth: 0.03, r0: 0.05, r1: rimR * 0.97 }
       : { count: 5, a0: 0.2, a1: 0.17, w0: 0.03, w1: 0.036, x0: halfW * 0.62, x1: halfW * 0.74, depth: 0.034, r0: 0.05, r1: rimR * 0.97 },
@@ -966,7 +970,7 @@ export function createDeformableTireMesh(
   spinGroup.add(hubBoss);
 
   const lugGeo = new THREE.CylinderGeometry(0.010, 0.011, 0.026, 6).rotateZ(Math.PI / 2);
-  const lugCount = 6; // Heavy-duty 6-lug 4x4 hub!
+  const lugCount = isRubicon ? 5 : 6; // Heavy-duty 6-lug 4x4 hub!
   for (let i = 0; i < lugCount; i++) {
     const a = (i / lugCount) * Math.PI * 2;
     const lug = new THREE.Mesh(lugGeo, isRanger ? rimAccentMat : chromeMat);
@@ -1016,7 +1020,7 @@ export function createDeformableTireMesh(
 
   // 4. Non-Spinning Multi-Piston Performance Brake Caliper (straddles outer rotor rim!)
   const caliperPaintMat = new THREE.MeshStandardMaterial({
-    color: isRanger ? 0xdc2626 : isL200 ? 0x3b4048 : 0x64748b, // Wildtrak Performance Red vs Amarok Anodized Slate
+    color: isRanger ? 0xdc2626 : isL200 || isHilux ? 0x3b4048 : isRubicon ? 0x9b1a1f : 0x64748b, // Wildtrak Performance Red vs Amarok Anodized Slate
     roughness: 0.28,
     metalness: 0.62
   });

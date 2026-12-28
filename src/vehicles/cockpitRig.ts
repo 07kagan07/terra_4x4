@@ -5,7 +5,7 @@ import { Kit, Sink } from './panelMesher';
 import { VehicleSpec } from './specs';
 import { buildCockpit, CockpitLayout, cockpitLayout } from './truckCockpit';
 import { createCabinMaterial } from './truckMaterials';
-import { squeeze } from './jimnyShape';
+import { squeezer } from './jimnyShape';
 import { TruckShape, truckShape } from './truckShape';
 
 interface CockpitGeometry {
@@ -23,7 +23,8 @@ export function getCockpitGeometry(spec: VehicleSpec, shape?: TruckShape): Cockp
   const wheel = new Sink({ color: true, prm: true });
   const k = new Kit([cabin, wheel]);
   k.at(0, -spec.cgHeight, 0, () => buildCockpit(k, cabin, wheel, T, spec.cgHeight));
-  if (spec.id === 'jimny') for (let i = 0; i < cabin.pos.length; i += 3) cabin.pos[i] = squeeze(cabin.pos[i]);
+  const squeeze = squeezer(spec.id);
+  if (squeeze) for (let i = 0; i < cabin.pos.length; i += 3) cabin.pos[i] = squeeze(cabin.pos[i]);
   const g = { layout: cockpitLayout(T), cabin: cabin.toGeometry(), wheel: wheel.toGeometry() };
   cache.set(spec.id, g);
   return g;
