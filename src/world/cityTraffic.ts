@@ -92,17 +92,21 @@ export class CityTraffic {
 
   /** Moves the cars. `wall` = time shared by the room (s) or null while the game runs slower than real time. */
   update(dt: number, wall: number | null, trucks: ReadonlyArray<TrafficTruck>): void {
+    const before = this.clock;
     this.clock += dt;
     if (wall !== null) {
       const off = wall - this.clock;
-      if (Math.abs(off) > 20) { this.clock = wall; this.fresh = true; }
-      else this.clock += Math.max(-0.1 * dt, Math.min(0.1 * dt, off));
+      // Slow frames lose time: small gaps are closed unseen, larger ones at once (the cars then hurry after their timetable).
+      if (Math.abs(off) > 2) { if (Math.abs(off) > 20) this.fresh = true; this.clock = wall; }
+      else this.clock += Math.max(-0.3 * dt, Math.min(0.3 * dt, off));
     }
     const me = trucks[0];
     if (!me) return;
     this.scan -= dt;
     if (this.scan <= 0 || this.fresh) { this.scan = 0.5; this.enlist(me, trucks); }
-    for (const c of this.active) this.drive(c, c.on!, dt, trucks, me);
+    // The cars keep to the clock even where the picture does not
+    const time = Math.min(2, Math.max(0, this.clock - before)), n = Math.ceil(time / 0.1);
+    for (let i = 0; i < n; i++) for (const c of this.active) this.drive(c, c.on!, time / n, trucks, me);
     this.draw(me);
     this.bodies.length = 0;
     for (const { on } of this.active) if (Math.abs(on!.x - me.x) < 14 && Math.abs(on!.z - me.z) < 14) this.bodies.push(on!.body);
@@ -115,7 +119,7 @@ export class CityTraffic {
     for (let i = this.active.length - 1; i >= 0; i--) {
       const c = this.active[i], a = c.on!, d = Math.hypot(a.x - me.x, a.z - me.z);
       // Far behind its timetable: put back where it belongs once nobody is near enough to see it jump.
-      const lost = Math.abs(this.lag(c, a)) > 260 && trucks.every((t) => Math.hypot(a.x - t.x, a.z - t.z) > 170);
+      const lost = Math.abs(this.lag(c, a)) > 90 && trucks.every((t) => Math.hypot(a.x - t.x, a.z - t.z) > 170);
       if (d > LEAVE || lost || this.fresh || rnd(c.id, 13) >= this.density) { c.on = null; this.active.splice(i, 1); }
     }
     const room = POOL * 2;
@@ -168,7 +172,7 @@ export class CityTraffic {
 
     if ((a.think -= dt) <= 0) { a.think = 0.12; a.limit = this.look(c, a, trucks, 0.12); }
     const i = Math.floor(a.s / STEP) % l.n, late = this.lag(c, a);
-    let want = Math.min(l.v[i] * Math.max(0.45, Math.min(1, PACE + late * 0.012)), a.limit);
+    let want = Math.min(l.v[i] * Math.max(0.45, Math.min(1.12, PACE + late * 0.02)), a.limit);
     if (a.hold > 0) {
       want = 0;
       // Drives on when the shock is over and the truck has given way
