@@ -6,6 +6,7 @@
  *
  * It has its own AudioContext: the game's one stops while the tab is hidden, the radio should not.
  */
+import { loadVoice } from './voice';
 
 export const RADIO_CHANNELS = 16;
 const RATE = 8000;
@@ -113,6 +114,10 @@ export class Radio {
   private pollMs = 0;
   /** grows when packets come unevenly, shrinks again with every quiet call */
   private lead = LEAD_S;
+  private line: AudioBufferSourceNode | null = null;
+  private lines = 0;
+  /** Voice of somebody in the truck, without the sound of a radio */
+  private beside!: GainNode;
 
   constructor(private readonly link: RadioLink, private readonly hooks: RadioHooks) {
     try {
@@ -196,7 +201,7 @@ export class Radio {
   setLevel(v: number): void {
     if (v === this.level) return;
     this.level = v;
-    if (this.ctx) this.out.gain.setTargetAtTime(v, this.ctx.currentTime, 0.04);
+    if (this.ctx) for (const g of [this.out, this.beside]) g.gain.setTargetAtTime(v, this.ctx.currentTime, 0.04);
   }
 
   get receiving(): boolean {
@@ -439,6 +444,29 @@ export class Radio {
     this.mixTalkers();
   }
 
+  /**
+   * A recorded line, over the radio or from the seat beside. A new line cuts off the old one. Tells how long it is (s);
+   * 0 = there is no recording, or sound is not allowed yet.
+   */
+  async speak(key: string, cab = false): Promise<number> {
+    this.wake();
+    const ctx = this.ctx!, turn = ++this.lines, b = await loadVoice(ctx, key);
+    if (!b || turn !== this.lines || ctx.state !== 'running') return 0;
+    this.hush();
+    const src = ctx.createBufferSource(), g = this.gain(cab ? 0.9 : 1.25);
+    src.buffer = b;
+    src.connect(g);
+    g.connect(cab ? this.beside : this.local);
+    if (!cab) this.burst(this.local, 0.07, 0.22);
+    src.onended = () => { src.disconnect(); g.disconnect(); if (this.line === src) { this.line = null; if (!cab) this.burst(this.local, 0.1, 0.3); } };
+    src.start(ctx.currentTime + (cab ? 0 : 0.1));
+    this.line = src;
+    return b.duration;
+  }
+  hush(): void { const l = this.line; this.line = null; try { l?.stop(); } catch { /* has not begun */ } }
+  /** Somebody of the story is speaking */
+  get telling(): boolean { return this.line !== null; }
+
   /** Somebody of the story comes on the air: one soft click, also when playing alone */
   chirp(): void {
     if (this.receiving || this.transmitting) return;
@@ -480,6 +508,8 @@ export class Radio {
     ];
     for (let i = 1; i < chain.length; i++) chain[i - 1].connect(chain[i]);
     this.out.connect(ctx.destination);
+    this.beside = this.gain(this.level);
+    this.beside.connect(ctx.destination);
     this.rx = this.gain(this.transmitting ? 0 : 1);
     this.local = this.gain(1);
     this.rx.connect(chain[0]);

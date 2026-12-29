@@ -14,6 +14,9 @@ import { COURSES } from './world/courses';
 import { regionPage } from './ui/regionPage';
 import { StoryRadio, storyPage } from './ui/storyRadio';
 import type { RegionNet } from './world/regionNet';
+import { Emergency } from './game/emergency';
+import type { SosState } from '../server/sos.mjs';
+import { SosFilm } from './ui/sosFilm';
 import { Career } from './game/career';
 import { CareWatch } from './game/care';
 import { TruckExtras } from './game/cargo';
@@ -295,6 +298,12 @@ class OffroadProvingGroundApp {
   private get boardRoom(): string { return this.mp.roomCode ?? 'SOLO'; }
   private workPanel!: WorkPanel;
   private readonly story: StoryRadio;
+  private readonly film: SosFilm;
+  private readonly sos: Emergency;
+  /** What the room last said about the emergency; the map may still be loading then */
+  private roomSos: SosState | null = null;
+  private calmSky: string | null = null;
+  private get goal(): { x: number; z: number } | null { return this.sos.target ?? this.jobs.target; }
   /** The region when it is the one with a story */
   private get tale(): RegionNet | null { const R = this.jobs.region; return R?.plan ? R : null; }
   /** The host's choice counts for everybody in the room. */
@@ -391,11 +400,11 @@ class OffroadProvingGroundApp {
     };
     this.gpsMiniMap = new GpsMiniMap(document.getElementById('gps-canvas') as HTMLCanvasElement | null, () => this.bigMap?.picture ?? null);
     this.bigMap = new BigMap(() => {
-      const p = this.interpPos, goal = this.jobs.target;
+      const p = this.interpPos, goal = this.goal;
       this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
       return {
         x: p.x, z: p.z, heading: Math.atan2(this._fwd.x, this._fwd.z), friends: this._gpsFriends.filter((f) => f.name !== 'Hedef'),
-        stops: this.jobs.stops(), trips: this.trips(), path: goal ? this.jobs.guide.path(p, goal) : [], left: goal ? this.jobs.guide.distance(p, goal) : 0
+        stops: this.sos.busy ? this.sos.stops() : this.jobs.stops(), trips: this.trips(), path: goal ? this.jobs.guide.path(p, goal) : [], left: goal ? this.jobs.guide.distance(p, goal) : 0
       };
     }, () => this.workPanel.toggle(true, 'jobs'), (id) => this.callHelicopter(id));
     document.getElementById('gps-panel')?.addEventListener('click', () => this.toggleMap());
@@ -431,8 +440,36 @@ class OffroadProvingGroundApp {
       }
     });
     this.story = new StoryRadio(document.getElementById('status-stack')!, {
-      region: () => this.tale, built: () => this.jobs.built, sound: () => this.radio.chirp(),
-      ready: () => this.driving && !this.garageOpen && !this.isLoadingMap && !this.photo.open
+      region: () => this.tale, built: () => this.jobs.built,
+      urgent: () => this.sos.running,
+      speak: async (key, cab) => { if (!key) { this.radio.hush(); return 0; } const s = await this.radio.speak(key, cab); if (!s && !cab) this.radio.chirp(); return s; },
+      ready: () => this.driving && !this.garageOpen && !this.isLoadingMap && !this.photo.open && !this.film.on
+    });
+    this.film = new SosFilm({
+      speak: (key) => this.radio.speak(key, true), hush: () => this.radio.hush(),
+      stream: (p) => this.world.updateStreaming?.(p, true),
+      done: () => { this.world.updateStreaming?.(this.interpPos, true); this.camRig.lens(this.camera, fitFov(44, this.camera.aspect, 34), 0); }
+    });
+    this.sos = new Emergency(this.scene, document.getElementById('status-stack')!, this.jobs, {
+      alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
+      sound: (k) => (k === 'paid' ? this.audio.playAxle('repair', 0) : this.audio.playMechanicalClunk(k === 'drop' ? 120 : 160)),
+      me: () => (this.mp.getStatus() === 'offline' ? null : this.mp.localId ?? ''),
+      leads: () => this.driving && this.mp.mayControlRoom(),
+      send: (msg) => this.mp.sendSos(msg),
+      nameOf: (id) => (id === this.mp.localId ? 'Sen' : this.remotePlayers.getPeerName(id) ?? 'Arkadaşın'),
+      others: () => this.remotePlayers.getColliders(),
+      say: (who, text, voice, cab, now) => this.story.say(who, text, voice, cab, now),
+      film: (shots) => { if (!this.garageOpen) { this.workPanel.toggle(false); this.film.play(this.world, shots); } },
+      weather: (snow) => {
+        const w = this.env.weather;
+        if (snow) { this.calmSky ??= w.kind; w.applyState({ kind: 'kar', snow: 0.75 }); }
+        else { w.applyState({ kind: (this.calmSky ?? 'bulutlu') as typeof w.kind }); this.calmSky = null; }
+        w.onChange?.();
+        this.shareRoomSettings();
+      },
+      unhook: () => this.handleWinchDetach(),
+      earn: (n) => this.career.earn(n, true),
+      changed: () => this.workPanel?.refresh()
     });
     this.jobs.guide.own = (q) => this.career.owns(this.activeVehicleId, q);
     this.ghost = new Ghost(this.scene);
@@ -447,7 +484,7 @@ class OffroadProvingGroundApp {
     this.records.onChange = () => this.workPanel?.refresh();
     this.workPanel = new WorkPanel({
       jobs: this.jobs, career: this.career, vehicle: () => this.activeVehicleId,
-      take: (id) => this.jobs.take(id, this.physics),
+      take: (id) => { if (this.sos.running) this.hud.showAlert('🚨 Önce acil çağrı: hastalar bekliyor', 'warn', 3000); else this.jobs.take(id, this.physics); },
       cancel: () => this.jobs.cancel(this.physics),
       here: () => this.physics.position,
       toStart: () => {
@@ -477,7 +514,7 @@ class OffroadProvingGroundApp {
       }
     });
     this.workPanel.addTab('region', 'Bölge', () => regionPage(this.jobs), () => this.jobs.projects.length > 0);
-    this.workPanel.addTab('story', 'Hikâye', () => storyPage(this.tale!, this.jobs.built), () => this.tale !== null);
+    this.workPanel.addTab('story', 'Hikâye', () => storyPage(this.tale!, this.jobs.built, this.sosPage()), () => this.tale !== null);
     this.workPanel.addTab('records', 'Rekorlar', () => {
       const box = document.createElement('div'), note = document.createElement('p'), map = this.activeMapId, course = COURSES[map];
       note.className = 'work-note';
@@ -503,7 +540,7 @@ class OffroadProvingGroundApp {
     this.mp = new MultiplayerClient({
       onStatusChange: (status, room) => {
         this.hud.setMpStatus(status, room, this.remotePlayers.getCount());
-        if (status === 'offline') this.jobs.sync(null, this.physics);
+        if (status === 'offline') { this.jobs.sync(null, this.physics); this.roomSos = null; this.sos.reset(); }
         if (status !== 'connected' && this.radio.online) this.radio.setOnline(false);
         this.syncRoomControl();
         this.syncLobby();
@@ -691,6 +728,10 @@ class OffroadProvingGroundApp {
       },
       onWork: (work, joined) => this.jobs.sync(work, this.physics, joined),
       onWorkPaid: (id, q, n) => this.jobs.paid(this.physics, id, q, n),
+      onSos: (msg, joined) => {
+        if (msg.t === 'sos') this.roomSos = msg.s as SosState | null;
+        this.sos.hear(msg, joined);
+      },
       onStatsJoin: (room, rows, mine) => this.stats.join(room, rows, mine),
       onStats: (row, mine) => {
         this.stats.rows.set(row.id, row);
@@ -1128,13 +1169,22 @@ class OffroadProvingGroundApp {
     else if (!this.isUiModalOpen()) this.bigMap.toggle(true);
   }
 
+  /** The emergency on the page of the story */
+  private sosPage(): { text: string; buttons: Array<{ label: string; run: () => void }> } {
+    const S = this.sos, leads = this.mp.mayControlRoom(), done = (f: () => void) => () => { f(); this.workPanel.toggle(false); };
+    if (S.running) return { text: S.busy ? 'Hastalar sizi bekliyor.' : 'Ekip görevde.', buttons: [...(leads ? [{ label: 'Görevi iptal et', run: done(() => S.stop()) }] : S.busy ? [{ label: 'Görevden ayrıl', run: done(() => S.leave()) }] : [])] };
+    if (!leads) return { text: 'Serbest gezerken telsizden gelir. Oda kurucusu hemen de çağırabilir.', buttons: [] };
+    if (!S.possible) return { text: 'Serbest gezerken telsizden gelir. Önce eldeki iş bitsin.', buttons: [] };
+    return { text: 'Köylerden hasta haberi serbest gezerken telsizden gelir. Beklemek istemezsen telsizi şimdi dinle.', buttons: [{ label: 'Telsizi dinle', run: done(() => { S.call(); }) }] };
+  }
+
   private togglePhoto(): void {
     if (!this.garageOpen && !this.settingsPanel.open && !this.workPanel.open) this.photo.toggle();
   }
 
   private isUiModalOpen(): boolean {
     if (this.garageOpen) return true;
-    if (this.settingsPanel?.open || this.workPanel.open || this.photo.open) return true;
+    if (this.settingsPanel?.open || this.workPanel.open || this.photo.open || this.film?.on) return true;
     const helpModal = document.getElementById('help-modal');
     return Boolean(helpModal && !helpModal.classList.contains('hidden'));
   }
@@ -1168,6 +1218,7 @@ class OffroadProvingGroundApp {
       this.winchVisuals.setWorld(this.world);
       this.gpsMiniMap.setNavData(null);
       this.bigMap.setNavData(null);
+      this.sos.reset();
       this.jobs.setWorld(this.world, null, this.physics);
       this.ghost.load(null);
       this.hud.syncTeleportDropdown('proving_ground', undefined, 'rocks');
@@ -1226,7 +1277,10 @@ class OffroadProvingGroundApp {
       this.remotePlayers.setWorld(this.world);
       this.winchVisuals.setWorld(this.world);
       this.ghost.load(course && !course.region ? mapId : null);
+      this.sos.reset();
       this.jobs.setWorld(this.world, course ? this.trailRun!.trail : null, this.physics);
+      this.world.moving = this.sos.solid;
+      if (this.roomSos) this.sos.sync(this.roomSos, true);
       await this.warmUpShaders();
       this.gpsMiniMap.setNavData(next.getMapNavData());
       this.bigMap.setNavData(next.getMapNavData());
@@ -2735,12 +2789,14 @@ class OffroadProvingGroundApp {
 
     const modalOpen = this.isUiModalOpen();
     const timeScale = this.garageOpen ? 1.0 : SLOWMO_STEPS[this.slowMoIdx];
-    const simDt = this.photo.open && !this.mp.isConnected() ? 0 : rawDt * timeScale;
+    const simDt = this.film.on || (this.photo.open && !this.mp.isConnected()) ? 0 : rawDt * timeScale;
 
     const ctrl = modalOpen || this.lift.busy
       ? // Holding the brake at a standstill selects reverse, so the parking brake alone holds the truck.
         { throttle: 0, brake: this.physics.forwardSpeedMs > 0.5 ? 1 : 0, steer: 0, handbrake: true }
       : this.input.sample();
+    // The truck holds still by itself while it pulls the fallen tree
+    if (this.sos.pulling && Math.abs(ctrl.throttle) < 0.05) ctrl.handbrake = true;
     if (modalOpen) this.input.pads.poll(true); // the menu button still works
 
     this.remotePlayers.onAxles ??= (name, broken, added, dist) => {
@@ -2877,6 +2933,7 @@ class OffroadProvingGroundApp {
     this.care.update(simDt, this.physics, at.heading, this.world.stations ?? this.world.spawns, !this.garageOpen);
     if (!this.garageOpen && !onRope) this.jobs.update(simDt, this.physics, this.activeVehicleId, this.physics.impactSpeed, at.heading);
     this.story.update(rawDt);
+    if (this.driving && !this.garageOpen && !onRope && !this.film.on) this.sos.update(simDt, this.physics, at.heading, this.physics.impactSpeed);
     if (this.inRegion && this.driving && !this.garageOpen && !onRope) this.jobs.watchGates(at.x, at.z, this.physics.velocity.x, this.physics.velocity.z);
     if (!this.garageOpen && this.driving && simDt > 0 && !onRope) this.stats.update(simDt, this.physics, this.condition, this.jobs);
     this.impactFelt = Math.max(this.impactFelt * Math.exp(-rawDt * 14), this.physics.impactSpeed);
@@ -2925,7 +2982,7 @@ class OffroadProvingGroundApp {
     this.ghost.update(this.trailRun && COURSES[this.activeMapId] ? this.trailRun.running : null, this.interpPos, this.interpQuat, (x, z) => this.world.sampleGround(x, z).height);
 
     // Update active chunk streaming for large real-world maps (no-op on Test Parkuru!)
-    this.world.updateStreaming?.(this.interpPos);
+    this.world.updateStreaming?.(this.film.on ? this.film.focus : this.interpPos);
 
     // Flush any carved mud/sand ruts (local + remote friends!)
     this.world.flushRutUpdates();
@@ -3005,7 +3062,8 @@ class OffroadProvingGroundApp {
     }
 
     // Tight texel-snapped vehicle shadow + animated water + 3D catenary winch cables + soft particles + audio (using interpPos!)
-    this.env.updateSunFollow(this.interpPos);
+    this.env.updateSunFollow(this.film.on ? this.film.focus : this.interpPos);
+    this.env.weather.low = this.sos.running;
     this.env.updateVisuals(this.elapsed, null, null);
     this.world.updateWater?.(this.elapsed, this.env.sunDir);
     this.updateWinchCables();
@@ -3023,7 +3081,7 @@ class OffroadProvingGroundApp {
     if (this.garageOpen) this.radio.release();
     this.radioPanel.update();
     // The truck steps back during a call, for the ear and for the open microphone
-    const master = st.soundLevel * (this.radio.transmitting || this.radio.receiving ? 0.55 : 1);
+    const master = st.soundLevel * (this.radio.transmitting || this.radio.receiving ? 0.55 : this.radio.telling ? 0.7 : 1);
     if (Math.abs(this.audio.masterLevel - master) > 1e-6 || this.audio.engineLevel !== st.engineLevel) this.audio.setLevels(master, st.engineLevel);
     this.audio.setScene(view === 'cockpit' ? 'hood' : view, this.garageOpen, this.activeMapId, ctrl.throttle, this.camera);
     this.audio.update(this.physics, timeScale);
@@ -3041,6 +3099,7 @@ class OffroadProvingGroundApp {
     );
     this.audio.updateWinchAudio(reelingDir, audioTension, timeScale);
     if (this.photo.open) this.photo.update(rawDt);
+    else if (this.film.on) this.film.update(rawDt, this.camera);
     else this.updateCamera(rawDt);
     const camMode = CAMERA_MODES[this.camModeIdx];
     viewTarget.value.set(this.interpPos.x, this.interpPos.y + 0.35, this.interpPos.z, this.garageOpen || (camMode !== 'cockpit' && camMode !== 'hood') ? 1 : 0);
@@ -3089,7 +3148,7 @@ class OffroadProvingGroundApp {
               this._gpsFriends.push({ x: pos.x, z: pos.z, color: pr.color, name: pr.name });
             }
           }
-          const goal = this.jobs.target;
+          const goal = this.goal;
           if (goal) this._gpsFriends.push({ x: goal.x, z: goal.z, color: '#ffb02e', name: 'Hedef' });
           this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
           const heading = Math.atan2(this._fwd.x, this._fwd.z);
@@ -3108,7 +3167,7 @@ class OffroadProvingGroundApp {
       }
     }
 
-    this.jobs.guide.frame(this.camera, this.interpPos, this.photo.open || this.garageOpen);
+    this.jobs.guide.frame(this.camera, this.interpPos, this.photo.open || this.garageOpen || this.film.on);
     this.jobs.trailer?.draw(this.interpPos, this.interpQuat, rawDt);
     this.renderer.render(this.scene, this.camera);
   };

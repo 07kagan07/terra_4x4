@@ -2104,6 +2104,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   private fixedObstacles = 0;
 
   /** Trees, buildings and guardrails around the vehicle; the list is refreshed every few metres. */
+  /** Things that somebody moves about, such as a fallen tree */
+  moving: ReadonlyArray<Obstacle> = [];
   obstaclesNear(x: number, z: number): ReadonlyArray<Obstacle> {
     if (Math.hypot(x - this.obstacleCenter.x, z - this.obstacleCenter.y) > 6) {
       this.obstacleCenter.set(x, z);
@@ -2128,10 +2130,9 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       if (this.theme) add(this.theme.obstacles);
       this.fixedObstacles = out.length;
     }
-    if (this.traffic) {
-      this.obstacleList.length = this.fixedObstacles;
-      for (const o of this.traffic.near()) this.obstacleList.push(o);
-    }
+    this.obstacleList.length = this.fixedObstacles;
+    if (this.traffic) for (const o of this.traffic.near()) this.obstacleList.push(o);
+    for (const o of this.moving) if (Math.abs(o.x - x) < 14 && Math.abs(o.z - z) < 14) this.obstacleList.push(o);
     return this.obstacleList;
   }
 

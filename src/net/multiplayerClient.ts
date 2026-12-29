@@ -57,6 +57,8 @@ export interface MultiplayerClientEvents {
   /** `joined`: told on arrival */
   onWork: (work: RoomWork, joined: boolean) => void;
   onWorkPaid: (id: string, quality: number, players: number) => void;
+  /** Emergency call: where it stands, a tree that moves, the end */
+  onSos: (msg: Record<string, unknown>, joined: boolean) => void;
   /** The founder has started the room, or a player is ready */
   onStarted: () => void;
   onRoomsList: (rooms: RoomSummary[]) => void;
@@ -281,6 +283,7 @@ export class MultiplayerClient {
     return this.status === 'offline' || this.isDriving() || (this.isConnected() && (this.isHost() || this.started));
   }
 
+  sendSos(msg: Record<string, unknown>): void { this.sendRaw({ t: 'sos', ...msg }); }
   sendWork(msg: Record<string, unknown>): void { this.sendRaw({ t: 'work', ...msg }); }
 
   sendStats(n: number[]): void { if (this.isConnected()) this.sendRaw({ t: 'stats', n }); }
@@ -523,6 +526,7 @@ export class MultiplayerClient {
         this.events.onStarted();
         this.events.onStatsJoin(room, Array.isArray(msg.stats) ? (msg.stats as StatRow[]) : [], Number(msg.statId) || 0);
         if (msg.work) this.events.onWork(msg.work as RoomWork, true);
+        this.events.onSos({ t: 'sos', s: msg.sos ?? null }, true);
         this.sendRaw({ t: 'ping', ct: performance.now() });
         break;
       }
@@ -536,6 +540,12 @@ export class MultiplayerClient {
       }
       case 'session_end': {
         this.events.onSessionEnd(Array.isArray(msg.rows) ? (msg.rows as StatRow[]) : []);
+        break;
+      }
+      case 'sos':
+      case 'sos_tree':
+      case 'sos_paid': {
+        this.events.onSos(msg as unknown as Record<string, unknown>, false);
         break;
       }
       case 'work_paid': {

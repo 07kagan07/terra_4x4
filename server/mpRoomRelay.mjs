@@ -2,6 +2,7 @@ import { WebSocketServer } from 'ws';
 import { HTTPS_OFFSET } from './httpsTwin.mjs';
 import { codeFits, isLocked } from './mapLock.mjs';
 import { lanAddresses } from './selfSignedCert.mjs';
+import { onSos, sosJoined, sosLeft, sosView } from './sos.mjs';
 import { newWork, onWork, workBack, workJoined, workLeft, workView } from './work.mjs';
 
 const MAX_ROOM_PLAYERS = 8;
@@ -272,6 +273,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
       return;
     }
     workLeft(room, client, (m) => broadcastRoom(room, m));
+    sosLeft(room, client, (m) => broadcastRoom(room, m));
     if (room.hostId === client.id) {
       // The one who has been here longest takes over
       setHost(room, room.peers.values().next().value);
@@ -463,6 +465,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             listed: room.listed,
             started: room.started,
             work: workView(room),
+            sos: sosView(room),
             stats: [...room.stats.values()],
             statId: room.stats.get(key)?.id ?? 0,
             now: Date.now(),
@@ -476,6 +479,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             peer: peerSummary(client, false)
           }, client.id);
           if (back) broadcastRoom(room, { t: 'work', w: workView(room) }, client.id);
+          if (client.driving) sosJoined(room, client, (m) => broadcastRoom(room, m));
           if (founder) setHost(room, client);
           const laps = [...room.laps.values()];
           for (let i = 0; i < laps.length; i += 40) sendJson(ws, { t: 'laps', l: laps.slice(i, i + 40) });
@@ -490,6 +494,8 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           if (room.hostId === client.id && map && map !== room.map && (client.mayAll || !isLocked(map))) {
             room.map = map;
             room.work.jobs.clear();
+            room.sos = null;
+            broadcastRoom(room, { t: 'sos', s: null });
             room.work.built = {};
             // Whoever does not know the code cannot come along
             if (isLocked(map)) for (const p of [...room.peers.values()]) if (!p.mayAll) { removeClientFromRoom(p); refuseMap(p); }
@@ -502,6 +508,12 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
         case 'start': {
           const room = client.roomCode && rooms.get(client.roomCode);
           if (room && room.hostId === client.id) setStarted(room, true);
+          break;
+        }
+
+        case 'sos': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (room) onSos(room, client, msg, (m) => broadcastRoom(room, m));
           break;
         }
 
@@ -615,7 +627,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           if (!room || !room.started) return;
           const first = !client.lastState;
           client.lastState = msg.s;
-          if (first) workJoined(room, client, (m) => broadcastRoom(room, m));
+          if (first) { sosJoined(room, client, (m) => broadcastRoom(room, m)); workJoined(room, client, (m) => broadcastRoom(room, m)); }
           broadcastRoom(
             room,
             {

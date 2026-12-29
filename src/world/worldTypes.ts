@@ -84,6 +84,8 @@ export interface GameWorld extends HeightQueryWorld {
   resetSoilDeformation(): void;
   updateStreaming?(pos: THREE.Vector3, forceImmediate?: boolean): void;
   updateWater?(timeSec: number, sunDir: THREE.Vector3): void;
+  /** Solid things that somebody moves about */
+  moving?: ReadonlyArray<import('../physics/tireContactTypes').Obstacle>;
   /** Moving cars of the town */
   readonly traffic?: CityTraffic | null;
   getMapNavData?(): MapNavData;

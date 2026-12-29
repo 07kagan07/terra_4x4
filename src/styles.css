@@ -2340,3 +2340,18 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 /* Small screens: over the open trays, for the few seconds it is there */
 @media (max-width: 999px), (max-height: 520px) { .story-card { position: fixed; z-index: 30; top: max(56px, calc(env(safe-area-inset-top) + 46px)); left: 50%; transform: translateX(-50%); background: rgba(15, 23, 42, 0.96); } }
 @media (max-width: 640px) and (min-height: 521px) { .story-card { top: 120px; } }
+
+/* Emergency call: a short film with bars, and its box */
+.sos-film { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+.sos-film.hidden { display: none; }
+.sos-film::before, .sos-film::after { content: ''; position: absolute; left: 0; right: 0; height: 11vh; background: #000; }
+.sos-film::before { top: 0; }
+.sos-film::after { bottom: 0; }
+.sf-dark { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.4s; }
+.sos-film.dark .sf-dark { opacity: 1; }
+.sos-film p { position: absolute; left: 50%; bottom: calc(11vh + 14px); width: min(720px, 90vw); margin: 0; transform: translateX(-50%); color: #fff; font: 600 19px/1.45 var(--font); text-align: center; text-shadow: 0 2px 8px #000, 0 0 2px #000; }
+.sos-film p b { display: block; color: #ffb02e; font-size: 14px; }
+.sos-film button { position: absolute; right: 16px; bottom: calc(5.5vh - 17px); z-index: 1; min-height: 34px; padding: 0 14px; pointer-events: auto; }
+body.film :is(#hud, #touch-controls, .radio-set, .cinematic-vignette) { visibility: hidden; }
+.sos-chip { border-color: rgba(248, 113, 113, 0.65); }
+@media (max-width: 640px), (max-height: 520px) { .sos-film p { font-size: 15px; } }

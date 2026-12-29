@@ -122,6 +122,12 @@ export class Jobs {
   private hauled = 0;
   private escorted = 0;
   private hard = -1;
+  /** Used by the emergency call, which shares the map, the guide and the truck */
+  truck: VehiclePhysics | null = null;
+  get ground(): GameWorld | null { return this.world; }
+  get way(): TrailCourse | null { return this.course; }
+  /** Nobody in the room is at work */
+  get idle(): boolean { return !this.active && !this.work?.jobs.length; }
   private readonly chip = document.createElement('div');
   private readonly parts: HTMLElement[];
   private readonly up = new THREE.Vector3();
@@ -168,6 +174,7 @@ export class Jobs {
   get cargoOnBoard(): CargoKind | null { return this.active?.cargo && !this.trailer && (this.phase === 'haul' || this.phase === 'unload') ? this.active.cargo : null; }
 
   setWorld(world: GameWorld, course: TrailCourse | null, p: VehiclePhysics): void {
+    this.truck = p;
     if (this.world === world) return;
     if (this.active) this.end(p);
     this.world = world;

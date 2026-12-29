@@ -95,6 +95,9 @@ export class Weather {
   hour = DEFAULT_HOUR;
   flow = 0;
   kind: WeatherKind = 'acik';
+  /** Snow falls down to the valleys, not only on the mountains */
+  low = false;
+  private lies = false;
   /** Set once the player opens the panel or anything changes the weather. */
   wanted = false;
   /** Called after the player or the network changed something. */
@@ -201,7 +204,9 @@ export class Weather {
     for (const key of LOOK_KEYS) look[key] += (goal[key] - look[key]) * ease;
 
     // --- What falls, and what it does to the ground ---
-    const open = L.openMap();
+    // What has fallen in the valleys stays until it has melted
+    this.lies = this.low || (this.lies && this.snow > 0.02);
+    const open = L.openMap() && !this.lies;
     const line = this.kind === 'kar' ? (open ? SNOW_LINE : -1e4) : this.snow > 0.01 ? (open ? SNOW_LINE : -1e4) : 1e6;
     const frozen = this.kind === 'kar' ? smooth(line - 70, line + 70, this.y) : 0;
     const falling = clamp01((look.rain - 0.25) / 0.75);
