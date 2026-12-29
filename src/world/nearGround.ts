@@ -176,6 +176,8 @@ export class NearGround {
   detail: ((x: number, z: number, h: number, wayDist: number) => number) | null = null;
   private readonly live: Float32Array; // RG: undisturbed height, coarse height
   readonly fine: FineSoil;
+  /** Gets every piece of track, for the picture seen from afar: from, to, tyre width, wear 0..1, depth */
+  onTrack: ((x0: number, z0: number, x1: number, z1: number, width: number, worn: number, depth: number) => void) | null = null;
   private readonly soft = new Float32Array(NG_N * NG_N); // how far the soil can be pressed down
   private readonly slurry = new Float32Array(NG_N * NG_N);
   private readonly surf = new Uint8Array(NG_N * NG_N);
@@ -613,6 +615,7 @@ export class NearGround {
       : surf === S_ROCK ? 0 : surf === S_ICE ? 0.12 : 0.85;
     const smear = surf === S_MUD ? 0 : s.mudCoat;
     if (imprint < 0.02 && smear < 0.04) return;
+    this.onTrack?.(x0, z0, s.x, s.z, s.tireWidthM, Math.max(imprint, smear * 0.8), Math.min(s.sinkageM, this.soft[cell]));
 
     const dx = s.x - x0, dz = s.z - z0, len = Math.hypot(dx, dz);
     if (len < TREAD_CELL * 0.5 && slip < 0.2) return;

@@ -42,6 +42,8 @@ export interface GroundMaterialOptions {
   mid?: Record<string, { value: unknown }>;
   /** xy = world centre; fragments further than FAR_CUT from it are dropped (streamed roads) */
   farCut?: THREE.Vector3;
+  /** Picture of all tracks far around, see TrackMap ('near' and 'mid') */
+  trackMap?: THREE.Texture;
   /** GLSL condition on the world position `p` (xz): the moving patch only replaces the terrain mesh there */
   region?: string;
   /** GLSL that repaints `col` from the layer weights (`wA`, `wB`, `wRock`) and the world position `vGW` */
@@ -129,8 +131,11 @@ varying vec3 vGT; varying vec3 vGW; varying vec3 vGN;
 #ifdef G_NEAR
   uniform sampler2D uTread;
 #endif
-#ifdef G_CUT
+#if defined(G_CUT) || defined(G_FARTRK)
   uniform vec3 uNRect;
+#endif
+#ifdef G_FARTRK
+  uniform sampler2D uTrk;
 #endif
 #ifdef G_GRID
   uniform highp sampler2D uFD; uniform vec3 uPatchCut;
@@ -204,6 +209,26 @@ const FRAG_MAIN = `
                         textureLod(uFD, vFU + vec2(0.0, e), 0.0).r - textureLod(uFD, vFU - vec2(0.0, e), 0.0).r) / (2.0 * 0.85 * NCELL * 0.25);
       baseN = normalize(vec3(baseN.x - slope.x * baseN.y, baseN.y, baseN.z - slope.y * baseN.y));
     }
+  #endif
+  vec2 trk = vec2(0.0);
+  #ifdef G_FARTRK
+  {
+    // The picture wraps around, so it ends before the far side would show up again.
+    vec2 rd = abs(vGW.xz - uNRect.xy);
+    float seen = 1.0 - smoothstep(135.0, 165.0, max(rd.x, rd.y));
+    if (seen > 0.0) {
+      vec2 tUV = vGW.xz / 384.0;
+      trk = texture2D(uTrk, tUV).rg * seen;
+      #ifndef G_GRID
+        dig = -trk.g * 0.5;
+        if (trk.g > 0.01 && camD < 90.0) {
+          const float te = 1.0 / 2048.0;
+          vec2 slope = (vec2(texture2D(uTrk, tUV + vec2(te, 0.0)).g, texture2D(uTrk, tUV + vec2(0.0, te)).g) - vec2(texture2D(uTrk, tUV - vec2(te, 0.0)).g, texture2D(uTrk, tUV - vec2(0.0, te)).g)) * (0.5 / 0.375) * seen;
+          baseN = normalize(vec3(baseN.x + slope.x * baseN.y, baseN.y, baseN.z + slope.y * baseN.y));
+        }
+      #endif
+    }
+  }
   #endif
   // Fresh snow above the snow line lies on everything that is not too steep, thinner where tyres have dug.
   float fresh = 0.0;
@@ -280,6 +305,12 @@ const FRAG_MAIN = `
       bump += g * 1.5; col *= 1.0 - tr.r * 0.34;
     }
     smear = tr.g;
+    // Tracks from further back lost their tread pattern, but not their colour.
+    col *= 1.0 - max(0.0, trk.r * 0.34 - tr.r * 0.34);
+  #elif defined(G_FARTRK)
+    // Without the walls of the rut there is no shadow in it from here, so it is a little darker instead.
+    col *= 1.0 - trk.r * 0.34 - min(0.22, trk.g * 1.4);
+    col *= mix(vec3(1.0), vec3(0.84, 0.93, 1.02), trk.r * snowW);
   #endif
   #ifdef G_WELD
     // Shows only through hairline gaps between road ribbons, so it has to look like tarmac.
@@ -371,6 +402,7 @@ export function createGroundMaterial(
   if (mid || (!grid && opts.near)) defines.G_CUT = '';
   if (opts.region) defines.G_REGION = '';
   if (opts.lush) defines.G_LUSH = '';
+  if (opts.trackMap) defines.G_FARTRK = '';
   if (grid) { defines.G_GRID = ''; defines.NCELL = kind === 'near' ? '0.1875' : (1 / 6).toFixed(9); }
   if (opts.fine) { defines.G_FINE = ''; defines.FINE_N = '160'; }
   mat.defines = { ...mat.defines, ...defines };
@@ -387,6 +419,7 @@ export function createGroundMaterial(
     }
     if (opts.near) Object.assign(shader.uniforms, opts.near);
     if (opts.mid) Object.assign(shader.uniforms, opts.mid);
+    if (opts.trackMap) shader.uniforms.uTrk = { value: opts.trackMap };
     if (opts.farCut) shader.uniforms.uFarCut = { value: opts.farCut };
 
     let vs = shader.vertexShader.replace(

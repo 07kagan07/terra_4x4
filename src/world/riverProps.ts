@@ -7,6 +7,7 @@ import { layFall, layWater } from './riverWater';
 import { BASIN, FALL } from './riverValley';
 import { TRACK, type RiverTrail } from './riverTrail';
 import { clamp, hash, smooth } from './trailCourse';
+import { pondSurface } from './pond';
 
 /** Everything to look at in the rainy valley: water, plants, stones, bridges, camp, tea gardens, loggers and the highland village */
 
@@ -158,12 +159,7 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
   geos.push(...fall.geos);
   mats.push(...fall.mats);
   textures.push(...fall.textures);
-  const pud = t.pools.length === 0 ? null : mergeGeometries(t.pools.map((p) => {
-    const g = new THREE.RingGeometry(0.01, p.r * 1.35, 32, 7).rotateX(-Math.PI / 2).scale(p.long, 1, 1).rotateY(-Math.atan2(p.tz, p.tx)).translate(p.x, p.level, p.z), n = g.attributes.position, f = new Float32Array(n.count * 4);
-    for (let i = 0; i < n.count; i++) f.set([n.getX(i) - p.x, n.getZ(i) - p.z, p.level - top(n.getX(i), n.getZ(i)), -1], i * 4);
-    g.setAttribute('aFlow', new THREE.BufferAttribute(f, 4));
-    return g;
-  }), false);
+  const pud = t.pools.length === 0 ? null : mergeGeometries(t.pools.map((p) => pondSurface(p, top, true)), false);
   if (pud) { const m = new THREE.Mesh(pud, w.mats[0]); m.renderOrder = 5; geos.push(pud); group.add(m); }
 
   // --- plants ---------------------------------------------------------------------------------------------------------------
@@ -186,7 +182,7 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
     { from: 0, parts: [[kit.trees[k].crown, K.twig[k]], [kit.trees[k].trunk, K.bark]], shadow: true },
     { from: 72, parts: [[kit.trees[k].far, K.twigFar[k]], [kit.trees[k].trunk, K.bark]] },
     { from: 190, parts: [[kit.trees[k].far, K.twigFar[k]]] }
-  ], 430));
+  ], 760));
 
   const ferns = new Scatter(36), bushes = new Scatter(60);
   let id = 0;
@@ -208,8 +204,8 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
       }
     }
   }
-  ferns.build(near, [{ from: 0, parts: [[kit.fern, K.fern]] }], 72);
-  bushes.build(near, [{ from: 0, parts: [[kit.bush, K.bush]], shadow: true }], 150);
+  ferns.build(near, [{ from: 0, parts: [[kit.fern, K.fern]] }], 125);
+  bushes.build(near, [{ from: 0, parts: [[kit.bush, K.bush]], shadow: true }], 290);
 
   // --- tea ------------------------------------------------------------------------------------------------------------------
   const tea = new Scatter(72), used = new Set<string>(), a = sec('terrace')[0].from, b = t.sections[t.marks.tea[1]].to;
@@ -229,7 +225,7 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
     used.add(key);
     tea.add(px, top(px, pz) - 0.05, pz, yaw, 1.05 + 0.25 * hash(px | 0, pz | 0), 0.95 + 0.3 * hash(pz | 0, px | 0), 1.0);
   }
-  tea.build(near, [{ from: 0, parts: [[kit.hedge, K.tea]], shadow: true }, { from: 95, parts: [[kit.hedgeFar, K.tea]] }], 520);
+  tea.build(near, [{ from: 0, parts: [[kit.hedge, K.tea]], shadow: true }, { from: 95, parts: [[kit.hedgeFar, K.tea]] }], 760);
 
   // --- stones ---------------------------------------------------------------------------------------------------------------
   const R = [rock(1, 2, 1), rock(2, 2, 0.9), rock(3, 1, 0.15)], pebble = rock(5, 1, 0), big = [new Scatter(110), new Scatter(110)], wet = new Scatter(70), small = new Scatter(34);
@@ -270,9 +266,9 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
     big[i & 1].add(x, t.height(x, z) + r * 0.2, z, i, r * 1.2, r, r);
     solid(x, z, r * 0.7, r * 0.9);
   }
-  big.forEach((s, k) => s.build(near, [{ from: 0, parts: [[R[k], stone]], shadow: true }], 340));
-  wet.build(near, [{ from: 0, parts: [[R[2], stone]] }], 190);
-  small.build(near, [{ from: 0, parts: [[pebble, stone]] }], 58);
+  big.forEach((s, k) => s.build(near, [{ from: 0, parts: [[R[k], stone]], shadow: true }], 620));
+  wet.build(near, [{ from: 0, parts: [[R[2], stone]] }], 320);
+  small.build(near, [{ from: 0, parts: [[pebble, stone]] }], 95);
 
   layTimber(t, top, paint, group, add, solid, geos, (cam) => near.refresh(cam));
   if (!t.net) layPeople(t, top, add, solid, paint, cloth, group, textures, mats);

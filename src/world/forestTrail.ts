@@ -6,6 +6,7 @@ import { valueNoise, type NearBase } from './nearGround';
 import type { RegionNet } from './regionNet';
 import type { MapId } from './worldTypes';
 import { TrailCourse, Heights, bell, clamp, hash, smooth, spawnList, type CourseSpec, type Laid, type Station, type TrailFix, type TrailSection } from './trailCourse';
+import { pondSurface } from './pond';
 
 /**
  * The forest course: a loop of about twelve kilometres from a camp in the valley over a snowy pass and back, laid out
@@ -399,7 +400,7 @@ export class ForestTrail extends TrailCourse<Kind> {
     if (trunks.length) add(trunks, paint, 'TrailLogs');
 
     // Water
-    const discs: THREE.BufferGeometry[] = this.pools.map((p) => new THREE.CircleGeometry(p.r * 1.35, 28).rotateX(-Math.PI / 2).scale(p.long, 1, 1).rotateY(-Math.atan2(p.tz, p.tx)).translate(p.x, p.level, p.z));
+    const discs: THREE.BufferGeometry[] = this.pools.map((p) => pondSurface(p, top));
     if (discs.length) { const m = add(discs, water, 'TrailWater', false); m.receiveShadow = false; m.renderOrder = 5; }
 
     this.camp(group, add, tint, solid, top, paint, cloth, textures, mats);

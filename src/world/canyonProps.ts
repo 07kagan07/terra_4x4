@@ -6,6 +6,7 @@ import type { FoliageTextures } from '../render/groundLayers';
 import type { CanyonTrail } from './canyonTrail';
 import { valueNoise } from './nearGround';
 import { clamp, hash, smooth } from './trailCourse';
+import { pondSurface } from './pond';
 
 /** Colours, plants, rocks and landmarks of the red canyon course (see canyonTrail.ts) */
 
@@ -214,7 +215,7 @@ export function decorateCanyon(T: CanyonTrail, group: THREE.Group, top: Top, wat
   wu.uShallowColor.value.setHex(0x4f9a86);
   wu.uDeepColor.value.setHex(0x1b5a5c);
   for (const p of T.pools) {
-    const m = add([new THREE.CircleGeometry(p.r * 1.35, 32).rotateX(-Math.PI / 2).scale(p.long, 1, 1)], water, 'TrailWater', p.x, p.level, p.z, -Math.atan2(p.tz, p.tx));
+    const m = add([pondSurface(p, top)], water, 'TrailWater', 0, 0, 0);
     m.castShadow = m.receiveShadow = false;
     m.renderOrder = 5;
   }

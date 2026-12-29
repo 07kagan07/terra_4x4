@@ -13,6 +13,7 @@ import { HORIZON_SRGB } from '../render/sky';
 import { MG_CELL, MG_N, MidGround } from './midGround';
 import { NearGround, valueNoise, type NearBase } from './nearGround';
 import { createRealisticWaterMaterial } from './waterShader';
+import { TrackMap } from './trackMap';
 import { ASPHALT_TILE, createRoadMaterial, disposeRoadTextures } from '../render/roadMaterial';
 import { APRON, CityPlan, KERB, walkWidth, type CityJson } from './cityPlan';
 import { CityBuildings } from './cityBuildings';
@@ -281,12 +282,12 @@ const MAX_HOUSES = 700;
 const MAX_GREENHOUSES = 380;
 const MAX_PALMS = 450;
 const MAX_PINES = 9000;
-const MAX_PINES_NEAR = 260;
-const PINE_NEAR_RADIUS = 105; // full 3D trees inside, impostor cards outside
+const MAX_PINES_NEAR = 420;
+const PINE_NEAR_RADIUS = 140; // full 3D trees inside, impostor cards outside
 const MAX_CRAGS = 560;
 const MAX_GUARDRAILS = 900;
 const GRASS_TUFTS = 13000;
-const GRASS_FAR_TUFTS = 26000;
+const GRASS_FAR_TUFTS = 42000;
 /** Height of the drawn and physical tarmac above the surveyed deck (m) */
 const DECK_LIFT = 0.045;
 const ACROSS = [-1, 0, 1], ACROSS_FINE = [-1, -0.7, -0.35, 0, 0.35, 0.7, 1];
@@ -592,6 +593,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   private readonly near: NearGround;
   private readonly mid: MidGround;
   private readonly grassFar: THREE.Mesh;
+  /** Tracks as they are seen from afar */
+  private readonly tracks = new TrackMap();
   private readonly grass: THREE.Mesh;
   private readonly pine: PineAssets;
   private readonly propCache = new Map<number, ChunkProps>();
@@ -674,20 +677,21 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     );
 
     this.near = new NearGround((x, z, out) => this.evalNear(x, z, out), 1, true, theme !== null);
+    this.near.onTrack = (x0, z0, x1, z1, w, worn, d) => this.tracks.mark(x0, z0, x1, z1, w, worn, d);
     if (theme?.detail) this.near.detail = (x, z, h, d) => theme.detail!(x, z, h, d);
     this.mid = new MidGround(this.near.describeMid, this.near.uniforms.uNRect);
     this.mid.patched = !!theme?.fineWhere;
     // Chunks and dirt tracks are replaced by the ring wherever that lies
     const cut = { ...this.near.uniforms, uNRect: { value: this.mid.rect } };
     const look = theme?.look, region = theme?.fineWhere;
-    const midMat = createGroundMaterial('mid', tex.ground, { mid: this.mid.uniforms, look, region, lush: theme?.lush });
+    const midMat = createGroundMaterial('mid', tex.ground, { mid: this.mid.uniforms, trackMap: this.tracks.texture, look, region, lush: theme?.lush });
     this.mid.material = midMat;
-    const nearMat = createGroundMaterial('near', tex.ground, { near: this.near.uniforms, look, region, lush: theme?.lush });
+    const nearMat = createGroundMaterial('near', tex.ground, { near: this.near.uniforms, trackMap: this.tracks.texture, look, region, lush: theme?.lush });
     this.near.material = nearMat;
     this.terrainMat = createGroundMaterial('chunk', tex.ground, { near: cut, look, lush: theme?.lush });
     this.grass = createGrassField(tex.foliage, this.near.uniforms, GRASS_TUFTS);
     this.near.mesh.add(this.grass);
-    this.grassFar = createGrassField(tex.foliage, this.mid.uniforms, GRASS_FAR_TUFTS, { cell: MG_CELL, size: 136, n: MG_N });
+    this.grassFar = createGrassField(tex.foliage, this.mid.uniforms, GRASS_FAR_TUFTS, { cell: MG_CELL, size: 192, n: MG_N });
     this.mid.mesh.add(this.grassFar);
     if (theme?.lush) for (const g of [this.grass, this.grassFar]) (g.material as THREE.MeshStandardMaterial).color.setRGB(0.62, 1.02, 0.60);
     this.group.add(this.near.mesh, this.mid.mesh);
@@ -695,7 +699,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
 
 
     const makeRoadMat = (units: number, old = false) => {
-      const m = createRoadMaterial({ units, old, tread: this.near.uniforms.uTread, treadRect: this.near.uniforms.uNRect, farCut: this.backdropCut });
+      const m = createRoadMaterial({ units, old, tread: this.near.uniforms.uTread, treadRect: this.near.uniforms.uNRect, trackMap: this.tracks.texture, farCut: this.backdropCut });
       this.ownedMats.push(m);
       return m;
     };
@@ -2041,13 +2045,24 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.near.stamp(stamp);
   }
 
+  markTrack(s: WheelSoilStamp): void {
+    let worn = 0.85;
+    if (s.sinkageM < 0.004) {
+      const on = this.sampleGround(s.x, s.z).surface;
+      if (on === 'asphalt' || on === 'rock' || on === 'ice') worn = s.mudCoat * 0.8;
+    }
+    if (worn > 0.04) this.tracks.mark(s.prevX, s.prevZ, s.x, s.z, s.tireWidthM, worn, s.sinkageM);
+  }
+
   flushRutUpdates(): void {
     this.near.flush(this.renderer);
     this.mid.flush(this.renderer);
+    this.tracks.flush(this.renderer);
   }
 
   resetSoilDeformation(): void {
     this.near.clearRuts();
+    this.tracks.clear();
   }
 
   setGrassDensity(fraction: number): void {
@@ -2914,6 +2929,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     if (this.roadsPending) this.streamRoads(rix0, riz0, forceImmediate ? Infinity : performance.now() + ROAD_BUDGET_MS);
     this.near.recenter(pos.x, pos.z, forceImmediate);
     this.mid.recenter(pos.x, pos.z, forceImmediate);
+    this.tracks.recenter(pos.x, pos.z);
   }
 
   private chunkQueue: Array<{ ix: number; iz: number; dist: number; lod: 0 | 1 }> = [];
@@ -2974,6 +2990,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.disposed = true;
     this.near.dispose();
     this.mid.dispose();
+    this.tracks.dispose();
     this.grass.geometry.dispose();
     this.grassFar.geometry.dispose();
     for (const ch of this.terrainChunks.values()) this.disposeTerrainChunk(ch);

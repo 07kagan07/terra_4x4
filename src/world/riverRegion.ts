@@ -58,7 +58,7 @@ export const RIVER_REGION: RegionDef<Kind> = {
     widthOf, waveOf,
     gentle: { plain: 0.12, climb: 0.18, hills: 0.15, side: 0.12, mud: 0.05, clay: 0.085, machine: 0.04, fern: 0.15, roots: 0.10, terrace: 0.12, bog: 0.02, shelf: 0.07, whoops: 0.08, rocks: 0.08, meadow: 0.15, flow: 0.20 },
     upTo: { plain: 0.14, terrace: 0.13, mud: 0.05, clay: 0.092, machine: 0.055, climb: 0.19, hills: 0.24, side: 0.14, flow: 0.22, rocks: 0.10, whoops: 0.17, fern: 0.17, roots: 0.12, bog: 0.03, shelf: 0.09, meadow: 0.17 },
-    still: ['ford', 'bridge'], upright: ['bog', 'terrace', 'roots']
+    still: ['ford', 'bridge', 'bog'], upright: ['terrace', 'roots']
   },
   flat: (k) => (k === 'bog' ? 46 : k === 'meadow' ? 26 : k === 'ford' ? 26 : k === 'side' ? 20 : 0)
 };

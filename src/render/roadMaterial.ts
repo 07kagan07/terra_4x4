@@ -19,6 +19,8 @@ export interface RoadMaterialOptions {
   old?: boolean;
   tread: { value: THREE.Texture };
   treadRect: { value: THREE.Vector3 };
+  /** All tracks far around, see TrackMap */
+  trackMap: THREE.Texture;
   farCut: THREE.Vector3;
 }
 
@@ -33,6 +35,7 @@ export function createRoadMaterial(o: RoadMaterialOptions): THREE.MeshStandardMa
   m.onBeforeCompile = (s) => {
     s.uniforms.uTread = o.tread;
     s.uniforms.uNRect = o.treadRect;
+    s.uniforms.uTrk = { value: o.trackMap };
     s.uniforms.uFarCut = { value: o.farCut };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aLane; attribute float aAlong; varying vec4 vLane; varying float vAlong; varying vec2 vRoadXZ;')
@@ -40,7 +43,7 @@ export function createRoadMaterial(o: RoadMaterialOptions): THREE.MeshStandardMa
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec4 vLane; varying float vAlong; varying vec2 vRoadXZ;
-        uniform sampler2D uTread; uniform vec3 uNRect; uniform vec3 uFarCut;
+        uniform sampler2D uTread; uniform sampler2D uTrk; uniform vec3 uNRect; uniform vec3 uFarCut;
         float rdRough; float rdFlat; vec3 rdStone;
         float band(float x, float w, float aa) { return 1.0 - smoothstep(w - aa, w + aa, abs(x)); }`)
       .replace('#include <map_fragment>', `
@@ -115,7 +118,9 @@ export function createRoadMaterial(o: RoadMaterialOptions): THREE.MeshStandardMa
         if (max(rd.x, rd.y) < uNRect.z) {
           diffuseColor.rgb *= 1.0 - tr.r * 0.72;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.085, 0.056, 0.032), tr.g * 0.9);
-        }`)
+        }
+        float seen = (1.0 - smoothstep(135.0, 165.0, max(rd.x, rd.y))) * smoothstep(uNRect.z - 2.0, uNRect.z, max(rd.x, rd.y));
+        if (seen > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.085, 0.056, 0.032), texture2D(uTrk, vRoadXZ / 384.0).r * seen * 0.6);`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rdRough;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize(tbn * vec3((rdStone.xy * 2.0 - 1.0) * normalScale, 1.0));');
   };

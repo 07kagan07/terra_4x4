@@ -4,6 +4,7 @@ import { UNLIT, weatherSurface } from '../render/atmosphere';
 import type { GlacierTrail, Site } from './glacierTrail';
 import { valueNoise } from './nearGround';
 import { clamp, hash, smooth } from './trailCourse';
+import { pondSurface } from './pond';
 
 /** Everything that stands on the winter course: camp, poles, lift, hut, fishing huts, ice cliffs, boulders, wreck. */
 
@@ -197,7 +198,7 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
   many(capped(boulder(8), 0xc4d6e4, 0xeaf1f7, 0.3, 0, true), rough, blocks, 'AvalancheBlocks');
 
   // Water
-  const discs = t.pools.map((p) => new THREE.CircleGeometry(p.r * 1.35, 28).rotateX(-Math.PI / 2).scale(p.long, 1, 1).rotateY(-Math.atan2(p.tz, p.tx)).translate(p.x, p.level, p.z));
+  const discs = t.pools.map((p) => pondSurface(p, top));
   if (discs.length) {
     const lake = add(discs, water, 'TrailWater', false);
     lake.receiveShadow = false;

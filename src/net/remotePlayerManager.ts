@@ -218,6 +218,7 @@ export class RemotePlayerManager {
     TrackHistory.unpack(data, this._stamp, (s) => {
       this.history.put(s.x, s.z, s.prevX, s.prevZ, s.fwdX, s.fwdZ, s.sinkageM, s.tireWidthM, s.mudCoat);
       this.farTracks.add(s);
+      this.world.markTrack?.(s);
     });
   }
 
@@ -756,7 +757,10 @@ export class RemotePlayerManager {
             entry.prevWheelX[w] = wx; entry.prevWheelZ[w] = wz; entry.prevDepth[w] = depth;
             entry.hasWheelStamp[w] = true;
             if (near) this.press(st);
-            else if (depth > 0.004 || mudCoat > 0.1) this.farTracks.add(st);
+            else {
+              this.world.markTrack?.(st);
+              if (depth > 0.004 || mudCoat > 0.1) this.farTracks.add(st);
+            }
             continue;
           }
 

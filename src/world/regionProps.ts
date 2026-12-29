@@ -8,6 +8,7 @@ import { SPAN, WORK_AT, type Built, type Look, type Place, type RegionLook, type
 import { Nearby, rock } from './riverProps';
 import { layWater } from './riverWater';
 import { hash, type TrailCourse } from './trailCourse';
+import { pondSurface } from './pond';
 
 /** Everything to look at in a region: camp, village, quarry, depot, mast, signposts, and the places that are rebuilt */
 
@@ -308,7 +309,7 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     mats.push(...w.mats);
   }
   if (pools.length && !S0.own.pools) {
-    const g = mergeGeometries(pools.map((p) => new THREE.CircleGeometry(p.r * 1.35, 28).rotateX(-Math.PI / 2).scale(p.long, 1, 1).rotateY(-Math.atan2(p.tz, p.tx)).translate(p.x, p.level, p.z)), false)!, m = new THREE.Mesh(g, water);
+    const g = mergeGeometries(pools.map((p) => pondSurface(p, top)), false)!, m = new THREE.Mesh(g, water);
     m.name = 'TrailWater';
     m.renderOrder = 5;
     geos.push(g);
