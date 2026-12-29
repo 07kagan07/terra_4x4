@@ -1,50 +1,15 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OPEN, type SosTree } from '../../server/sos.mjs';
 import type { Obstacle } from '../physics/tireContactTypes';
 import type { VehiclePhysics } from '../physics/vehiclePhysics';
 import type { WinchAnchor } from '../world/testBenchTerrain';
 import type { GameWorld } from '../world/worldTypes';
+import { dropLook, scarShape, takeLook, treeShape } from './fallenTreeModel';
 
 /** Turning force that the root holds back (N m), and how slowly the trunk follows the rest */
 const HOLD = 7000, DRAG = 480000, FASTEST = 0.05;
 /** Where it comes to rest beside the road: turned by so much, and so far out (m) */
 const REST = 1.45, OUT = 2.3;
-
-const tint = (g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry => {
-  const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  g.deleteAttribute('uv');
-  return g.index ? g.toNonIndexed() : g;
-};
-const noise = (i: number, k: number): number => { const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); };
-
-/** Lies along +z, the root at 0 */
-function model(len: number): THREE.BufferGeometry {
-  const o: THREE.BufferGeometry[] = [tint(new THREE.CylinderGeometry(0.17, 0.36, len, 12, 5).rotateX(Math.PI / 2).translate(0, 0.34, len / 2), 0x5a4331)];
-  // The torn-out root plate
-  o.push(tint(new THREE.CylinderGeometry(1, 0.8, 0.35, 11).rotateX(Math.PI / 2).translate(0, 0.62, -0.15), 0x3b2c20));
-  for (let i = 0; i < 9; i++) { const a = i * 0.7; o.push(tint(new THREE.CylinderGeometry(0.03, 0.08, 0.9, 5).rotateZ(a).translate(-Math.sin(a) * 1.1, 0.62 + Math.cos(a) * 1.1, -0.2), 0x4a3728)); }
-  // The crown: ragged whorls of boughs, pressed flat below, with snow on what looks up
-  const green = new THREE.Color(0x2b4a31), dark = new THREE.Color(0x1d3323), snow = new THREE.Color(0xeef2f5), c = new THREE.Color(), RIM = 34, N = 17;
-  for (let k = 0; k < N; k++) {
-    const t = 0.24 + (k / N) * 0.76, r = (1.5 * (1.12 - t) + 0.24) * (0.82 + noise(k, 5) * 0.36), h = r * 0.62 + 0.2, z = t * len, pos: number[] = [], col: number[] = [];
-    const rim = Array.from({ length: RIM }, (_, i) => { const v = (i / RIM) * Math.PI * 2 + noise(k, 9), far = r * (i & 1 ? 0.6 + noise(i, k + 20) * 0.15 : 0.75 + noise(i, k) * 0.4), y = Math.cos(v) * far; return [Math.sin(v) * far * 1.12, Math.max(-0.3, y * 0.92), (i & 1 ? 0.2 : -0.12) * r]; });
-    for (let i = 0; i < RIM; i++) {
-      const p = rim[i], q = rim[(i + 1) % RIM], up = (p[1] + q[1]) / 2 / r;
-      pos.push(0, 0, h, p[0], p[1], p[2], q[0], q[1], q[2]);
-      const white = up > 0.35 && noise(i >> 1, k + 40) > 0.55;
-      for (const [x, y] of [[0, 0], p, q]) { c.copy(white && (x || y) ? snow : y < 0 ? dark : green).offsetHSL(0, 0, (noise(i + k * 7, 3) - 0.5) * 0.05); col.push(c.r, c.g, c.b); }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.computeVertexNormals();
-    o.push(g.translate(0, 0.4, z - h * 0.3));
-  }
-  return mergeGeometries(o, false)!;
-}
 
 /** A tree across the road that swings aside around its root when a winch pulls at it */
 export class FallenTree {
@@ -59,7 +24,9 @@ export class FallenTree {
   /** 0 = on the road .. 1 = rolled down beside it */
   private roll = 0;
   private readonly out: { x: number; z: number };
-  private readonly mesh: THREE.Mesh;
+  private readonly mesh = new THREE.Group();
+  /** Hole and torn twigs: they stay where the tree fell */
+  private readonly scar = new THREE.Group();
   private readonly start: number;
   private readonly tip = new THREE.Vector3();
   private readonly hook = new THREE.Vector3();
@@ -71,9 +38,16 @@ export class FallenTree {
     this.start = Math.atan2(-nx, -nz);
     this.len = off + hw + 1.6;
     this.anchor = { id: `sos-${i}`, position: new THREE.Vector3(), kind: 'tree' };
-    this.mesh = new THREE.Mesh(model(this.len), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }));
-    this.mesh.castShadow = this.mesh.receiveShadow = true;
-    scene.add(this.mesh);
+    // Every place grows its own tree
+    const seed = Math.round(Math.abs(x * 31 + z * 17)) + i * 7919, white = [[nx, nz], [-nx, -nz]].some(([p, q]) => world.sampleGround(x + p * (hw + 1.7), z + q * (hw + 1.7)).surface === 'snow') ? 0.9 : 0;
+    const look = takeLook(world), tree = treeShape(this.len, seed, white), scar = scarShape(world, this.root.x, this.root.z, this.start, this.len, seed, white);
+    const add = (to: THREE.Group, g: THREE.BufferGeometry, m: THREE.Material, casts: boolean): void => { const o = new THREE.Mesh(g, m); o.castShadow = casts; o.receiveShadow = true; to.add(o); };
+    add(this.mesh, tree.wood, look.wood, true);
+    add(this.mesh, tree.soil, look.soil, true);
+    add(this.mesh, tree.needles, look.needles, true);
+    add(this.scar, scar.soil, look.soil, false);
+    add(this.scar, scar.needles, look.needles, false);
+    scene.add(this.mesh, this.scar);
     for (let d = 0.2; d < this.len; d += 0.62) this.solid.push({ x: 0, z: 0, yMin: 0, yMax: 0, radius: 0.36 - 0.14 * (d / this.len), hx: 0, hz: 0, cos: 1, sin: 0 });
     world.winchAnchors.push(this.anchor);
     this.place();
@@ -85,7 +59,7 @@ export class FallenTree {
   private place(): void {
     const e = this.roll * this.roll * (3 - 2 * this.roll), a = this.start + this.shown + (Math.sign(this.shown) * REST - this.shown) * e, rx = this.root.x + this.out.x * e, rz = this.root.z + this.out.z * e, sx = Math.sin(a), sz = Math.cos(a), y = (d: number): number => this.world.sampleGround(rx + sx * d, rz + sz * d).height;
     const y0 = y(0.3), y1 = y(this.len * 0.95), ym = y(this.len * 0.5), lift = Math.max(0, ym - (y0 + y1) / 2);
-    this.mesh.position.set(rx, y0 + lift - 0.04, rz);
+    this.mesh.position.set(rx, y0 + lift - 0.04 - 0.16 * e, rz);
     this.mesh.rotation.set(-Math.atan2(y1 - y0, this.len), a, 0, 'YXZ');
     this.solid.forEach((o, k) => { const d = 0.2 + k * 0.62, h = y0 + lift + ((y1 - y0) * d) / this.len; o.x = rx + sx * d; o.z = rz + sz * d; o.yMin = h - 0.6; o.yMax = h + 0.8; });
     const d = this.len * 0.86;
@@ -123,8 +97,8 @@ export class FallenTree {
     const l = this.world.winchAnchors, i = l.indexOf(this.anchor);
     if (i >= 0) l.splice(i, 1);
     if (p.winch.anchor === this.anchor) p.releaseWinch();
-    this.scene.remove(this.mesh);
-    this.mesh.geometry.dispose();
-    (this.mesh.material as THREE.Material).dispose();
+    this.scene.remove(this.mesh, this.scar);
+    for (const o of [...this.mesh.children, ...this.scar.children]) (o as THREE.Mesh).geometry.dispose();
+    dropLook();
   }
 }

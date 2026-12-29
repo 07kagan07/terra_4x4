@@ -1,0 +1,380 @@
+import * as THREE from 'three';
+import { fitFov } from '../controls/cameraRig';
+import type { VehiclePhysics } from '../physics/vehiclePhysics';
+import { ShopMenu, type Damage } from '../ui/shopMenu';
+import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
+import { AutoShop } from '../world/autoShop';
+import { inShop, SHOP_SITES, shopPoint, type ShopSite } from '../world/shopSites';
+import type { GameWorld } from '../world/worldTypes';
+import type { Obstacle } from '../physics/tireContactTypes';
+import type { Career } from './career';
+import type { TruckCondition } from './condition';
+import { Person } from './people';
+import { SELL_BACK, TRAILER, UPGRADES, type UpgradeId } from './upgrades';
+
+export const SHOP_NAME = 'Ahmet Bayık Oto';
+/** What the shop takes for a broken half shaft */
+const AXLE_FEE = 120;
+const FADE = 0.42, REPAIR_S = 2.2;
+
+/** Where the camera looks at a part from, then what it looks at: to the left (x), above the floor, in front of the truck's middle. F = nose, R = tail */
+type View = [number, number, number, number, number, number];
+const VIEWS: Partial<Record<string, (F: number, R: number) => View>> = {
+  mudTires: (F) => [-2.5, 0.8, F + 1.3, -0.75, 0.42, F - 0.8], lift: () => [-3.4, 1.2, 3.2, 0, 0.6, 0], snorkel: (F) => [-2.6, 1.7, F + 1.2, -0.7, 1.3, F - 1.1],
+  winch: (F) => [-1.5, 1.1, F + 1.9, 0, 0.55, F], shafts: (_, R) => [-0.5, 0.3, R - 1.9, 0.1, 0.42, R + 0.6], chip: (F) => [-2.2, 1.2, F - 0.3, -0.8, 0.95, F - 1.5],
+  springs: (_, R) => [-0.5, 0.35, R - 1.5, 0.42, 0.6, R + 0.95], tank: () => [-2.9, 0.75, -0.6, -0.7, 0.35, -0.3], skid: (F) => [-1.3, 0.4, F + 1.9, 0, 0.42, F - 0.2],
+  lamps: (F) => [-1.8, 2.3, F + 1.7, 0, 1.75, F - 1.2]
+};
+
+interface Deps {
+  scene: THREE.Scene;
+  career: Career;
+  condition: TruckCondition;
+  physics: () => VehiclePhysics;
+  vehicle: () => VehicleId;
+  /** Why the truck cannot be taken in now */
+  refuse: () => string | null;
+  /** A trailer hangs on it: it is left exactly where it stands */
+  hitched: () => boolean;
+  /** Puts the truck down */
+  place: (x: number, z: number, heading: number) => void;
+  others: () => ReadonlyArray<{ position: THREE.Vector3 }>;
+  /** Other parts are on the truck now; `rides` = it stands differently on its springs */
+  fit: (rides: boolean) => void;
+  /** Truck and light change while the picture is black */
+  scenery: (indoor: boolean) => void;
+  opened: () => void;
+  left: () => void;
+  alert: (msg: string, level: 'warn' | 'danger' | 'success', ms: number) => void;
+  sound: (k: 'repair' | 'click' | 'door') => void;
+}
+
+/** "Ahmet Bayık Oto": the only place where trucks are mended and get other parts. */
+export class Workshop {
+  /** The picture belongs to the shop */
+  on = false;
+  /** Parts shown on the truck in place of what its owner has */
+  trying: ReadonlySet<UpgradeId> | null = null;
+  private readonly parked = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  private readonly building: AutoShop;
+  private readonly man: Person;
+  private readonly menu: ShopMenu;
+  private readonly dark = document.createElement('div');
+  private readonly prompt = document.createElement('button');
+  private world: GameWorld | null = null;
+  private map = '';
+  private open: Array<ShopSite & { id: string }> = [];
+  private site: ShopSite | null = null;
+  private poll = 0;
+  private stage: 'out' | 'in' | 'going' = 'out';
+  /** Seconds until the picture is black, and what happens then */
+  private black = 0;
+  private then: (() => void) | null = null;
+  private away = false;
+  private readonly back = { x: 0, z: 0, heading: 0 };
+  private pick: string | null = null;
+  private work = 0;
+  private yaw = 0.7;
+  private lift = 0.28;
+  private idle = 0;
+  private near = 0;
+  private readonly pos = new THREE.Vector3();
+  private readonly aim = new THREE.Vector3();
+  private readonly wantPos = new THREE.Vector3();
+  private readonly wantAim = new THREE.Vector3();
+  private readonly eye = new THREE.Vector3();
+  private cut = true;
+
+  constructor(host: HTMLElement, private readonly d: Deps) {
+    this.building = new AutoShop(() => 0);
+    this.building.root.visible = false;
+    d.scene.add(this.building.root);
+    this.man = new Person({ coat: 0x1f3f6e, trousers: 0x1f3f6e, hair: 0x2a2019, skin: 0xc98f68, hat: 'cap', hatColor: 0xb3261e, outfit: 'overall', beard: true }, 11);
+    this.man.root.position.set(this.building.man.x, 0.05, this.building.man.z);
+    this.man.root.rotation.y = this.building.man.yaw;
+    this.building.root.add(this.man.root);
+    this.dark.className = 'shop-dark';
+    this.prompt.type = 'button';
+    this.prompt.className = 'axle-chip shop-chip hidden';
+    this.prompt.innerHTML = `<b>🔧 ${SHOP_NAME}</b><span></span>`;
+    this.prompt.addEventListener('click', () => { this.prompt.blur(); this.enter(); });
+    host.append(this.prompt);
+    this.menu = new ShopMenu({
+      pick: (id) => this.show(id), act: () => this.act(), leave: () => this.leave(),
+      drag: (dx, dy) => { this.yaw -= dx * 0.006; this.lift = Math.min(0.62, Math.max(0.02, this.lift + dy * 0.004)); this.idle = 5; if (this.pick && Math.abs(dx) + Math.abs(dy) > 1) this.near = 0; }
+    });
+    document.getElementById('app')!.append(this.dark);
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'Enter' || e.repeat || this.on || this.prompt.classList.contains('hidden') || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test((e.target as HTMLElement).tagName)) return;
+      e.preventDefault();
+      this.enter();
+    });
+  }
+
+  /** Where the others see the truck while it is inside */
+  get outside(): { p: THREE.Vector3; q: THREE.Quaternion } | null { return this.building.shutter > 0 ? this.parked : null; }
+
+  setWorld(w: GameWorld, map: string): void {
+    this.drop();
+    this.world = w;
+    this.map = map;
+    this.open = [];
+    this.site = null;
+    this.poll = 0;
+    this.building.root.visible = false;
+    w.walls = [];
+  }
+
+  /** Shops that are open, by the name of their place; the arrow to the nearest one leads to its door */
+  readonly doors: Record<string, { x: number; z: number; shop: true }> = {};
+
+  private refresh(x: number, z: number): void {
+    const w = this.world!, all = SHOP_SITES[this.map as keyof typeof SHOP_SITES] ?? {}, st = w.stations ?? w.spawns;
+    // Nobody finds himself inside a wall when a new shop opens around him
+    const now = Object.entries(all).filter(([id, s]) => (id in st) && (this.open.some((o) => o.id === id) || Math.hypot(s.x - x, s.z - z) > 11));
+    if (now.length === this.open.length) return;
+    this.open = now.map(([id, s]) => ({ id, ...s }));
+    for (const k of Object.keys(this.doors)) delete this.doors[k];
+    const walls: Obstacle[] = [];
+    for (const s of this.open) {
+      const y = w.sampleGround(s.x, s.z).height, cos = Math.cos(s.yaw), sin = Math.sin(s.yaw);
+      this.doors[s.id] = { ...shopPoint(s, this.building.bay.x, 8.5), shop: true };
+      for (const b of this.building.solids) walls.push({ ...shopPoint(s, b.x, b.z), yMin: y - 1, yMax: y + b.h, radius: 0, hx: b.hx, hz: b.hz, cos, sin });
+    }
+    w.walls = walls;
+    this.site = null;
+  }
+
+  /** Once per frame, whether somebody is inside or not */
+  update(dt: number, driving: boolean, x: number, z: number, speed: number): void {
+    this.menuTick(dt);
+    if (!this.world || !driving) { this.prompt.classList.add('hidden'); return; }
+    if ((this.poll -= dt) <= 0) {
+      this.poll = 0.5;
+      if (this.stage === 'out') this.refresh(x, z);
+      let best: ShopSite | null = null, far = 1600;
+      for (const s of this.open) { const q = Math.hypot(s.x - x, s.z - z); if (q < far) { far = q; best = s; } }
+      const r = this.building.root;
+      r.visible = best !== null;
+      if (best && best !== this.site) {
+        this.site = best;
+        r.position.set(best.x, this.world.sampleGround(best.x, best.z).height, best.z);
+        r.rotation.y = best.yaw;
+        r.updateMatrixWorld(true);
+      }
+    }
+    const s = this.site;
+    if (!s) { this.prompt.classList.add('hidden'); return; }
+    const { a, b } = inShop(s, x, z), close = Math.abs(a) < 9 && b > -6 && b < 18;
+    if (close || this.on) {
+      this.man.mood = this.work > 0 ? 'work' : this.on ? 'talk' : 'idle';
+      this.man.lookAt = this.on ? this.eye : this.d.physics().position;
+      this.man.update(dt);
+    }
+    if (this.on) return;
+    const here = Math.abs(a) < 6.5 && b > 2 && b < 15;
+    if (!close) this.away = true;
+    // Whoever drives through the door wants to go in
+    if (this.away && Math.abs(a - this.building.bay.x) < 2.4 && b > -3 && b < 5 && Math.abs(speed) < 16 && !this.d.hitched()) { this.away = false; this.enter(); return; }
+    const show = (here || (Math.abs(a) < 5 && b > -5 && b <= 2)) && Math.abs(speed) < 1.5;
+    this.prompt.classList.toggle('hidden', !show);
+    if (show) this.prompt.lastElementChild!.textContent = matchMedia('(pointer: coarse)').matches ? 'Dükkâna girmek için dokun' : 'Dükkâna girmek için Enter';
+  }
+
+  enter(): void {
+    if (this.on || !this.site) return;
+    const no = this.d.refuse();
+    if (no) { this.d.alert(no, 'warn', 2800); return; }
+    const s = this.site, p = this.d.physics();
+    this.on = true;
+    this.stage = 'going';
+    // The mechanic waves him in: no hitting the bench while the picture fades
+    p.velocity.multiplyScalar(Math.min(1, 2.5 / Math.max(0.1, p.velocity.length())));
+    this.prompt.classList.add('hidden');
+    document.body.classList.add('in-shop');
+    this.d.opened();
+    this.d.sound('door');
+    this.fade(() => {
+      const f = new THREE.Vector3(0, 0, 1).applyQuaternion(p.quaternion), B = this.building.bay;
+      Object.assign(this.back, { x: p.position.x, z: p.position.z, heading: Math.atan2(f.x, f.z) });
+      if (!this.d.hitched()) {
+        const free = [[3.7, 12.6], [-3.7, 12.6], [7.4, 12.6], [-7.4, 12.6], [0, 12.6], [0, 18.5]].map(([a, b]) => shopPoint(s, a, b)).find((q) => this.d.others().every((o) => Math.hypot(o.position.x - q.x, o.position.z - q.z) > 3.6));
+        if (free) Object.assign(this.back, free, { heading: s.yaw });
+        this.d.place(this.back.x, this.back.z, this.back.heading);
+      }
+      this.parked.p.copy(p.position);
+      this.parked.q.copy(p.quaternion);
+      const at = shopPoint(s, B.x, B.z);
+      this.d.place(at.x, at.z, s.yaw + Math.PI);
+      this.building.shutter = 1;
+      this.building.indoor(true);
+      this.d.scenery(true);
+      this.stage = 'in';
+      this.pick = null;
+      this.yaw = Math.PI - 0.8;
+      this.lift = 0.28;
+      this.idle = 0;
+      this.near = 0;
+      this.cut = true;
+      this.menu.toggle(true);
+      this.fill();
+    });
+  }
+
+  leave(): void {
+    if (this.stage !== 'in' || this.work > 0) return;
+    this.stage = 'going';
+    this.menu.toggle(false);
+    this.d.sound('door');
+    this.fade(() => this.out());
+  }
+
+  /** At once, without a fade: another map, the garage, a jump elsewhere */
+  drop(): void {
+    if (!this.on) return;
+    this.then = null;
+    if (this.building.shutter > 0) this.out();
+    else this.end();
+  }
+
+  private out(): void {
+    this.trying = null;
+    this.d.fit(true);
+    this.d.place(this.back.x, this.back.z, this.back.heading);
+    this.d.scenery(false);
+    this.building.indoor(false);
+    this.building.shutter = 0;
+    this.end();
+    this.d.left();
+  }
+
+  private end(): void {
+    this.on = false;
+    this.away = false;
+    this.stage = 'out';
+    this.work = 0;
+    this.black = 0;
+    this.dark.classList.remove('on');
+    this.menu.toggle(false);
+    document.body.classList.remove('in-shop');
+  }
+
+  private fade(then: () => void): void {
+    this.black = FADE;
+    this.then = then;
+    this.dark.classList.add('on');
+  }
+
+  private menuTick(dt: number): void {
+    if (this.then && (this.black -= dt) <= 0) {
+      const f = this.then;
+      this.then = null;
+      f();
+      this.dark.classList.remove('on');
+    }
+    if (this.work <= 0) return;
+    this.work -= dt;
+    this.menu.progress(1 - this.work / REPAIR_S);
+    if (this.work > 0) return;
+    const p = this.d.physics(), paid = this.d.career.pay(this.bill());
+    this.d.condition.repair();
+    p.axles.repair();
+    this.d.sound('repair');
+    this.d.alert(`🔧 Araç sapasağlam, depo dolu${paid ? ` (−${paid.toLocaleString('tr')} ₺)` : ''}`, 'success', 2600);
+    this.fill();
+  }
+
+  // --- what is wrong, what it costs ---
+
+  private damage(): Damage[] {
+    const c = this.d.condition, a = this.d.physics().axles, out: Damage[] = [], n = (v: number): number => { let k = 0; for (let i = 0; i < 4; i++) k += (v >> i) & 1; return k; };
+    const flats = n(c.flats) + (1 - c.spare), axles = n(a.broken), litres = Math.round(c.tank - c.fuel);
+    if (axles) out.push({ icon: '⚙️', text: axles > 1 ? `${axles} kırık aks` : 'Kırık aks', cost: axles * AXLE_FEE });
+    else if (Math.max(...a.wear) > 0.25) out.push({ icon: '⚙️', text: `Yorgun aks %${Math.round(Math.max(...a.wear) * 100)}`, cost: 0 });
+    if (flats) out.push({ icon: '🛞', text: `${flats} lastik`, cost: flats * 90 });
+    if (c.engine > 0.01) out.push({ icon: '🔥', text: `Motor hasarı %${Math.round(c.engine * 100)}`, cost: Math.round(c.engine * 500) });
+    if (litres > 0) out.push({ icon: '⛽', text: `${litres} litre yakıt`, cost: litres * 2 });
+    return out;
+  }
+
+  private bill(): number { return this.damage().reduce((s, q) => s + q.cost, 0); }
+
+  private fill(): void {
+    const { career } = this.d, v = this.d.vehicle();
+    this.menu.fill({ vehicle: v, money: career.money, own: career.has(v), trailer: career.trailer, damage: this.damage(), pick: this.pick });
+  }
+
+  /** A part is looked at: it is on the truck, but not paid */
+  private show(id: string | null): void {
+    if (this.stage !== 'in' || this.work > 0) return;
+    this.pick = id;
+    const own = this.d.career.has(this.d.vehicle()), part = UPGRADES.some((u) => u.id === id) ? (id as UpgradeId) : null;
+    this.wear(part && !own.has(part) ? new Set([...own, part]) : null);
+    this.near = part ? 1 : 0;
+    this.idle = 0;
+    this.d.sound('click');
+    this.fill();
+  }
+
+  private wear(next: ReadonlySet<UpgradeId> | null): void {
+    const own = this.d.career.has(this.d.vehicle()), was = this.trying ?? own, now = next ?? own;
+    this.trying = next;
+    this.d.fit((['lift', 'springs'] as const).some((k) => was.has(k) !== now.has(k)));
+  }
+
+  /** The confirming button: pay, take off, or mend */
+  private act(): void {
+    const id = this.pick, { career } = this.d, v = this.d.vehicle();
+    if (this.stage !== 'in' || this.work > 0 || !id) return;
+    if (id === 'repair') { if (this.damage().length) { this.work = REPAIR_S; this.menu.busy(); } return; }
+    if (id === 'trailer') {
+      const buy = !career.trailer;
+      if (!buy && this.d.hitched()) { this.d.alert('Römork yüklüyken satılmaz, önce teslim et', 'warn', 2600); return; }
+      if (!career.trade(buy)) return;
+      this.d.alert(buy ? '🚛 Römork senin! Ağır yük işleri açıldı, yük noktasında kendiliğinden bağlanır.' : `Römork satıldı (+${Math.round(TRAILER.price * SELL_BACK).toLocaleString('tr')} ₺)`, 'success', 4200);
+    } else {
+      const u = UPGRADES.find((o) => o.id === id)!, own = career.has(v).has(u.id);
+      if (own) career.sell(v, u.id);
+      else if (!career.buy(v, u.id)) return;
+      this.trying = null;
+      this.d.fit(true);
+      this.d.alert(own ? `${u.name} söküldü (+${Math.round(u.price * SELL_BACK).toLocaleString('tr')} ₺)` : `${u.icon} ${u.name} takıldı`, 'success', 2600);
+    }
+    this.d.sound('repair');
+    this.fill();
+  }
+
+  // --- camera ---
+
+  /** Around the truck, or close to the part that is being looked at */
+  camera(cam: THREE.PerspectiveCamera, dt: number, truck: THREE.Vector3): void {
+    const s = this.site!, B = this.building, y0 = B.root.position.y;
+    if (this.idle > 0) this.idle -= dt;
+    else if (!this.pick) this.yaw += dt * 0.16;
+    const o = VEHICLE_SPECS[this.d.vehicle()], v = this.pick ? VIEWS[this.pick]?.(o.wheelbase * (1 - o.frontWeightBias) + o.frontOverhang, -o.wheelbase * o.frontWeightBias - o.rearOverhang) : undefined, close = v && this.near > 0;
+    // In the frame of the building; the truck looks to its back wall
+    let a: number, b: number, h: number;
+    if (close) { a = B.bay.x - v[0]; b = B.bay.z - v[2]; h = v[1]; }
+    else { a = B.bay.x + Math.sin(this.yaw) * 5.6; b = B.bay.z + Math.cos(this.yaw) * 5.6; h = 0.7 + this.lift * 5; }
+    a = Math.min(4.4, Math.max(-4.4, a));
+    b = Math.min(4.5, Math.max(-4.2, b));
+    const q = shopPoint(s, a, b);
+    this.wantPos.set(q.x, y0 + Math.min(3.35, Math.max(0.3, h)), q.z);
+    if (close) { const t = shopPoint(s, B.bay.x - v[3], B.bay.z - v[5]); this.wantAim.set(t.x, y0 + v[4], t.z); }
+    else this.wantAim.set(truck.x, truck.y + 0.1, truck.z);
+    const k = this.cut ? 1 : 1 - Math.exp(-dt * 4.5);
+    this.cut = false;
+    this.pos.lerp(this.wantPos, k);
+    this.aim.lerp(this.wantAim, k);
+    cam.position.copy(this.pos);
+    this.eye.copy(this.pos);
+    cam.lookAt(this.aim);
+    // The truck stands in the part of the picture that the menu leaves free
+    const W = window.innerWidth, H = window.innerHeight, r = this.menu.rect(), side = r.width < W * 0.7;
+    const freeW = side ? W - r.width : W, freeH = side ? H : H - r.height;
+    cam.fov = Math.min(100, fitFov(48, freeW / freeH, close ? 52 : 62));
+    // fitFov means the free part; the whole picture is higher when the menu lies below
+    if (!side) cam.fov = Math.min(112, (2 * Math.atan(Math.tan((cam.fov * Math.PI) / 360) * (H / freeH)) * 180) / Math.PI);
+    cam.setViewOffset(W, H, side ? -r.width / 2 : 0, side ? 0 : r.height / 2, W, H);
+  }
+}

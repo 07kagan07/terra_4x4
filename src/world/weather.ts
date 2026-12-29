@@ -74,6 +74,7 @@ const LOOKS: Record<WeatherKind, Look> = {
   yagmur: { cover: 0.10, opacity: 1, grey: 1, sun: 0.06, amb: 1.30, fog: 0.0024, haze: 0.40, rain: 1, sky: 0.80 },
   kar: { cover: 0.12, opacity: 1, grey: 0.95, sun: 0.09, amb: 1.40, fog: 0.0048, haze: 0.68, rain: 1, sky: 0.94 }
 };
+const INDOOR: Look = { cover: 0.5, opacity: 0.88, grey: 0.12, sun: 0.95, amb: 1, fog: 0, haze: 0, rain: 0, sky: 1 };
 const LOOK_KEYS = Object.keys(LOOKS.acik) as (keyof Look)[];
 
 /** Snow falls above this height on the large map, rain below it. */
@@ -97,6 +98,8 @@ export class Weather {
   kind: WeatherKind = 'acik';
   /** Snow falls down to the valleys, not only on the mountains */
   low = false;
+  /** The picture shows the inside of the workshop: light as on a mild noon, nothing falls */
+  indoor = false;
   /** Snow is on its way: the winter programs of the ground are made ready quietly */
   expected = false;
   /** Depth of snow that an event asks for; `hidden` = the picture is black or cut, so it may change at once */
@@ -114,7 +117,7 @@ export class Weather {
   heldBy: string | null = null;
 
   readonly precipitation = new Precipitation();
-  private readonly look: Look = { ...LOOKS.acik };
+  private readonly air: Look = { ...LOOKS.acik };
   private readonly sunPos = new THREE.Vector3();
   private readonly moonPos = new THREE.Vector3();
   private readonly target = new THREE.Vector3();
@@ -167,7 +170,7 @@ export class Weather {
     this.wet = num(s.wet, 0, 1, this.wet);
     this.puddle = num(s.puddle, 0, 1, this.puddle);
     if (!this.hold || instant) this.snow = num(s.snow, 0, 1, this.snow);
-    if (instant) Object.assign(this.look, LOOKS[this.kind]);
+    if (instant) Object.assign(this.air, LOOKS[this.kind]);
     this.apply(0);
     this.onChange?.();
   }
@@ -205,12 +208,12 @@ export class Weather {
   }
 
   private apply(dt: number): void {
-    const { L, look, k } = this;
+    const { L, air, k } = this, look = this.indoor ? INDOOR : air;
     this.clock += dt;
     if (this.flow > 0) this.hour = (this.hour + (dt * this.flow) / 3600) % 24;
 
     const goal = LOOKS[this.kind], ease = 1 - Math.exp(-dt / 2.6);
-    for (const key of LOOK_KEYS) look[key] += (goal[key] - look[key]) * ease;
+    for (const key of LOOK_KEYS) air[key] += (goal[key] - air[key]) * ease;
 
     // --- What falls, and what it does to the ground ---
     // What has fallen in the valleys stays until it has melted
@@ -221,7 +224,7 @@ export class Weather {
     const edge = open ? SNOW_LINE : L.openMap() && this.sink < 1 ? SNOW_LINE - 400 * this.sink : -1e4;
     const line = this.kind === 'kar' || this.snow > 0.01 ? edge : 1e6;
     const frozen = this.kind === 'kar' ? (this.low ? 1 : smooth(line - 70, line + 70, this.y)) : 0;
-    const falling = clamp01((look.rain - 0.25) / 0.75);
+    const falling = clamp01((air.rain - 0.25) / 0.75);
     const rain = falling * (1 - frozen), snowfall = falling * frozen;
     const wetGoal = this.kind === 'yagmur' ? 1 : this.kind === 'kar' ? (open ? 0.75 : SNOW_DEFAULT_WET) : 0;
     const sunny = 0.35 + 0.65 * look.sun * clamp01(k.sunI / 3);
@@ -241,8 +244,9 @@ export class Weather {
     GROUND.rain = rain; GROUND.snowfall = snowfall; GROUND.hour = this.hour;
 
     // --- Sun and moon ---
-    this.solar(this.hour, DECL, this.sunPos);
-    this.solar(this.hour + 11.2, 0.16, this.moonPos);
+    const hour = this.indoor ? 12.6 : this.hour;
+    this.solar(hour, DECL, this.sunPos);
+    this.solar(hour + 11.2, 0.16, this.moonPos);
     const e = this.elevation;
     this.readKeys(e);
     const moonUp = smooth(-6, -10, e) * smooth(0.03, 0.16, this.moonPos.y);
@@ -334,6 +338,6 @@ export class Weather {
     WATER_LIGHT.uFogA.value[0] = look.fog;
     WATER_LIGHT.uFogA.value[1] = clamp01(look.haze * 1.4);
 
-    this.precipitation.update(this.clock, dt, rain, snowfall, u, L.scene);
+    this.precipitation.update(this.clock, dt, this.indoor ? 0 : rain, this.indoor ? 0 : snowfall, u, L.scene);
   }
 }

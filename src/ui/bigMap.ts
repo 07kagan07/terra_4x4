@@ -6,7 +6,7 @@ import { MapPainter } from './mapPainter';
 export interface MapStop { x: number; z: number; text: string; /** Where to go now, not later */ now: boolean }
 /** A place of a region and the flight there */
 export interface MapTrip { id: string; name: string; x: number; z: number; known: boolean; /** What the button says, or why there is none */ text: string; can: boolean }
-export interface BigMapView { trips: MapTrip[]; x: number; z: number; heading: number; friends: ReadonlyArray<GpsFriendMarker>; stops: MapStop[]; /** x and z in turn: way to the next goal */ path: number[]; left: number }
+export interface BigMapView { trips: MapTrip[]; x: number; z: number; heading: number; friends: ReadonlyArray<GpsFriendMarker>; stops: MapStop[]; shops: ReadonlyArray<{ x: number; z: number }>; /** x and z in turn: way to the next goal */ path: number[]; left: number }
 
 /** Every road is the same see-through black, so the land shows through; only the way to the goal has a colour */
 export const ROAD = 'rgba(0,0,0,.6)', SEA = '#5e9793';
@@ -279,6 +279,12 @@ export class BigMap {
     const unknown = new Set(v.trips.filter((t) => !t.known).map((t) => t.id)), picked = v.trips.find((t) => t.id === this.picked);
     this.showTrip(picked);
     for (const p of nav.checkpoints) dot(X(p.x), Y(p.z), v.trips.some((t) => t.id === p.id && t.known) ? 6 : 4, unknown.has(p.id) ? '#77828c' : '#e2e8f0');
+    for (const s of v.shops) {
+      const x = X(s.x), y = Y(s.z);
+      if (!inside(x, y)) continue;
+      dot(x, y, 9, '#dc2626', '#fff', 1.5);
+      g.font = '11px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText('🔧', x, y + 0.5);
+    }
     if (picked) { g.beginPath(); g.arc(X(picked.x), Y(picked.z), 13, 0, 7); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(); }
     taken.push([mx - 14, my - 14, 28, 28]);
     for (const s of v.stops) taken.push([X(s.x) - 11, Y(s.z) - 11, 22, 22]);

@@ -17,15 +17,13 @@ interface Deps {
   vehicle: () => VehicleId;
   take: (id: string) => void;
   cancel: () => void;
-  /** Buys the trailer or gives it back */
-  trade: (buy: boolean) => void;
-  /** Buys or sells for the current truck */
-  part: (id: (typeof UPGRADES)[number]['id'], buy: boolean) => void;
+  /** The nearest workshop, where parts are bought */
+  shop: () => string;
 }
 const LEVEL = ['', '🟢 kolay', '🟡 orta', '🟠 zor', '🔴 çok zor'];
 export const lira = (n: number): string => `${Math.round(n).toLocaleString('tr')} ₺`;
 
-/** Work, workshop and (added by others) further pages behind the J key. */
+/** Work, the parts one has and (added by others) further pages behind the J key. */
 export class WorkPanel {
   open = false;
   private tab = 'jobs';
@@ -38,8 +36,8 @@ export class WorkPanel {
   constructor(private readonly d: Deps) {
     this.root.className = 'overlay hidden';
     this.root.id = 'work-modal';
-    this.root.innerHTML = `<div class="help-card work-card" role="dialog" aria-label="İşler ve atölye">
-      <div class="help-head"><nav class="work-tabs"><button type="button" data-tab="jobs">İşler</button><button type="button" data-tab="parts">Atölye</button></nav><b class="work-money"></b><button type="button" class="hud-icon-btn" data-close aria-label="Kapat">✕</button></div>
+    this.root.innerHTML = `<div class="help-card work-card" role="dialog" aria-label="İşler ve parçalar">
+      <div class="help-head"><nav class="work-tabs"><button type="button" data-tab="jobs">İşler</button><button type="button" data-tab="parts">Parçalarım</button></nav><b class="work-money"></b><button type="button" class="hud-icon-btn" data-close aria-label="Kapat">✕</button></div>
       <div class="work-body"></div></div>`;
     document.getElementById('app')!.appendChild(this.root);
     this.body = this.root.querySelector('.work-body')!;
@@ -49,11 +47,9 @@ export class WorkPanel {
       const b = (e.target as HTMLElement).closest('button');
       if (e.target === this.root || b?.hasAttribute('data-close')) return this.toggle(false);
       if (!b) return;
-      const { tab, take, part } = b.dataset;
+      const { tab, take } = b.dataset;
       if (tab) { this.tab = tab; this.refresh(); }
       else if (take) { this.d.take(take); this.toggle(false); }
-      else if (part === 'trailer') { this.d.trade(b.dataset.buy === '1'); this.refresh(); }
-      else if (part) { this.d.part(part as never, b.dataset.buy === '1'); this.refresh(); }
       else if (b.hasAttribute('data-start')) { this.d.toStart(); this.toggle(false); }
       else if (b.hasAttribute('data-cancel')) { this.d.cancel(); this.refresh(); }
       b.blur();
@@ -101,7 +97,8 @@ export class WorkPanel {
       for (const e of this.body.querySelectorAll<HTMLElement>('[data-who]')) { const o = jobs.list.find((q) => q.id === e.dataset.who); e.textContent = o ? jobs.state(o).text : ''; }
       return;
     }
-    const own = career.has(v), row = (id: string, u: { icon: string; name: string; text: string; price: number }, has: boolean): string => `<div class="work-part${has ? ' own' : ''}"><span class="wj-i">${u.icon}</span><span class="wj-t"><b>${u.name}</b><small>${u.text}</small></span><button type="button" class="dt-btn${has ? '' : ' active'}" data-part="${id}" data-buy="${has ? 0 : 1}"${has || career.money >= u.price ? '' : ' disabled'}>${has ? 'Sök ve sat' : lira(u.price)}</button></div>`;
-    this.body.innerHTML = `<p class="work-note">${VEHICLE_SPECS[v].displayName} için. Parçalar her araca ayrı alınır, satınca parasının yarısı geri gelir.</p><div class="work-list parts">${row('trailer', TRAILER, career.trailer)}${UPGRADES.map((u) => row(u.id, u, own.has(u.id))).join('')}</div>`;
+    const own = career.has(v), row = (u: { icon: string; name: string; text: string }): string => `<div class="work-part own"><span class="wj-i">${u.icon}</span><span class="wj-t"><b>${u.name}</b><small>${u.text}</small></span></div>`;
+    const mine = [...(career.trailer ? [TRAILER] : []), ...UPGRADES.filter((u) => own.has(u.id))];
+    this.body.innerHTML = `<p class="work-note"><b>🔧 Ahmet Bayık Oto</b>: tamir ve bütün yükseltmeler dükkânda yapılır. ${this.d.shop()}</p>${mine.length ? `<div class="work-list parts">${mine.map(row).join('')}</div>` : `<p class="work-note">${VEHICLE_SPECS[v].displayName} için henüz parça almadın.</p>`}`;
   }
 }

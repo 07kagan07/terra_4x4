@@ -1,7 +1,7 @@
 import type { AxleStress } from '../physics/axleStress';
 import { axleList, WHEEL_NAMES } from '../physics/axleStress';
 
-interface Station { x: number; z: number }
+interface Station { x: number; z: number; shop?: true }
 interface Deps {
   alert: (msg: string, level: 'warn' | 'danger' | 'success', ms: number) => void;
   sound: (kind: 'creak' | 'snap' | 'repair', distanceM: number) => void;
@@ -15,7 +15,7 @@ const ARROWS = ['↑', '↖', '←', '↙', '↓', '↘', '→', '↗'];
 
 const capital = (s: string): string => s.charAt(0).toLocaleUpperCase('tr') + s.slice(1);
 
-/** Tells the driver what the half shafts are going through and mends them at the starting points of the map. */
+/** Tells the driver what the half shafts are going through and mends them at the posts of a course; elsewhere the workshop does. */
 export class AxleWatch {
   private readonly el = document.createElement('div');
   private readonly title = document.createElement('b');
@@ -79,7 +79,7 @@ export class AxleWatch {
       const q = Math.hypot(s.x - truck.x, s.z - truck.z);
       if (q < best) { best = q; near = s; }
     }
-    const here = best < STATION_R, still = Math.abs(truck.speed) < 0.4;
+    const here = best < STATION_R && !near?.shop, still = Math.abs(truck.speed) < 0.4;
     this.mending = here && still ? this.mending + dt : 0;
     if (this.mending >= REPAIR_S) {
       a.repair();
@@ -99,7 +99,7 @@ export class AxleWatch {
     else if (near) {
       const rel = Math.atan2(near.x - truck.x, near.z - truck.z) - truck.heading;
       const far = best < 1000 ? `${Math.round(best / 10) * 10} m` : `${(best / 1000).toFixed(1)} km`;
-      this.note.textContent = `Tamir noktası ${ARROWS[((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8]} ${far}`;
+      this.note.textContent = `${near.shop ? 'Ahmet Bayık Oto' : 'Tamir noktası'} ${ARROWS[((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8]} ${far}`;
     }
   }
 }

@@ -2551,8 +2551,12 @@ export class ProvingGroundWorld implements HeightQueryWorld {
     this.trackEngine.reset();
   }
 
+  walls: ReadonlyArray<Obstacle> = [];
+  private withWalls: { of: ReadonlyArray<Obstacle>; all: Obstacle[] } | null = null;
   obstaclesNear(): ReadonlyArray<Obstacle> {
-    return this.obstacles;
+    if (!this.walls.length) return this.obstacles;
+    if (this.withWalls?.of !== this.walls) this.withWalls = { of: this.walls, all: [...this.obstacles, ...this.walls] };
+    return this.withWalls.all;
   }
 
   private sampleRocksMaxHeight(x: number, z: number): number {

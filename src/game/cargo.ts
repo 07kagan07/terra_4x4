@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 import { truckShape } from '../vehicles/truckShape';
+import { TruckParts } from '../vehicles/truckParts';
+import { hasBit, packUpgrades, UPGRADES, type UpgradeId } from './upgrades';
 
 export type CargoId = 'logs' | 'barrels' | 'crates' | 'sand' | 'generator' | 'hay' | 'medic' | 'pipes' | 'tank' | 'beams' | 'digger' | 'stone' | 'cabin';
 export interface CargoKind { id: CargoId; icon: string; name: string; kg: number; /** how much a knock hurts it */ fragile: number }
@@ -205,27 +207,25 @@ export function bedOf(id: VehicleId): { y: number; z: number } {
   return b;
 }
 
-const pipe = (id: VehicleId): THREE.BufferGeometry => {
-  const key = `snorkel-${id}`;
-  let g = cache.get(key);
-  if (!g) {
-    const s = VEHICLE_SPECS[id], T = truckShape(s), x = id === 'rubicon' ? -0.765 : -(s.width / 2 - 0.115), z0 = T.doorFront + 0.16, pts = [[0.02, 1.0, z0 + 0.1], [-0.03, 1.08, z0 + 0.06], [0.03, 1.22, z0 - 0.14], [0.14, s.height - 0.24, z0 - 0.52], [0.16, s.height - 0.04, z0 - 0.6]].map(([dx, y, z]) => new THREE.Vector3(x + dx, y - s.cgHeight, z));
-    const end = pts[pts.length - 1];
-    g = mergeGeometries([tint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.036, 9), 0x1b1d1f), tint(new THREE.CylinderGeometry(0.055, 0.05, 0.13, 12).translate(end.x, end.y + 0.05, end.z), 0x222527), tint(new THREE.BoxGeometry(0.08, 0.1, 0.05).translate(end.x, end.y + 0.06, end.z + 0.05), 0x101112)], false)!;
-    g.userData.shared = true;
-    cache.set(key, g);
-  }
-  return g;
-};
+const sets = new Map<number, ReadonlySet<UpgradeId>>();
+/** The parts another player's truck carries, from the bits he sends. One set per combination, so it costs nothing per frame. */
+export function partSet(mask: number): ReadonlySet<UpgradeId> {
+  let s = sets.get(mask);
+  if (!s) sets.set(mask, (s = new Set(UPGRADES.filter((u) => hasBit(mask, u.id)).map((u) => u.id))));
+  return s;
+}
 
 /** Goods and visible parts on one truck, the player's own or somebody else's. */
 export class TruckExtras {
   private cargo: THREE.Mesh | null = null;
   private cargoId: string | null = null;
-  private snorkel: THREE.Mesh | null = null;
-  constructor(private readonly body: THREE.Group, private readonly vehicle: VehicleId) {}
+  private mask = 0;
+  private readonly parts: TruckParts;
+  constructor(private readonly body: THREE.Group, private readonly vehicle: VehicleId, wheels?: { wheelSpins: THREE.Object3D[] }) {
+    this.parts = new TruckParts(body, vehicle, wheels?.wheelSpins);
+  }
 
-  set(cargo: CargoId | null, snorkel: boolean): void {
+  set(cargo: CargoId | null, parts: ReadonlySet<UpgradeId>): void {
     if (cargo !== this.cargoId) {
       if (this.cargo) this.body.remove(this.cargo);
       this.cargo = null;
@@ -238,14 +238,9 @@ export class TruckExtras {
         this.body.add(this.cargo);
       }
     }
-    if (snorkel !== (this.snorkel !== null)) {
-      if (this.snorkel) { this.body.remove(this.snorkel); this.snorkel = null; }
-      else {
-        cargoMesh('hay'); // makes the shared material
-        this.snorkel = new THREE.Mesh(pipe(this.vehicle), material!);
-        this.snorkel.castShadow = true;
-        this.body.add(this.snorkel);
-      }
-    }
+    const mask = packUpgrades(parts);
+    if (mask === this.mask) return;
+    this.mask = mask;
+    this.parts.set(parts);
   }
 }

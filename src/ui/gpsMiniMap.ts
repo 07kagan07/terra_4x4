@@ -60,7 +60,8 @@ export class GpsMiniMap {
     headingRad: number,
     friends: ReadonlyArray<GpsFriendMarker>,
     /** Way to the goal of a job: x and z in turn */
-    guide: ReadonlyArray<number> = []
+    guide: ReadonlyArray<number> = [],
+    shops: ReadonlyArray<{ x: number; z: number }> = []
   ): GpsHudStats {
     const nav = this.nav;
     if (!nav || !this.ctx || !this.canvas) {
@@ -324,6 +325,24 @@ export class GpsMiniMap {
       ctx.arc(sx, sy, i === nextCpIdx ? 4.4 : 3.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+    }
+
+    // Workshops in sight
+    for (const s of shops) {
+      const sx = toScreenX(s.x, s.z), sy = toScreenY(s.x, s.z);
+      if (Math.hypot(sx - W * 0.5, sy - H * 0.5) > W * 0.44) continue;
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '7px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🔧', sx, sy + 0.5);
     }
 
     // Draw online multiplayer friends (clamped to radar edge if far away)

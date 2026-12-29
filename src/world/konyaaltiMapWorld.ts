@@ -19,6 +19,7 @@ import { APRON, CityPlan, KERB, walkWidth, type CityJson } from './cityPlan';
 import { CityBuildings } from './cityBuildings';
 import { PROP_LIMITS, createPropModels, type PropKind } from './cityProps';
 import { buildSquare, createFlatMaterial, type CitySquare, type StreetPiece, type StreetWorld } from './cityStreets';
+import { ShopYards } from './shopSites';
 import type { MapId, GameWorld, MapNavCheckpoint, MapNavData, MapPicture, MapSpot, MapRoadPolyline, NavWay, WorldBounds } from './worldTypes';
 
 export interface KonyaaltiMapJson {
@@ -947,6 +948,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       }
     }
 
+    this.yards = new ShopYards(this.mapId, (x, z) => this.evalHeightAndSurface(x, z).height);
     // Pre-stream around Konyaaltı Atatürk Blv spawn
     const sp0 = this.spawns.konyaalti ?? Object.values(this.spawns)[0] ?? { id: 'konyaalti', nameTr: 'Konyaaltı', x: 0, z: 0, headingRad: 0 };
     this.updateStreaming(new THREE.Vector3(sp0.x, 19, sp0.z), true);
@@ -954,6 +956,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
 
   /** What stands beside the roads, for the big map */
   private built: THREE.Object3D[] = [];
+  private yards: ShopYards | null = null;
   private readonly edgeTrees = new Map<number, Array<[number, number, number, number]>>();
   private readonly _probe: NearBase = { height: 0, coarse: 0, roadDist: 0, roadHalfW: 0, paved: 0, dirtRoad: 0, waterY: 0, wet: 0, dirt: 0, grass: 0, mud: 0, sand: 0, rock: 0, snow: 0, litter: 0, urban: 0, gap: 0, hard: 0 };
 
@@ -1898,6 +1901,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       h += (Math.min(h, -0.35) - h) * smoothstep(this._minRoadHalfW + 1, this._minRoadHalfW + 5, this._minRoadDist);
     }
 
+    if (!this._onRoad && this.yards?.at(x, z)) h += (this.yards.hit.y - h) * this.yards.hit.w * smoothstep(this._minRoadHalfW + 0.3, this._minRoadHalfW + 3, this._minRoadDist);
+
     if (this._onRoad) {
       return {
         height: h,
@@ -1961,6 +1966,13 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     out.dirt = b.dirt; out.grass = b.grass; out.mud = b.mud; out.sand = b.sand;
     out.rock = b.rock; out.snow = b.snow; out.litter = b.litter; out.wet = b.wet; out.ice = b.ice ?? 0;
     this.theme?.shape(x, z, out);
+    if (this.yards?.at(x, z)) {
+      const k = 1 - this.yards.hit.w;
+      out.grass *= k; out.mud *= k; out.litter *= k; out.rock *= k; out.wet *= k; out.sand *= k;
+      out.dirt += (1 - out.dirt) * (1 - k);
+      // Concrete lies on it: no lumps, no ruts
+      if (this.yards.hit.floor) { out.paved = out.hard = 1; out.dirtRoad = 0; if (this.theme) out.height = this.yards.hit.y; }
+    }
   }
 
   /** Lawns and bare yards between the houses instead of open country */
@@ -2106,6 +2118,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   /** Trees, buildings and guardrails around the vehicle; the list is refreshed every few metres. */
   /** Things that somebody moves about, such as a fallen tree */
   moving: ReadonlyArray<Obstacle> = [];
+  /** Walls of the workshops */
+  walls: ReadonlyArray<Obstacle> = [];
   obstaclesNear(x: number, z: number): ReadonlyArray<Obstacle> {
     if (Math.hypot(x - this.obstacleCenter.x, z - this.obstacleCenter.y) > 6) {
       this.obstacleCenter.set(x, z);
@@ -2132,6 +2146,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     }
     this.obstacleList.length = this.fixedObstacles;
     if (this.traffic) for (const o of this.traffic.near()) this.obstacleList.push(o);
+    for (const o of this.walls) if (Math.abs(o.x - x) < 20 && Math.abs(o.z - z) < 20) this.obstacleList.push(o);
     for (const o of this.moving) if (Math.abs(o.x - x) < 14 && Math.abs(o.z - z) < 14) this.obstacleList.push(o);
     return this.obstacleList;
   }
@@ -2755,7 +2770,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       const wx = x0 + r(1.37) * TERRAIN_CHUNK_SIZE, wz = z0 + r(4.91) * TERRAIN_CHUNK_SIZE;
       const s = this.evalHeightAndSurface(wx, wz);
       const h = s.height, roadGap = s.roadDist - s.roadHw;
-      if (h < 2.4 || roadGap < 3.8 || (this.theme && this.theme.cover(wx, wz, h) < 0)) continue;
+      if (h < 2.4 || roadGap < 3.8 || this.yards?.at(wx, wz) || (this.theme && this.theme.cover(wx, wz, h) < 0)) continue;
       if (this.plan && this.plan.urban(wx, wz) > 0.25) {
         if (this.streetGap(wx, wz) < 4 || this.plan.houseGap(wx, wz) < 2.4 || this.plan.areaAt(wx, wz)) continue;
       } else if (this.plan && this.plan.houseGap(wx, wz) < 2) continue;
@@ -2787,6 +2802,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       p.obstacles.push({ x: wx, z: wz, yMin: h - 1, yMax: h + 7 * sc, radius: 0.27 * sc, hx: 0, hz: 0, cos: 1, sin: 0 });
     }
     for (const [wx, wz, yaw, sc] of this.edgeTrees.get(key) ?? []) {
+      if (this.yards?.at(wx, wz)) continue;
       const h = this.evalHeightAndSurface(wx, wz).height;
       put(this.theme?.otherAt?.(wx, wz) ? p.others : p.pines, wx, h - 0.25, wz, yaw, sc, sc, sc);
       p.obstacles.push({ x: wx, z: wz, yMin: h - 1, yMax: h + 7 * sc, radius: 0.27 * sc, hx: 0, hz: 0, cos: 1, sin: 0 });

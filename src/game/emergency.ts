@@ -5,9 +5,11 @@ import type { VehiclePhysics } from '../physics/vehiclePhysics';
 import type { Shot } from '../ui/sosFilm';
 import type { TrailCourse } from '../world/trailCourse';
 import type { GameWorld } from '../world/worldTypes';
+import { Council } from './council';
 import { FallenTree } from './fallenTree';
 import { farText, type Jobs } from './jobs';
 import { LINES, PATIENTS, VILLAGES, type Patient } from './patients';
+import { PEOPLE_MATERIAL, Person, anyLook, restingHead, warmPerson, type PersonLook } from './people';
 import type { Obstacle } from '../physics/tireContactTypes';
 
 interface Spot { x: number; z: number }
@@ -72,18 +74,46 @@ const part = (g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry => {
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
   return g.index ? g.toNonIndexed() : g;
 };
-/** Somebody on a stretcher under a blanket, and a neighbour beside it */
+/** Faces of PATIENTS, in their order, and how large the body is */
+const FACES: Array<[Partial<PersonLook>, number]> = [
+  [{ hair: 0xcfcbc4, beard: true, skin: 0xcf9874 }, 0.97], [{ hair: 0x8d8a86, woman: true }, 0.94], [{ hair: 0x3a2416, woman: true, skin: 0xe0b090 }, 0.72], [{ hair: 0x3d2a1c, beard: true, skin: 0xc48a66 }, 1],
+  [{ hair: 0xd8d5cf, woman: true, skin: 0xd9a583 }, 0.92], [{ hair: 0x1c1614 }, 1.02], [{ hair: 0x5a3820, woman: true }, 0.95], [{ hair: 0x4a4440, beard: true, skin: 0xcf9874 }, 1]
+];
+/** Somebody on a stretcher under a blanket; the head lies at +z */
 function stretcher(k: number): THREE.BufferGeometry {
-  const o = [
-    part(new THREE.BoxGeometry(0.62, 0.05, 2).translate(0, 0.42, 0), 0xd8d2c4), part(new THREE.CapsuleGeometry(0.24, 1.15, 4, 10).rotateX(Math.PI / 2).scale(1, 0.75, 1).translate(0, 0.6, -0.15), [0xa23b32, 0x2f5d8a, 0x54704a, 0x8a6a35][k % 4]),
-    part(new THREE.SphereGeometry(0.125, 12, 9).translate(0, 0.62, 0.78), 0xd9a583), part(new THREE.BoxGeometry(0.42, 0.09, 0.3).translate(0, 0.49, 0.82), 0xf2efe8)
-  ];
-  for (const x of [-0.3, 0.3]) { o.push(part(new THREE.CylinderGeometry(0.02, 0.02, 2.4, 6).rotateX(Math.PI / 2).translate(x, 0.42, 0), 0x6a4a30)); for (const z of [-0.8, 0.8]) o.push(part(new THREE.CylinderGeometry(0.02, 0.02, 0.42, 6).translate(x, 0.21, z), 0x4b4b4b)); }
-  const s = 0.94 + (k % 3) * 0.05, coat = [0x39424e, 0x5b3f2e, 0x34523f][k % 3];
-  for (const x of [-0.1, 0.1]) o.push(part(new THREE.CylinderGeometry(0.075, 0.065, 0.8 * s, 8).translate(0.85 + x, 0.4 * s, 0.35), 0x2a2d33));
-  o.push(part(new THREE.CapsuleGeometry(0.2, 0.5 * s, 4, 10).translate(0.85, 1.1 * s, 0.35), coat), part(new THREE.SphereGeometry(0.115, 12, 9).translate(0.85, 1.62 * s, 0.35), 0xd9a583), part(new THREE.SphereGeometry(0.13, 12, 6, 0, 6.3, 0, 1.6).translate(0.85, 1.64 * s, 0.35), 0x7a2f2a));
-  for (const x of [-1, 1]) o.push(part(new THREE.CapsuleGeometry(0.055, 0.5 * s, 3, 7).rotateZ(x * 0.16).translate(0.85 + x * 0.24, 1.08 * s, 0.35), coat));
-  return mergeGeometries(o.map((g) => (g.deleteAttribute('uv'), g)), false)!;
+  const o: THREE.BufferGeometry[] = [], add = (g: THREE.BufferGeometry, hex: number): void => { const q = part(g, hex); q.deleteAttribute('uv'); o.push(q); }, [face, size] = FACES[k % FACES.length], wool = [0xa23b32, 0x2f5d8a, 0x54704a, 0x8a6a35][k % 4];
+  add(new THREE.BoxGeometry(0.6, 0.035, 1.94).translate(0, 0.42, 0), 0xc9c4b6);
+  for (const x of [-0.31, 0.31]) {
+    add(new THREE.CylinderGeometry(0.018, 0.018, 2.4, 8).rotateX(Math.PI / 2).translate(x, 0.42, 0), 0x8f969b);
+    for (const z of [-1.16, 1.16]) add(new THREE.CylinderGeometry(0.023, 0.023, 0.16, 8).rotateX(Math.PI / 2).translate(x, 0.42, z), 0x222222);
+    for (const z of [-0.78, 0.78]) add(new THREE.CylinderGeometry(0.016, 0.016, 0.42, 6).translate(x, 0.21, z), 0x6d7276);
+  }
+  for (const z of [-0.78, 0.78]) add(new THREE.CylinderGeometry(0.013, 0.013, 0.62, 6).rotateZ(Math.PI / 2).translate(0, 0.14, z), 0x6d7276);
+  // A pillow with soft edges
+  const cushion = new THREE.SphereGeometry(1, 16, 10), c = cushion.attributes.position;
+  for (let i = 0; i < c.count; i++) { const f = (v: number): number => Math.sign(v) * Math.abs(v) ** 0.55, x = f(c.getX(i)), y = c.getY(i), z = f(c.getZ(i)); c.setXYZ(i, x * 0.23, 0.5 + y * 0.055 - 0.02 * Math.exp(-((x / 0.4) ** 2)), 0.8 + z * 0.16); }
+  cushion.computeVertexNormals();
+  add(cushion, 0xe6e3db);
+  // The blanket: chest, legs and feet show through, the sides hang down
+  const blanket = (z0: number, z1: number, rows: number, up: number, hex: number): void => {
+    const g = new THREE.PlaneGeometry(2, 1, 20, rows), p = g.attributes.position, long = 1.5 * size;
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getX(i), z = z0 + (z1 - z0) * (p.getY(i) + 0.5), b = Math.min(1, Math.max(0, (0.58 - z) / long)), e = (m: number, w: number): number => Math.exp(-(((b - m) / w) ** 2)), x = u * 0.34;
+      const breast = 0.185 * e(0.18, 0.24) + 0.15 * e(0.42, 0.18), wide = 0.17 + 0.07 * e(0.15, 0.2), legs = 0.115 * (b > 0.4 ? 1 : 0) * Math.min(1, (b - 0.4) * 6) * (Math.exp(-(((Math.abs(x) - 0.09) / 0.075) ** 2)) + 0.25 * Math.exp(-((x / 0.09) ** 2))) * (b < 1 ? 1 : 0), feet = 0.12 * e(0.965, 0.05) * Math.exp(-(((Math.abs(x) - 0.08) / 0.075) ** 2));
+      const h = (breast * Math.exp(-((Math.abs(x) / wide) ** 3)) + legs + feet) * (0.75 + 0.25 * size), drop = Math.max(0, Math.abs(u) - 0.9) / 0.1;
+      p.setXYZ(i, x + 0.004 * Math.sin(z * 19) * drop, 0.452 + up + h + 0.004 * Math.sin(z * 23 + u * 5) - drop * (0.13 + 0.02 * Math.sin(z * 11)), z);
+    }
+    g.computeVertexNormals();
+    // Seen from above only: the plane faces up already
+    if (g.attributes.normal.getY(Math.floor(p.count / 2)) < 0) { const q = g.index!.array; for (let i = 0; i < q.length; i += 3) { const t = q[i]; q[i] = q[i + 1]; q[i + 1] = t; } g.computeVertexNormals(); }
+    add(g, hex);
+  };
+  blanket(-1.02, 0.56, 30, 0, wool);
+  blanket(0.42, 0.575, 4, 0.008, 0xe2ddd0);
+  // Face up, the top of the head away from the body
+  const head = restingHead({ coat: wool, trousers: 0, hair: 0x2a1d15, skin: 0xd9a583, hat: 'none', ...face }, k), t = new THREE.Matrix4().makeBasis(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0.18, 0.984), new THREE.Vector3(0, 0.984, -0.18)), z = 0.6 + 0.12 * size;
+  o.push(head.applyMatrix4(t.scale(new THREE.Vector3(size, size, size)).setPosition(0, 0.625, z)));
+  return mergeGeometries(o, false)!;
 }
 
 /** The emergency call: heard while roaming, told at the camp, then trees, patients and a careful way home */
@@ -103,7 +133,11 @@ export class Emergency {
   private pulled = 0;
   private told = { snow: false, film: false, free: false, late: false, near: false, calm: 0, ouch: 0, n: 0, all: false };
   private hintAt = 0;
-  private people: THREE.Mesh[] = [];
+  /** The patients who still wait, each with a neighbour */
+  private people: Array<{ bed: THREE.Mesh; by: Person; head: THREE.Vector3; eye: THREE.Vector3 }> = [];
+  /** Doctor and crew of the film */
+  private council: Council | null = null;
+  private nextAt = 0;
   /** The rules for one player alone */
   private readonly solo: SosRoom = { hostId: 'ben', peers: new Map([['ben', { id: 'ben', driving: true }]]), sos: null };
   private readonly chip = document.createElement('div');
@@ -119,6 +153,8 @@ export class Emergency {
     this.marker.add(new THREE.Mesh(new THREE.RingGeometry(2.7, 3, 48).rotateX(-Math.PI / 2), glow));
     this.marker.visible = false;
     scene.add(this.marker);
+    // The one material of all people is compiled with the map
+    scene.add(warmPerson());
   }
 
   private get world(): GameWorld | null { return this.jobs.ground; }
@@ -223,6 +259,7 @@ export class Emergency {
     if (old?.id !== s.id) {
       if (old) { this.close(); this.state = s; }
       this.age = 0;
+      this.nextAt = 0.5;
       this.wait = AGAIN;
       this.free = 0;
       this.ride = null;
@@ -255,15 +292,22 @@ export class Emergency {
     this.told.film = true;
     const S = this.state!, w = this.world!, c = w.spawns[CAMP], v = w.spawns[S.to], t = S.trees[0], n = S.n, k = S.trees.length;
     if (!this.mine!.here) { this.d.say(DOCTOR, LINES.film2(S.to, n), `sos-film2-${S.to}-${n}`, false); this.d.say(DOCTOR, LINES.film3(k), `sos-film3-${Math.min(2, k)}`, false); return; }
-    const who = DOCTOR.name, h = c.headingRad;
+    const who = DOCTOR.name, G = this.gather(), me = this.jobs.truck, trucks: Spot[] = this.d.others().map((o) => o.position), act = (dt: number, talk: boolean): boolean => { G.update(dt, talk); return !G.gone; }, village = (dt: number): boolean => { this.live(dt, null); return !G.gone; };
+    if (me) trucks.push(me.position);
+    G.begin(n, { x: t[0], z: t[1] }, trucks);
+    const at = G.spot;
     this.d.film([
-      { at: c, up: 1.5, a: h + 2.5, b: h + 1.7, far: 24, high: 8, closer: 0.25, who, text: LINES.film1, voice: 'sos-film1', snow: [0, 0.4] },
+      { at, up: 1.3, a: 0, b: 0, far: 5, high: 1.8, view: G.arrive, act, over: () => this.part(), who, text: LINES.film1, voice: 'sos-film1', snow: [0, 0.4] },
       { at: v, up: 4, a: 0.4, b: 1.3, far: 95, high: 34, closer: 0.3, who, text: LINES.film2(S.to, n), voice: `sos-film2-${S.to}-${n}`, snow: [0.85, 0.85] },
       { at: { x: t[0], z: t[1] }, up: 0.8, a: t[2] + 2.75, b: t[2] + 3.5, far: 15, high: 3.6, closer: 0.3, who, text: LINES.film3(k), voice: `sos-film3-${Math.min(2, k)}`, snow: [0.85, 0.85] },
-      { at: this.place(0), up: 0.8, a: v.headingRad + 0.7, b: v.headingRad + 0.1, far: 11, high: 3, closer: 0.25, who, text: LINES.film4(n), voice: `sos-film4-${n > 1 ? 2 : 1}`, snow: [0.85, 0.85] },
-      { at: c, up: 1.2, a: h + 0.9, b: h + 0.25, far: 15, high: 3.2, closer: 0.2, who, text: LINES.film5, voice: 'sos-film5', snow: [0.65, 0.8] }
+      { at: this.place(0), up: 0.8, a: v.headingRad + 0.7, b: v.headingRad + 0.1, far: 7.5, high: 2, closer: 0.25, act: village, who, text: LINES.film4(n), voice: `sos-film4-${n > 1 ? 2 : 1}`, snow: [0.85, 0.85] },
+      { at, up: 1.3, a: 0, b: 0, far: 5, high: 1.8, view: G.last, act, who, text: LINES.film5, voice: 'sos-film5', snow: [0.65, 0.8] }
     ]);
   }
+
+  /** Doctor and crew of the film */
+  private gather(): Council { const w = this.world!; return (this.council ??= new Council(this.scene, w, this.course, w.spawns[CAMP], this.state!.id)); }
+  private part(): void { this.council?.dispose(); this.council = null; }
 
   /** Where the k-th patient waits, beside the place where trucks stop */
   private place(k: number): Spot {
@@ -273,15 +317,33 @@ export class Emergency {
 
   private crowd(): void {
     const S = this.state!, left = S.crew.filter((m) => !m.got).length;
-    while (this.people.length > left) { const m = this.people.pop()!; this.scene.remove(m); m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+    while (this.people.length > left) this.home(this.people.pop()!);
     while (this.people.length < left) {
-      const k = this.people.length, p = this.place(k), m = new THREE.Mesh(stretcher(k + S.id), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
-      m.position.set(p.x, this.world!.sampleGround(p.x, p.z).height, p.z);
-      m.rotation.y = this.world!.spawns[S.to].headingRad + Math.PI / 2;
-      m.castShadow = true;
-      this.scene.add(m);
-      this.people.push(m);
+      const k = this.people.length, p = this.place(k), w = this.world!, bed = new THREE.Mesh(stretcher(k + S.id), PEOPLE_MATERIAL), h = w.spawns[S.to].headingRad + Math.PI / 2, side = k % 2 ? 1 : -1, by = new Person(anyLook((S.id % 997) + 300 + k * 7), (S.id % 71) + k * 3 + 1);
+      bed.position.set(p.x, w.sampleGround(p.x, p.z).height, p.z);
+      bed.rotation.y = h;
+      bed.castShadow = bed.receiveShadow = true;
+      // The neighbour stands at the shoulder and looks after the patient
+      const x = p.x + Math.cos(h) * 0.78 + Math.sin(h) * 0.42, z = p.z - Math.sin(h) * 0.78 + Math.cos(h) * 0.42;
+      by.root.position.set(x, w.sampleGround(x, z).height - 0.012, z);
+      by.root.rotation.y = h - Math.PI / 2 + side * 0.25;
+      by.mood = k % 3 === 1 ? 'idle' : 'listen';
+      this.scene.add(bed, by.root);
+      this.people.push({ bed, by, head: new THREE.Vector3(0, 0.7, 0.72).applyEuler(bed.rotation).add(bed.position), eye: new THREE.Vector3() });
     }
+  }
+  private home(m: Emergency['people'][number]): void { this.scene.remove(m.bed); m.bed.geometry.dispose(); m.by.dispose(); }
+
+  /** The people in the village: they look after the patient, and at whoever comes */
+  private live(dt: number, truck: THREE.Vector3 | null): void {
+    const v = this.state && this.world?.spawns[this.state.to];
+    if (!v || (truck && Math.hypot(v.x - truck.x, v.z - truck.z) > 150)) return;
+    this.people.forEach((m, i) => {
+      const b = m.by.root.position, turn = Math.sin(this.age * 0.31 + i * 2.1) + Math.sin(this.age * 0.17 + i);
+      if (truck && Math.hypot(b.x - truck.x, b.z - truck.z) < 45 && turn > -0.4) m.eye.set(truck.x, truck.y + 0.7, truck.z); else m.eye.copy(m.head);
+      m.by.lookAt = m.eye;
+      m.by.update(dt);
+    });
   }
 
   private start(): void {
@@ -307,8 +369,9 @@ export class Emergency {
     for (const t of this.trees) t.dispose(this.jobs.truck!);
     this.trees = [];
     this.solid.length = 0;
-    for (const m of this.people) { this.scene.remove(m); m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+    for (const m of this.people) this.home(m);
     this.people = [];
+    this.part();
     this.state = null;
     this.ride = null;
     this.free = 0;
@@ -333,7 +396,11 @@ export class Emergency {
     }
     this.age += dt;
     for (const t of this.trees) { t.update(dt); if (t.off && p.winch.anchor === t.anchor) { this.d.unhook(); this.d.sound('drop'); } }
-    if (!w || !m) { this.chip.classList.add('hidden'); this.marker.visible = false; return; }
+    if (!w || !m) { this.part(); this.chip.classList.add('hidden'); this.marker.visible = false; return; }
+    // While they drive to the camp the people of the film are made, one after another; without a film they go again
+    if (S.phase === 'call' && !this.told.film) { if (this.age > this.nextAt) { this.nextAt = this.age + 0.4; if (Math.hypot(w.spawns[CAMP].x - p.position.x, w.spawns[CAMP].z - p.position.z) < 400) this.gather().prepare(S.n); } }
+    else if (this.council) this.part();
+    this.live(dt, p.position);
     const pos = p.position, t = this.target!, dist = Math.hypot(t.x - pos.x, t.z - pos.z), still = p.velocity.lengthSq() < 0.25;
     let bar = 0;
     // The call is heard to its end before the camp counts

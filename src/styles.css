@@ -2361,3 +2361,69 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 body.film :is(#hud, #touch-controls, .radio-set, .cinematic-vignette) { visibility: hidden; }
 .sos-chip { border-color: rgba(248, 113, 113, 0.65); }
 @media (max-width: 640px), (max-height: 520px) { .sos-film p { font-size: 15px; } }
+
+/* Ahmet Bayık Oto: the workshop */
+body.in-shop :is(#hud, #touch-controls, .radio-set, .cinematic-vignette) { visibility: hidden; }
+.shop-dark { position: fixed; inset: 0; z-index: 70; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.35s; }
+.shop-dark.on { opacity: 1; pointer-events: auto; }
+.shop-chip { pointer-events: auto !important; cursor: pointer; padding: 10px 18px; font: 600 13.5px var(--font); border-color: #ef4444; color: #fff; }
+.shop-menu { position: fixed; inset: 0; z-index: 55; touch-action: none; cursor: grab; }
+.shop-menu.hidden { display: none; }
+.shop-card { position: absolute; left: 0; top: 0; bottom: 0; width: min(440px, 47vw); display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; cursor: default;
+  padding: max(16px, env(safe-area-inset-top)) 18px max(16px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); background: rgba(10, 14, 22, 0.86); border-right: 1px solid var(--border); color: var(--text); touch-action: auto; }
+.shop-card header { display: flex; align-items: center; gap: 12px; padding-bottom: 8px; border-bottom: 3px solid #dc2626; }
+.shop-card header > b { flex: 1; font: 800 19px/1.1 var(--font); letter-spacing: 0.02em; white-space: nowrap; }
+.shop-card header i { color: #f87171; font-style: normal; }
+.shop-card header strong { color: #4ade80; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.shop-card .dt-btn { min-height: 34px; padding: 0 12px; font-size: 12.5px; white-space: nowrap; }
+.shop-list { display: grid; grid-template-columns: 1fr; gap: 3px; }
+.shop-list button { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; background: rgba(255, 255, 255, 0.05); color: var(--text); font: 600 13.5px var(--font); text-align: left; cursor: pointer; }
+.shop-list button:hover { background: rgba(255, 255, 255, 0.11); }
+.shop-list button.sel { background: #fff; color: #10151f; }
+.shop-list b { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shop-list em { font-style: normal; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0.85; }
+.shop-list .own em { color: #4ade80; }
+.shop-list .own.sel em { color: #15803d; }
+.shop-list .dear:not(.sel) em { color: #fca5a5; }
+.shop-list .mend:not(.sel) { border-color: rgba(251, 191, 36, 0.6); }
+.shop-info { margin-top: auto; display: grid; gap: 8px; }
+.shop-info h3 { margin: 0; font-size: 17px; }
+.shop-info h3 small { color: #4ade80; font-size: 12px; font-weight: 600; }
+.shop-info p { margin: 0; color: #c3cedb; font-size: 13px; line-height: 1.45; }
+.shop-info ul { margin: 0; padding: 0; list-style: none; font-size: 13.5px; }
+.shop-info li { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid var(--border); }
+.shop-info .bar { display: grid; grid-template-columns: 118px 1fr auto; align-items: center; gap: 10px; font-size: 12.5px; }
+.shop-info .bar i { height: 7px; border-radius: 4px; background: linear-gradient(90deg, #e2e8f0 var(--a), #4ade80 var(--a) var(--b), rgba(255, 255, 255, 0.14) var(--b)); }
+.shop-info .bar i.less { background: linear-gradient(90deg, #e2e8f0 var(--a), #f87171 var(--a) var(--b), rgba(255, 255, 255, 0.14) var(--b)); }
+.shop-info .bar b { font-variant-numeric: tabular-nums; }
+.shop-act { display: flex; gap: 8px; }
+.shop-act .dt-btn { min-height: 44px; }
+.shop-act .go { --part: 0%; flex: 1; min-height: 44px; border: 0; border-radius: 9px; background: #dc2626; color: #fff; font: 700 15px var(--font); cursor: pointer; }
+.shop-act .go:hover:not(:disabled) { background: #ef4444; }
+.shop-act .go:disabled { background: #3b4454; color: #aab4c2; cursor: default; }
+.shop-act .go.running { background: linear-gradient(90deg, #16a34a var(--part), #3b4454 var(--part)); color: #fff; }
+/* Phone lying down: names in two columns, everything lower */
+@media (max-height: 700px) and (orientation: landscape) {
+  .shop-card { width: min(470px, 56vw); gap: 6px; padding-top: 8px; padding-bottom: 8px; }
+  .shop-card header { padding-bottom: 5px; gap: 8px; }
+  .shop-card header > b { font-size: 15px; }
+  .shop-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shop-list button { min-height: 29px; padding: 0 8px; gap: 6px; font-size: 11.5px; }
+  .shop-list em { font-size: 11px; }
+  .shop-info { gap: 4px; }
+  .shop-info h3 { display: none; }
+  .shop-info p { font-size: 11.5px; line-height: 1.3; }
+  .shop-info ul { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; font-size: 11.5px; }
+  .shop-info .bar { font-size: 11px; grid-template-columns: 100px 1fr auto; }
+  .shop-act .dt-btn, .shop-act .go { min-height: 36px; }
+}
+/* Phone upright: the truck above, the counter below */
+@media (orientation: portrait) {
+  .shop-card { top: auto; right: 0; width: auto; gap: 8px; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--border); }
+  .shop-card header > b { font-size: 15px; }
+  .shop-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shop-list button { min-height: 38px; padding: 0 8px; gap: 6px; font-size: 12px; }
+  .shop-list em { font-size: 11.5px; }
+  .shop-info { min-height: 152px; align-content: end; }
+}
+@media (max-height: 700px) and (orientation: landscape), (orientation: portrait) { .shop-list b { white-space: normal; line-height: 1.1; } }
