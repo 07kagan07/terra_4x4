@@ -28,7 +28,8 @@ export interface SosDeps {
   /** A line on the card; `now` = only if nobody is speaking */
   say: (who: Speaker, text: string, voice: string, cab: boolean, now?: boolean) => void;
   film: (shots: Shot[]) => void;
-  weather: (snow: boolean) => void;
+  /** The sky closes at the call, snow falls once everybody is at the camp, and clears in the end */
+  weather: (stage: 'gather' | 'snow' | 'calm') => void;
   /** Takes the rope off, for the friends too */
   unhook: () => void;
   earn: (n: number) => void;
@@ -100,7 +101,7 @@ export class Emergency {
   private sentAt = 0;
   private unsent = 0;
   private pulled = 0;
-  private told = { film: false, free: false, late: false, near: false, calm: 0, ouch: 0, n: 0, all: false };
+  private told = { snow: false, film: false, free: false, late: false, near: false, calm: 0, ouch: 0, n: 0, all: false };
   private hintAt = 0;
   private people: THREE.Mesh[] = [];
   /** The rules for one player alone */
@@ -131,6 +132,8 @@ export class Emergency {
   /** The rope of this truck is on a tree that still lies on the road */
   get pulling(): boolean { const w = this.jobs.truck?.winch; return Boolean(w?.active && this.trees.some((t) => t.anchor === w.anchor && !t.off)); }
   get running(): boolean { return this.state !== null; }
+  /** Everybody has heard about it: now it snows */
+  get snows(): boolean { return this.state?.phase === 'road'; }
   get possible(): boolean { return !this.state && this.jobs.region?.plan !== undefined && this.d.leads() && this.jobs.idle && this.villages().length > 0; }
 
   get target(): Spot | null {
@@ -223,14 +226,15 @@ export class Emergency {
       this.wait = AGAIN;
       this.free = 0;
       this.ride = null;
-      this.told = { film: joined && s.phase === 'road', free: false, late: false, near: false, calm: 0, ouch: 0, n: 0, all: false };
+      this.told = { snow: false, film: joined && s.phase === 'road', free: false, late: false, near: false, calm: 0, ouch: 0, n: 0, all: false };
       this.trees = s.trees.map((t, i) => new FallenTree(this.scene, w, t, i));
       this.solid.push(...this.trees.flatMap((t) => t.solid));
-      if (this.d.leads()) this.d.weather(true);
+      if (this.d.leads() && s.phase === 'call') this.d.weather('gather');
       if (!joined || s.phase === 'call') this.d.say(NERMIN, LINES.alarm(s.to, s.n), `sos-alarm-${s.to}-${s.n}`, false);
       if (this.mine) this.d.alert(`🚨 Acil çağrı: ${VILLAGES[s.to].at} ${s.n} hasta var. Kampa (Dörtyol) gelin`, 'danger', 7000);
     }
     s.ang.forEach((a, i) => { if (this.trees[i] && Math.abs(a - this.trees[i].angle) > 0.02) this.trees[i].angle = a; });
+    if (s.phase === 'road' && !this.told.snow) { this.told.snow = true; if (this.d.leads()) this.d.weather('snow'); }
     if (s.phase === 'road' && !this.told.film && this.mine) this.tell();
     if (this.cleared && !this.told.free && s.phase === 'road') { this.told.free = true; if (this.mine && !this.mine.got) this.d.say(NERMIN, LINES.free, 'sos-free', false); }
     if (this.mine?.got && !this.ride) this.start();
@@ -253,11 +257,11 @@ export class Emergency {
     if (!this.mine!.here) { this.d.say(DOCTOR, LINES.film2(S.to, n), `sos-film2-${S.to}-${n}`, false); this.d.say(DOCTOR, LINES.film3(k), `sos-film3-${Math.min(2, k)}`, false); return; }
     const who = DOCTOR.name, h = c.headingRad;
     this.d.film([
-      { at: c, up: 1.5, a: h + 2.5, b: h + 1.7, far: 24, high: 8, closer: 0.25, who, text: LINES.film1, voice: 'sos-film1' },
-      { at: v, up: 4, a: 0.4, b: 1.3, far: 95, high: 34, closer: 0.3, who, text: LINES.film2(S.to, n), voice: `sos-film2-${S.to}-${n}` },
-      { at: { x: t[0], z: t[1] }, up: 0.8, a: t[2] + 2.75, b: t[2] + 3.5, far: 15, high: 3.6, closer: 0.3, who, text: LINES.film3(k), voice: `sos-film3-${Math.min(2, k)}` },
-      { at: this.place(0), up: 0.8, a: v.headingRad + 0.7, b: v.headingRad + 0.1, far: 11, high: 3, closer: 0.25, who, text: LINES.film4(n), voice: `sos-film4-${n > 1 ? 2 : 1}` },
-      { at: c, up: 1.2, a: h + 0.9, b: h + 0.25, far: 15, high: 3.2, closer: 0.2, who, text: LINES.film5, voice: 'sos-film5' }
+      { at: c, up: 1.5, a: h + 2.5, b: h + 1.7, far: 24, high: 8, closer: 0.25, who, text: LINES.film1, voice: 'sos-film1', snow: [0, 0.4] },
+      { at: v, up: 4, a: 0.4, b: 1.3, far: 95, high: 34, closer: 0.3, who, text: LINES.film2(S.to, n), voice: `sos-film2-${S.to}-${n}`, snow: [0.85, 0.85] },
+      { at: { x: t[0], z: t[1] }, up: 0.8, a: t[2] + 2.75, b: t[2] + 3.5, far: 15, high: 3.6, closer: 0.3, who, text: LINES.film3(k), voice: `sos-film3-${Math.min(2, k)}`, snow: [0.85, 0.85] },
+      { at: this.place(0), up: 0.8, a: v.headingRad + 0.7, b: v.headingRad + 0.1, far: 11, high: 3, closer: 0.25, who, text: LINES.film4(n), voice: `sos-film4-${n > 1 ? 2 : 1}`, snow: [0.85, 0.85] },
+      { at: c, up: 1.2, a: h + 0.9, b: h + 0.25, far: 15, high: 3.2, closer: 0.2, who, text: LINES.film5, voice: 'sos-film5', snow: [0.65, 0.8] }
     ]);
   }
 
@@ -312,7 +316,7 @@ export class Emergency {
     this.chip.classList.add('hidden');
     this.marker.visible = false;
     this.jobs.guide.hide();
-    if (this.d.leads()) this.d.weather(false);
+    if (this.d.leads()) this.d.weather('calm');
     this.d.changed();
   }
 

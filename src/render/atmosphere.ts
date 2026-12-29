@@ -128,6 +128,8 @@ export function registerWeather<T extends THREE.Material>(mat: T): T {
 }
 
 type Program = { isReady(): boolean };
+/** One material needs a program of its own for each way it is drawn */
+const drawnAs = (o: THREE.Object3D): string => { const i = o as THREE.InstancedMesh; return i.isInstancedMesh ? (i.instanceColor ? 'tinted' : 'many') : 'one'; };
 
 /**
  * Rain and snow code costs time even when switched off by a uniform (larger shaders run narrower on integrated GPUs),
@@ -140,7 +142,7 @@ export class WeatherPrograms {
   private wet = false;
   private readonly todo: THREE.Material[] = [];
   private readonly hosts: THREE.Object3D[] = [];
-  private readonly other = new WeakMap<THREE.Material, Program>();
+  private readonly other = new WeakMap<THREE.Material, Map<string, Program>>();
   private readonly running: Program[] = [];
 
   private set(m: THREE.Material, on: boolean): void {
@@ -158,11 +160,13 @@ export class WeatherPrograms {
   /** Lists the materials of `scene` whose wet program is still missing. */
   collect(scene: THREE.Scene): void {
     this.hosts.length = 0;
-    const seen = new Set<THREE.Material>();
+    const seen = new Set<string>();
     scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-      if (!m || Array.isArray(m) || !surfaces.has(m) || seen.has(m) || this.other.has(m)) return;
-      seen.add(m);
+      if (!m || Array.isArray(m) || !surfaces.has(m)) return;
+      const as = drawnAs(o), key = m.uuid + as;
+      if (seen.has(key) || this.other.get(m)?.has(as)) return;
+      seen.add(key);
       this.hosts.push(o);
     });
     // The ground fills the screen, so it goes first.
@@ -187,7 +191,8 @@ export class WeatherPrograms {
     const program = compile(o);
     o.children = kids;
     if (program) {
-      this.other.set(m, program);
+      const all = this.other.get(m) ?? new Map<string, Program>();
+      this.other.set(m, all.set(drawnAs(o), program));
       this.running.push(program);
     }
     this.set(m, now);
@@ -203,7 +208,8 @@ export class WeatherPrograms {
     const m = this.todo.pop();
     if (!m || !surfaces.has(m)) return;
     const p = this.other.get(m);
-    if (!wanted || (p ? p.isReady() : this.hosts.length === 0)) this.set(m, wanted);
+    const waits = this.hosts.some((o) => (o as THREE.Mesh).material === m);
+    if (!wanted || (!waits && (p ? [...p.values()].every((q) => q.isReady()) : this.hosts.length === 0))) this.set(m, wanted);
     else this.todo.unshift(m);
   }
 }

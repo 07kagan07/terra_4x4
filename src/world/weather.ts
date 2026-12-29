@@ -97,7 +97,13 @@ export class Weather {
   kind: WeatherKind = 'acik';
   /** Snow falls down to the valleys, not only on the mountains */
   low = false;
+  /** Snow is on its way: the winter programs of the ground are made ready quietly */
+  expected = false;
+  /** Depth of snow that an event asks for; `hidden` = the picture is black or cut, so it may change at once */
+  hold: { snow: number; hidden: boolean } | null = null;
   private lies = false;
+  /** How far the snow line has come down from the mountains, 0..1 */
+  private sink = 0;
   /** Set once the player opens the panel or anything changes the weather. */
   wanted = false;
   /** Called after the player or the network changed something. */
@@ -138,6 +144,9 @@ export class Weather {
   get groundAffected(): boolean {
     return this.wet > 0 || this.snow > 0;
   }
+  get cover(): number {
+    return this.snow;
+  }
   get wetness(): number {
     return this.wet;
   }
@@ -157,7 +166,7 @@ export class Weather {
     if (s.kind && Object.prototype.hasOwnProperty.call(LOOKS, s.kind)) this.kind = s.kind;
     this.wet = num(s.wet, 0, 1, this.wet);
     this.puddle = num(s.puddle, 0, 1, this.puddle);
-    this.snow = num(s.snow, 0, 1, this.snow);
+    if (!this.hold || instant) this.snow = num(s.snow, 0, 1, this.snow);
     if (instant) Object.assign(this.look, LOOKS[this.kind]);
     this.apply(0);
     this.onChange?.();
@@ -207,8 +216,11 @@ export class Weather {
     // What has fallen in the valleys stays until it has melted
     this.lies = this.low || (this.lies && this.snow > 0.02);
     const open = L.openMap() && !this.lies;
-    const line = this.kind === 'kar' ? (open ? SNOW_LINE : -1e4) : this.snow > 0.01 ? (open ? SNOW_LINE : -1e4) : 1e6;
-    const frozen = this.kind === 'kar' ? smooth(line - 70, line + 70, this.y) : 0;
+    if (!this.lies) this.sink = 0;
+    else if (this.low) this.sink = this.hold?.hidden || this.snow < 0.01 ? 1 : Math.min(1, this.sink + dt / 25);
+    const edge = open ? SNOW_LINE : L.openMap() && this.sink < 1 ? SNOW_LINE - 400 * this.sink : -1e4;
+    const line = this.kind === 'kar' || this.snow > 0.01 ? edge : 1e6;
+    const frozen = this.kind === 'kar' ? (this.low ? 1 : smooth(line - 70, line + 70, this.y)) : 0;
     const falling = clamp01((look.rain - 0.25) / 0.75);
     const rain = falling * (1 - frozen), snowfall = falling * frozen;
     const wetGoal = this.kind === 'yagmur' ? 1 : this.kind === 'kar' ? (open ? 0.75 : SNOW_DEFAULT_WET) : 0;
@@ -220,7 +232,10 @@ export class Weather {
     else this.puddle = Math.max(pudGoal, this.puddle - (dt / 200) * sunny);
     this.wet = clamp01(this.wet);
     this.puddle = clamp01(this.puddle);
-    if (this.kind === 'kar') this.snow = clamp01(this.snow + (dt / 70) * falling);
+    if (this.hold) {
+      const d = this.hold.snow - this.snow;
+      this.snow += this.hold.hidden ? d : Math.sign(d) * Math.min(Math.abs(d), dt / 30);
+    } else if (this.kind === 'kar') this.snow = clamp01(this.snow + (dt / 70) * falling);
     else this.snow = Math.max(0, this.snow - (dt / 180) * (this.kind === 'yagmur' ? 1.6 : sunny));
     GROUND.wet = this.wet; GROUND.puddle = this.puddle; GROUND.snow = this.snow; GROUND.snowLine = line;
     GROUND.rain = rain; GROUND.snowfall = snowfall; GROUND.hour = this.hour;

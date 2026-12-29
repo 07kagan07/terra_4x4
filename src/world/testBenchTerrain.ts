@@ -2805,7 +2805,7 @@ export function setupProvingGroundScene(
     updateVisuals(time: number, hookPos?: THREE.Vector3 | null, anchorPos?: THREE.Vector3 | null) {
       sky.update(time);
       weather.update(time, followY);
-      programs.allowed = weather.wanted || (hud?.classList.contains('hidden') ?? false);
+      programs.allowed = weather.wanted || weather.expected || (hud?.classList.contains('hidden') ?? false);
       programs.update(weather.groundAffected);
       if (hookPos && anchorPos) {
         winchLine.visible = true;

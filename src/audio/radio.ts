@@ -6,6 +6,7 @@
  *
  * It has its own AudioContext: the game's one stops while the tab is hidden, the radio should not.
  */
+import { onAir } from './onAir';
 import { loadVoice } from './voice';
 
 export const RADIO_CHANNELS = 16;
@@ -114,11 +115,11 @@ export class Radio {
   private pollMs = 0;
   /** grows when packets come unevenly, shrinks again with every quiet call */
   private lead = LEAD_S;
-  private line: AudioBufferSourceNode | null = null;
+  private line: (() => void) | null = null;
   private lines = 0;
   /** Voice of somebody in the truck, without the sound of a radio */
   private beside!: GainNode;
-  /** People of the story over the radio: a big cab speaker, softer than the hand-held sets of the players */
+  /** People of the story over the radio: a CB set in the cab, see onAir */
   private told!: GainNode;
 
   constructor(private readonly link: RadioLink, private readonly hooks: RadioHooks) {
@@ -455,18 +456,21 @@ export class Radio {
     const ctx = this.ctx!, turn = ++this.lines, b = await loadVoice(ctx, key);
     if (!b || turn !== this.lines || ctx.state !== 'running') return 0;
     this.hush();
-    const src = ctx.createBufferSource(), g = this.gain(cab ? 0.9 : 0.8);
+    if (!cab) {
+      const stop = onAir(ctx, b, this.told, () => { if (this.line === stop) this.line = null; });
+      this.line = stop;
+      return b.duration;
+    }
+    const src = ctx.createBufferSource(), g = this.gain(0.9), stop = (): void => { try { src.stop(); } catch { /* has not begun */ } };
     src.buffer = b;
     src.connect(g);
-    if (cab) g.connect(this.beside);
-    else g.connect(this.filter('highpass', 190, 0.6)).connect(this.filter('peaking', 1700, 0.7, 2)).connect(this.filter('lowpass', 5600, 0.6)).connect(this.told);
-    if (!cab) this.burst(this.local, 0.07, 0.22);
-    src.onended = () => { src.disconnect(); g.disconnect(); if (this.line === src) { this.line = null; if (!cab) this.burst(this.local, 0.1, 0.3); } };
-    src.start(ctx.currentTime + (cab ? 0 : 0.1));
-    this.line = src;
+    g.connect(this.beside);
+    src.onended = () => { g.disconnect(); if (this.line === stop) this.line = null; };
+    src.start();
+    this.line = stop;
     return b.duration;
   }
-  hush(): void { const l = this.line; this.line = null; try { l?.stop(); } catch { /* has not begun */ } }
+  hush(): void { const l = this.line; this.line = null; l?.(); }
   /** Somebody of the story is speaking */
   get telling(): boolean { return this.line !== null; }
 

@@ -16,7 +16,7 @@ import { StoryRadio, storyPage } from './ui/storyRadio';
 import type { RegionNet } from './world/regionNet';
 import { Emergency } from './game/emergency';
 import type { SosState } from '../server/sos.mjs';
-import { SosFilm } from './ui/sosFilm';
+import { DEEP, SosFilm } from './ui/sosFilm';
 import { Career } from './game/career';
 import { CareWatch } from './game/care';
 import { TruckExtras } from './game/cargo';
@@ -459,10 +459,11 @@ class OffroadProvingGroundApp {
       nameOf: (id) => (id === this.mp.localId ? 'Sen' : this.remotePlayers.getPeerName(id) ?? 'Arkadaşın'),
       others: () => this.remotePlayers.getColliders(),
       say: (who, text, voice, cab, now) => this.story.say(who, text, voice, cab, now),
-      film: (shots) => { if (!this.garageOpen) { this.workPanel.toggle(false); this.film.play(this.world, shots); } },
-      weather: (snow) => {
+      film: (shots) => { if (!this.garageOpen) { this.workPanel.toggle(false); this.film.play(this.world, shots, this.env.weather.cover); } },
+      weather: (stage) => {
         const w = this.env.weather;
-        if (snow) { this.calmSky ??= w.kind; w.applyState({ kind: 'kar', snow: 0.75 }); }
+        if (stage === 'gather') { this.calmSky ??= w.kind; if (w.kind === 'acik') w.applyState({ kind: 'bulutlu' }); }
+        else if (stage === 'snow') { this.calmSky ??= w.kind; w.applyState({ kind: 'kar' }); }
         else { w.applyState({ kind: (this.calmSky ?? 'bulutlu') as typeof w.kind }); this.calmSky = null; }
         w.onChange?.();
         this.shareRoomSettings();
@@ -3063,7 +3064,10 @@ class OffroadProvingGroundApp {
 
     // Tight texel-snapped vehicle shadow + animated water + 3D catenary winch cables + soft particles + audio (using interpPos!)
     this.env.updateSunFollow(this.film.on ? this.film.focus : this.interpPos);
-    this.env.weather.low = this.sos.running;
+    const wx = this.env.weather;
+    wx.expected = this.sos.running;
+    wx.hold = this.film.snow ?? (this.sos.snows ? { snow: DEEP, hidden: false } : null);
+    wx.low = this.sos.snows && !(this.film.on && !wx.hold?.hidden);
     this.env.updateVisuals(this.elapsed, null, null);
     this.world.updateWater?.(this.elapsed, this.env.sunDir);
     this.updateWinchCables();

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import type { GameWorld } from '../world/worldTypes';
 
-export interface Shot { /** What is looked at, and how high above the ground */ at: { x: number; z: number }; up: number; /** Circle around it: from and to (rad), distance, height of the camera */ a: number; b: number; far: number; high: number; closer?: number; who: string; text: string; voice: string }
+export interface Shot { /** What is looked at, and how high above the ground */ at: { x: number; z: number }; up: number; /** Circle around it: from and to (rad), distance, height of the camera */ a: number; b: number; far: number; high: number; closer?: number; who: string; text: string; voice: string; /** Snow on the ground at the beginning and at the end of it, 0..1 */ snow: [number, number] }
 interface Deps { speak: (key: string) => Promise<number>; hush: () => void; stream: (p: THREE.Vector3) => void; done: () => void }
+
+/** Snow on the ground when the film is over */
+export const DEEP = 0.8;
 
 /** A short film told in the real landscape, with bars, a spoken line and its words */
 export class SosFilm {
@@ -14,6 +17,11 @@ export class SosFilm {
   private i = -1;
   private t = 0;
   private long = 6;
+  private closing = false;
+  /** Snow that lay before, and that lies now */
+  private base = 0;
+  private lying = 0;
+  private away = 0;
   private world: GameWorld | null = null;
   private readonly from = new THREE.Vector3();
 
@@ -26,7 +34,20 @@ export class SosFilm {
     window.addEventListener('keydown', (e) => { if (this.on && (e.code === 'Escape' || e.code === 'Enter')) this.end(); });
   }
 
-  play(world: GameWorld, shots: Shot[]): void {
+  /** What the weather has to show now; it jumps only while the picture is black */
+  get snow(): { snow: number; hidden: boolean } | null {
+    if (!this.on) return null;
+    if (this.closing) return { snow: this.t > 0.42 ? DEEP : this.lying, hidden: true };
+    if (this.i < 0) return { snow: this.base, hidden: this.t > 0.42 };
+    const [a, b] = this.shots[this.i].snow, k = Math.min(1, this.t / this.long);
+    return { snow: (this.lying = Math.max(this.base, a + (b - a) * k * k * (3 - 2 * k))), hidden: true };
+  }
+
+  play(world: GameWorld, shots: Shot[], snow: number): void {
+    this.base = this.lying = snow;
+    this.closing = false;
+    clearTimeout(this.away);
+    this.box.classList.remove('out');
     this.world = world;
     this.shots = shots;
     this.on = true;
@@ -54,8 +75,10 @@ export class SosFilm {
   update(dt: number, camera: THREE.PerspectiveCamera): void {
     if (!this.on) return;
     this.t += dt;
+    if (this.closing) { if (this.t > 0.5) this.finish(); return; }
     if (this.t > this.long - 0.45) this.box.classList.add('dark');
     if (this.t > this.long) this.next();
+    if (this.closing) return;
     const s = this.shots[Math.max(0, this.i)], w = this.world!;
     if (!this.on || this.i < 0) return;
     const k = Math.min(1, this.t / this.long), a = s.a + (s.b - s.a) * k, r = s.far * (1 - (s.closer ?? 0) * k), x = s.at.x + Math.sin(a) * r, z = s.at.z + Math.cos(a) * r;
@@ -66,10 +89,19 @@ export class SosFilm {
   }
 
   end(): void {
-    if (!this.on) return;
-    this.on = false;
+    if (!this.on || this.closing) return;
+    // A moment of black, in which the camera and the snow change
+    this.closing = true;
+    this.t = this.i >= this.shots.length ? 0.43 : 0;
+    this.box.classList.add('dark');
     this.d.hush();
-    this.box.classList.add('hidden');
+  }
+
+  private finish(): void {
+    this.on = false;
+    this.box.classList.add('out');
+    this.box.classList.remove('dark');
+    this.away = window.setTimeout(() => this.box.classList.add('hidden'), 900);
     document.body.classList.remove('film');
     this.d.done();
   }
