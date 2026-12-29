@@ -118,6 +118,8 @@ export class Radio {
   private lines = 0;
   /** Voice of somebody in the truck, without the sound of a radio */
   private beside!: GainNode;
+  /** People of the story over the radio: a big cab speaker, softer than the hand-held sets of the players */
+  private told!: GainNode;
 
   constructor(private readonly link: RadioLink, private readonly hooks: RadioHooks) {
     try {
@@ -201,7 +203,7 @@ export class Radio {
   setLevel(v: number): void {
     if (v === this.level) return;
     this.level = v;
-    if (this.ctx) for (const g of [this.out, this.beside]) g.gain.setTargetAtTime(v, this.ctx.currentTime, 0.04);
+    if (this.ctx) for (const g of [this.out, this.beside, this.told]) g.gain.setTargetAtTime(v, this.ctx.currentTime, 0.04);
   }
 
   get receiving(): boolean {
@@ -453,10 +455,11 @@ export class Radio {
     const ctx = this.ctx!, turn = ++this.lines, b = await loadVoice(ctx, key);
     if (!b || turn !== this.lines || ctx.state !== 'running') return 0;
     this.hush();
-    const src = ctx.createBufferSource(), g = this.gain(cab ? 0.9 : 1.25);
+    const src = ctx.createBufferSource(), g = this.gain(cab ? 0.9 : 0.8);
     src.buffer = b;
     src.connect(g);
-    g.connect(cab ? this.beside : this.local);
+    if (cab) g.connect(this.beside);
+    else g.connect(this.filter('highpass', 190, 0.6)).connect(this.filter('peaking', 1700, 0.7, 2)).connect(this.filter('lowpass', 5600, 0.6)).connect(this.told);
     if (!cab) this.burst(this.local, 0.07, 0.22);
     src.onended = () => { src.disconnect(); g.disconnect(); if (this.line === src) { this.line = null; if (!cab) this.burst(this.local, 0.1, 0.3); } };
     src.start(ctx.currentTime + (cab ? 0 : 0.1));
@@ -510,6 +513,8 @@ export class Radio {
     this.out.connect(ctx.destination);
     this.beside = this.gain(this.level);
     this.beside.connect(ctx.destination);
+    this.told = this.gain(this.level);
+    this.told.connect(ctx.destination);
     this.rx = this.gain(this.transmitting ? 0 : 1);
     this.local = this.gain(1);
     this.rx.connect(chain[0]);

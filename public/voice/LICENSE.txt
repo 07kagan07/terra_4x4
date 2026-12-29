@@ -1,14 +1,6 @@
-The recordings in this folder are computer-made speech.
+All voices in this folder are machine generated. No real person is speaking.
 
-Program:    Piper text to speech, https://github.com/rhasspy/piper
-Voice:      tr_TR-dfki-medium
-Voice data: DFKI Turkish voice "dfki-ot", MARY TTS project (DFKI)
-            https://github.com/marytts/dfki-ot-data/
-Licence:    Creative Commons Attribution-NonCommercial-ShareAlike 4.0 (CC BY-NC-SA 4.0)
-            https://creativecommons.org/licenses/by-nc-sa/4.0/
-
-Changes:    The game's own texts were spoken with this voice; speed and pitch differ per character.
-
-These recordings are shared under the same licence and must not be used commercially.
-If the game is ever sold or earns money, replace them with other recordings
-(same file names) or delete this folder: the game then shows the texts without speech.
+Program and model: Supertonic 3 by Supertone, https://huggingface.co/Supertone/supertonic-3
+Model licence:     BigScience Open RAIL-M. It claims no rights in the generated speech, and asks that the
+                   speech is marked as machine generated and is not used to deceive or to imitate a person.
+Voices used:       the model's own F1-F5 and M1-M5; pitch and pace differ a little per character.

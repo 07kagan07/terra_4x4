@@ -95,7 +95,7 @@ export function storyPage(R: RegionNet, built: Built, sos: { text: string; butto
   box.innerHTML = `<div class="work-now st-goal"><span>Şimdiki hedef: <b>${g.title}</b><br>${g.text}<em class="rg-dots">${'●'.repeat(g.step)}${'○'.repeat(STEPS - g.step)}</em></span></div>${CHAPTERS.map(([key, title]) => {
     const mine = all.filter((b) => b.chapter === key);
     return mine.length ? `<h4 class="rg-land">${title}</h4><div class="st-list">${mine.map(part).join('')}</div>` : '';
-  }).join('')}`;
+  }).join('')}<p class="st-made">Konuşmalar bilgisayarla üretilmiştir.</p>`;
   const call = document.createElement('div');
   call.className = 'work-now st-sos';
   call.innerHTML = '<span>🚨 <b>Acil çağrı</b><br></span>';
