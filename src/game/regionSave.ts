@@ -7,7 +7,7 @@ import type { Built } from '../world/regionNet';
 const KEY = 'terra_region_v1';
 const clean = (o: unknown): Built => {
   const out: Built = {};
-  if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) if (/^b\d$/.test(k) && Number.isInteger(v) && (v as number) > 0 && (v as number) < 1000) out[k] = v as number;
+  if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) if (/^[bc]\d{1,3}$/.test(k) && Number.isInteger(v) && (v as number) > 0 && (v as number) < 1000) out[k] = v as number;
   return out;
 };
 const read = (): Record<string, unknown> => { try { const o = JSON.parse(localStorage.getItem(KEY) ?? '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };

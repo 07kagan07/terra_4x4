@@ -66,7 +66,10 @@ export class Nearby {
     if (sample) for (const l of levels) if (l) this.host.add(l);
   }
   refresh(cam: THREE.Camera): void {
+    // The host may stand anywhere: the cells count from it
+    const h = this.host.matrixWorld.elements;
     this.eye.setFromMatrixPosition(cam.matrixWorld);
+    this.eye.x -= h[12]; this.eye.y -= h[13]; this.eye.z -= h[14];
     if (this.eye.distanceToSquared(this.at) < 64) return;
     if (this.at.x > 1e8) this.host.clear();
     this.at.copy(this.eye);
@@ -77,7 +80,7 @@ export class Nearby {
       if (k === c.now) continue;
       const old = c.now >= 0 ? c.levels[c.now] : null, next = c.levels[k];
       if (old) this.host.remove(old);
-      if (next) this.host.add(next);
+      if (next) { this.host.add(next); if (h[12] || h[14]) next.updateWorldMatrix(false, true); }
       c.now = k;
     }
   }
@@ -146,7 +149,7 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
     t.obstacles.push({ x, z, yMin: y - 1, yMax: y + h, radius: r, hx, hz, cos: Math.cos(yaw), sin: Math.sin(yaw) });
   };
   const sec = (k: string) => t.sections.filter((q) => q.kind === k);
-  const { river, pool } = t.valley;
+  const { pool } = t.valley, river = t.net?.drawn ?? t.valley.river;
 
   const near = new Nearby();
   group.add(near.host);

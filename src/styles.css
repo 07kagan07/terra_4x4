@@ -2192,7 +2192,7 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 .map-mode[hidden] { display: none; }
 .map-mode button { padding: 3px 11px; border: 0; border-radius: 999px; background: none; color: #b6c2d1; font: 600 12px var(--font); cursor: pointer; }
 .map-mode button.active { background: rgba(56, 189, 248, 0.24); color: var(--text); }
-@media (min-width: 641px) { .map-mode-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 641px) { .map-mode-row { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 #map-cards[data-mode='region'] .map-card[data-mode='race'], #map-cards[data-mode='race'] .map-card[data-mode='region'], .guest .map-mode { display: none; }
 /* Guests see the one map the room is on */
 .guest .map-card:not(.active) { display: none; }
@@ -2282,6 +2282,10 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 .rg-need { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
 .rg-need i { flex: 1; max-width: 150px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
 .rg-need u { display: block; height: 100%; background: #ffb02e; }
+.rg-land { margin: 14px 0 6px; font-size: 14px; }
+.rg-land span { opacity: 0.6; font-weight: 400; }
+.rg-dots { color: #ffb02e; font-style: normal; letter-spacing: 2px; background: none; }
+.work-job .wj-why { color: #ffcf7a; }
 
 /* Two switches side by side in the menu of a small screen */
 .map-mode button { white-space: nowrap; }
@@ -2305,4 +2309,17 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
   .garage-card .vehicle-card { padding: 4px 10px 5px; }
   .garage-card .cdot { width: 15px; height: 15px; }
   .start-fields label span { display: none; }
+}
+
+/* Small phones held upright: seven maps still fit without scrolling */
+@media (max-width: 640px) and (max-height: 720px) {
+  .map-card .mc-sub { display: none; }
+  .map-card { padding: 5px 9px; }
+  .garage-card { gap: 6px; padding: 8px 12px 6px; }
+  .garage-card .vehicle-card { padding: 6px 9px; }
+}
+@media (min-width: 641px) and (min-height: 521px) and (max-height: 660px) {
+  .map-card .mc-sub, .garage-card .vc-drive { display: none; }
+  .garage-card .map-card, .garage-card .vehicle-card { padding: 7px 12px; }
+  .garage-card { gap: 8px; padding-top: 12px; padding-bottom: 8px; }
 }

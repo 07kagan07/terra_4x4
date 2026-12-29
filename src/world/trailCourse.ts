@@ -147,11 +147,13 @@ export function layCourse<K extends string>(spec: CourseSpec<K>): Laid<K> {
     for (const i of own) y[i] = mean;
   }
   if (pin) st.forEach((p, i) => { if (p.s < 25 || p.s > s - 25) { fixed[i] = true; y[i] = pin[p.s < 25 ? 0 : 1]; } });
+  // Both loops below run thousands of times, so the limits are looked up once
+  const mild = kinds.map((k) => gentle[k] ?? 0.19), most = kinds.map((k) => upTo[k] ?? 0.19), run6 = st.map((p, i) => (i + 1 < st.length ? st[i + 1].s - p.s : 0)), snowy = spec.snowLine !== undefined;
   for (let k = 0; k < 4000; k++) {
     let bad = 0;
     for (let i = 0; i + 1 < y.length; i++) {
-      const g = gentle[kinds[i]] ?? 0.19;
-      const m = g * (st[i + 1].s - st[i].s), d = y[i + 1] - y[i], over = Math.abs(d) - m;
+      const g = mild[i];
+      const m = g * run6[i], d = y[i + 1] - y[i], over = Math.abs(d) - m;
       if (over > 1e-3) { const e = over * Math.sign(d), a = fixed[i] ? 0 : fixed[i + 1] ? 1 : 0.5; y[i] += e * a; if (!fixed[i + 1]) y[i + 1] -= e * (1 - a); bad = Math.max(bad, over); }
     }
     if (bad < 0.01) break;
@@ -170,10 +172,10 @@ export function layCourse<K extends string>(spec: CourseSpec<K>): Laid<K> {
   for (let k = 0; k < 4000; k++) {
     let bad = 0;
     for (let i = 0; i + 1 < y.length; i++) {
-      const slick = smooth(SNOW_LINE - 60, SNOW_LINE + 10, y[i]), g = Math.min(upTo[kinds[i]] ?? 0.19, 0.30 - 0.19 * slick);
-      const rise = y[i + 1] - y[i], over = rise - g * (st[i + 1].s - st[i].s);
+      const slick = snowy ? smooth(SNOW_LINE - 60, SNOW_LINE + 10, y[i]) : 0, g = Math.min(most[i], 0.30 - 0.19 * slick);
+      const rise = y[i + 1] - y[i], over = rise - g * run6[i];
       // The other way round this is uphill, too.
-      const back = pin ? -rise - g * (st[i + 1].s - st[i].s) : 0;
+      const back = pin ? -rise - g * run6[i] : 0;
       if (back > 1e-3) { const a = fixed[i] ? 0 : fixed[i + 1] ? 1 : 0.5; y[i] -= back * a; if (!fixed[i + 1]) y[i + 1] += back * (1 - a); bad = Math.max(bad, back); }
       if (over > 1e-3) { const a = fixed[i] ? 0 : fixed[i + 1] ? 1 : 0.5; y[i] += over * a; if (!fixed[i + 1]) y[i + 1] -= over * (1 - a); bad = Math.max(bad, over); }
     }
@@ -281,8 +283,10 @@ export abstract class TrailCourse<K extends string = string> implements WorldThe
   gap(s: number): boolean { return this.net !== null && this.net.gap(s); }
 
   sectionAt(s: number): TrailSection<K> {
-    for (const q of this.sections) if (s < q.to) return q;
-    return this.sections[this.sections.length - 1];
+    const S = this.sections;
+    let a = 0, b = S.length - 1;
+    while (a < b) { const m = (a + b) >> 1; if (s < S[m].to) b = m; else a = m + 1; }
+    return S[a];
   }
 
   pointAt(s: number, lat = 0): { x: number; z: number; y: number; heading: number } {
@@ -314,7 +318,7 @@ export abstract class TrailCourse<K extends string = string> implements WorldThe
       const a = S[i], b = S[i + 1];
       // Between two roads of a network the count jumps
       if (!a || !b || b.s - a.s > 100) continue;
-      const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz, t = clamp(((x - a.x) * dx + (z - a.z) * dz) / L, 0, 1), ex = x - a.x - dx * t, ez = z - a.z - dz * t, d = Math.hypot(ex, ez);
+      const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz, t = clamp(((x - a.x) * dx + (z - a.z) * dz) / L, 0, 1), ex = x - a.x - dx * t, ez = z - a.z - dz * t, d = Math.sqrt(ex * ex + ez * ez);
       if (!out || d < out.d) out = { s: a.s + (b.s - a.s) * t, d, hw: a.hw + (b.hw - a.hw) * t, lat: ((z - a.z) * dx - (x - a.x) * dz) / Math.sqrt(L) };
     }
     return out;

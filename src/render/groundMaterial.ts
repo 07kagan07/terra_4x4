@@ -48,10 +48,12 @@ export interface GroundMaterialOptions {
   region?: string;
   /** GLSL that repaints `col` from the layer weights (`wA`, `wB`, `wRock`) and the world position `vGW` */
   look?: string;
+  /** Instances ask for the ground where they stand, not where their shape was drawn */
+  placed?: boolean;
   /** Full-resolution patch around the vehicle instead of the coarse grid ('near' and 'soil') */
   fine?: boolean;
   /** Fresh green grass of a rainy country instead of dry mountain grass */
-  lush?: boolean;
+  lush?: boolean | string;
 }
 
 /** Grid-based grounds ('near', 'soil'): heights, biomes and ruts come from textures, the mesh only carries cell indices. */
@@ -269,7 +271,7 @@ const FRAG_MAIN = `
   col *= 0.86 + 0.20 * m1 * (1.0 - gVast * 0.7) + 0.14 * m2;
 
   #ifdef G_LUSH
-    col *= mix(vec3(1.0), vec3(0.50, 0.90, 0.50), clamp(wA.z * 1.3 + wB.w * 0.6, 0.0, 1.0));
+    col *= mix(vec3(1.0), vec3(0.50, 0.90, 0.50), clamp(wA.z * 1.3 + wB.w * 0.6, 0.0, 1.0) * (G_LUSH));
   #endif
 
   float wet = clamp(vGX.x, 0.0, 1.0), carved = clamp(-dig * 6.0, 0.0, 1.0), berm = clamp(dig * 11.0, 0.0, 1.0), bog = clamp(vGX.w, 0.0, 1.0);
@@ -401,12 +403,12 @@ export function createGroundMaterial(
   if (mid || grid) { const n = mid ? 512 : 256; defines.GN = String(n); defines.GH = ((n - 1) / 2).toFixed(1); }
   if (mid || (!grid && opts.near)) defines.G_CUT = '';
   if (opts.region) defines.G_REGION = '';
-  if (opts.lush) defines.G_LUSH = '';
+  if (opts.lush) defines.G_LUSH = typeof opts.lush === 'string' ? opts.lush : '1.0';
   if (opts.trackMap) defines.G_FARTRK = '';
   if (grid) { defines.G_GRID = ''; defines.NCELL = kind === 'near' ? '0.1875' : (1 / 6).toFixed(9); }
   if (opts.fine) { defines.G_FINE = ''; defines.FINE_N = '160'; }
   mat.defines = { ...mat.defines, ...defines };
-  const key = `ground-${kind}-${Object.keys(defines).join('')}${opts.look ?? ''}${opts.region ?? ''}`;
+  const key = `ground-${kind}-${Object.keys(defines).join('')}${opts.lush ?? ''}${opts.look ?? ''}${opts.region ?? ''}${opts.placed ? 'placed' : ''}`;
   mat.customProgramCacheKey = () => key;
   mat.userData.fineVariant = () => createGroundMaterial(kind, tex, { ...opts, fine: true });
 
@@ -471,6 +473,7 @@ export function createGroundMaterial(
       vGW = (modelMatrix * vec4(transformed, 1.0)).xyz;
       vGN = objectNormal;
       #ifdef USE_INSTANCING
+        ${opts.placed ? 'vGW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;' : ''}
         vGN = normalize(mat3(instanceMatrix) * (objectNormal / vec3(dot(instanceMatrix[0], instanceMatrix[0]), dot(instanceMatrix[1], instanceMatrix[1]), dot(instanceMatrix[2], instanceMatrix[2]))));
       #endif`
     );

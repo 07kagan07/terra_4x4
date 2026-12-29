@@ -71,7 +71,7 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
   const spot = (p: Place, from: number, dist: number, size: number): { x: number; z: number; yaw: number } | null => {
     for (let k = 0; k < 40; k++) {
       const a = from + ((k & 1 ? 1 : -1) * ((k + 1) >> 1) * Math.PI) / 20, x = p.x + Math.cos(a) * dist, z = p.z + Math.sin(a) * dist, f = t.fix(x, z);
-      if ((f && f.d < f.hw + size + 1.2) || taken.some((o) => Math.hypot(o[0] - x, o[1] - z) < o[2] + size)) continue;
+      if ((f && f.d < f.hw + size + 1.2) || net.crossed?.(x, z, size + 1.2) || taken.some((o) => Math.hypot(o[0] - x, o[1] - z) < o[2] + size)) continue;
       taken.push([x, z, size]);
       return { x, z, yaw: Math.atan2(p.x - x, p.z - z) };
     }
@@ -238,8 +238,27 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     for (let i = 0; i < 4; i++) put(p, 2.9 + i * 0.3, 17, 1.6, [tint(new THREE.ConeGeometry(1.3, 2.4, 12).translate(0, 1.2, 0), 0xb59a4a), tint(new THREE.CylinderGeometry(0.05, 0.05, 3, 5).translate(0, 1.5, 0), 0x5b4533)], [1.1, 1.1, 2]);
     for (let i = 0; i < 5; i++) { const o: Geo[] = []; for (const z of [-2, 0, 2]) o.push(box(0.12, 1.25, 0.12, 0, -0.1, z, 0x6b573f)); for (const h of [0.45, 0.85]) o.push(box(0.06, 0.1, 4.2, 0.07, h, 0, 0x7d6950)); put(p, 5.2 + i * 0.13, 34, 1.9, o.map((g) => g.rotateY(Math.PI / 2)), [2.1, 0.12, 1.2]); }
   }
+  ,
+  /** The town where all roads meet: a hall, a workshop, a market and houses all around */
+  merkez: (p) => {
+    const W = S0.walls, R = S0.roofs;
+    put(p, 0.8, 44, 8, [box(16, 5, 9, 0, 0, 0, 0xe4ddca), box(17, 0.5, 10, 0, 5, 0, 0x8c3b2a), box(6, 1.6, 6, 0, 5.4, 0, 0xe4ddca), box(6.6, 0.4, 6.6, 0, 7, 0, 0x8c3b2a), box(2.4, 2.8, 0.1, 0, 0.1, 4.52, 0x4a3423), ...[-6, -3.6, 3.6, 6].map((x) => box(1.3, 1.6, 0.08, x, 1.6, 4.52, 0x2a3640))], [8, 4.5, 6]);
+    const shop: Geo[] = [box(12, 0.25, 8, 0, 4, 0, 0x5a6468), box(12, 4, 0.15, 0, 0, -3.9, 0x74818a), box(6, 0.12, 0.9, 0, 0.9, -3.2, 0x6a523c), box(0.15, 4, 7.8, -5.9, 0, 0, 0x74818a), box(0.15, 4, 7.8, 5.9, 0, 0, 0x74818a)];
+    for (let i = 0; i < 5; i++) shop.push(tint(new THREE.TorusGeometry(0.34, 0.14, 8, 16).rotateX(Math.PI / 2).translate(4.6, 0.14 + i * 0.27, 1.6), 0x17191a));
+    put(p, 3.9, 46, 7.4, shop, [6, 4, 4]);
+    put(p, 5.3, 30, 2.4, [box(1.6, 0.18, 1, 0, 0, 0, 0x7c7a74), box(0.7, 1.7, 0.5, 0, 0.18, 0, 0xc8261d), box(0.5, 0.35, 0.03, 0, 1.3, 0.26, 0xe8ecef), box(0.16, 3.4, 0.16, -1.6, 0, 0, 0xb9bfc2), box(0.16, 3.4, 0.16, 1.6, 0, 0, 0xb9bfc2), box(5.4, 0.35, 3.6, 0, 3.4, 0, 0xe9e6dc)], [1.7, 0.5, 3.4]);
+    for (let i = 0; i < 7; i++) { const w = 5.4 + hash(i, 4) * 2, l = 6.4 + hash(i, 5) * 2.4, h = 2.8 + (i & 1 ? 2.3 : 0); put(p, i * 0.9 + 0.35, 58, 5.6, hut(w, l, h, W[i & 3], R[i % 3]), [w / 2, l / 2, h + 2]); }
+    for (let i = 0; i < 4; i++) put(p, 2.0 + i * 0.13, 33, 1.3, [rod(0.05, 8, 0xb9bfc2).translate(0, 4, 0), tint(new THREE.PlaneGeometry(2, 1.25, 4, 1).translate(1.02, 7.2, 0), [0x9fc4dd, 0x2f6a43, 0x3f8f6a, 0xb5562c][i])], [0.08, 0.08, 7], cloths);
+  },
+  /** A pass on the border: a small hut and two flags */
+  gecit: (p) => {
+    put(p, 0.8, 25, 4, hut(3.8, 4.6, 2.5, 0x8a6a4a, 0x4b4038), [1.9, 2.3, 4]);
+    put(p, 2.6, 24, 1.2, [rod(0.05, 7, 0xb9bfc2).translate(0, 3.4, 0), tint(new THREE.PlaneGeometry(1.8, 1.1, 4, 1).translate(0.92, 6.2, 0), 0xc8261d)], [0.08, 0.08, 6], cloths);
+    put(p, 4.2, 24, 2.4, stack(2, 4, 3), [1.1, 1.6, 1]);
+  }
   };
   for (const p of net.places) {
+    if (p.ghost) continue;
     LOOKS[p.look](p);
     if (p.id !== net.projects.find((o) => o.id === 'depo')!.needs[0].to) continue;
     // Goods that stand there once the friends have filled the depot
@@ -252,6 +271,33 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     wood.push(tint(new THREE.CylinderGeometry(0.17, 0.2, 2, 9).translate(p.x, y + 0.55, p.z), 0x5b4630), tint(new THREE.CylinderGeometry(0.185, 0.185, 0.2, 9).translate(p.x, y + 1.3, p.z), 0xe8b21c));
     solid(p.x, p.z, y, 1.6, 0.2);
     t.winchAnchors.push({ id: `mire-${i}-${e}`, position: new THREE.Vector3(p.x, y + 0.75, p.z), kind: 'post' });
+  }
+  // What the deliveries let grow, one stage after the other. Every stage has its own spots from the beginning.
+  const grown: Record<string, Array<{ m: THREE.Mesh; o: Obstacle[] }>> = {};
+  if (net.def.part) for (const p of net.places) {
+    if (p.ghost || p.look === 'gecit' || p.look === 'kamp' || p.look === 'kule') continue;
+    const W = S0.walls, R = S0.roofs, live = 'koy vaha balikci yayla merkez'.includes(p.look), far = p.r - 9;
+    const house = (i: number, big = 0): Geo[] => hut(5 + hash(i, 4) * 1.8 + big, 6 + hash(i, 5) * 2 + big, 2.7 + (i & 1 ? 2.2 : 0), W[i & 3], R[i % 3]);
+    const shed = (hex: number): Geo[] => [box(9, 4, 6.4, 0, 0, 0, hex), box(9.6, 0.3, 7, 0, 4, 0, 0x4a5358), box(3.4, 3.2, 0.1, 0, 0, 3.22, 0x33383c), box(9.7, 0.5, 0.12, 0, 3.5, 3.52, 0xd8a21c)];
+    const silo = (): Geo[] => [tint(new THREE.CylinderGeometry(2, 2, 7, 20).translate(0, 3.5, 0), 0xc9ced1), tint(new THREE.ConeGeometry(2.15, 1.2, 20).translate(0, 7.6, 0), 0x8d969d), box(0.5, 7, 0.12, 0, 0, 2.02, 0x6d7276)];
+    const stall = (hex: number): Geo[] => [box(3, 0.9, 1.1, 0, 0, 0, 0x7a6046), box(3.4, 0.1, 2.2, 0, 2.3, 0.2, hex), ...[-1.5, 1.5].flatMap((x) => [box(0.1, 2.3, 0.1, x, 0, -0.7, 0x5b4533), box(0.1, 2.3, 0.1, x, 0, 1.1, 0x5b4533)]), ...[-1, -0.3, 0.4, 1.1].map((x, i) => box(0.5, 0.35, 0.6, x, 0.9, 0, [0xb8472b, 0xc7a04b, 0x4f7a3a, 0x8a6a44][i]))];
+    const stages: Array<Array<[number, number, Geo[], [number, number, number] | null]>> = live ? [
+      [[0.5, 5.4, house(3), [3, 3.6, 5]], [1.9, 5.4, house(6), [3, 3.6, 4]], [3.3, 1.8, stack(3, 4, 3), [1.2, 1.6, 1.4]]],
+      [[2.7, 2.6, stall(0xb8472b), [1.6, 0.8, 2.4]], [3.0, 2.6, stall(0xd9a62e), [1.6, 0.8, 2.4]], [4.3, 5.4, house(5), [3, 3.6, 5]], [5.4, 5.4, house(8), [3, 3.6, 4]]],
+      [[1.2, 7, house(1, 3.4), [4.4, 5, 6]], [5.9, 3, silo(), [1.6, 1.6, 7]]]
+    ] : [
+      [[0.6, 6, shed(0x74818a), [4.5, 3.2, 4]], [2.4, 2.4, stack(3, 5, 4), [1.4, 2, 1.4]]],
+      [[3.5, 3, silo(), [1.6, 1.6, 7]], [4.4, 5.4, house(4), [3, 3.6, 4]]],
+      [[1.6, 6, shed(0xa8603e), [4.5, 3.2, 4]], [5.3, 3, silo(), [1.6, 1.6, 7]], [5.8, 5.4, house(7), [3, 3.6, 5]]]
+    ];
+    if (p.look === 'merkez') stages.push([[2.2, 7, house(2, 3), [4.2, 4.8, 5]], [2.9, 7, house(9, 3), [4.2, 4.8, 6]], [4.9, 5.4, house(12), [3, 3.6, 4]]], [[0.2, 4, [box(3.4, 1.2, 3.4, 0, 0, 0, 0x9d988d), box(1.6, 7, 1.6, 0, 1.2, 0, 0xe4ddca), box(2, 0.4, 2, 0, 8.2, 0, 0x8c3b2a), tint(new THREE.SphereGeometry(0.8, 16, 10).translate(0, 9.3, 0), 0xd8a21c)], [1.7, 1.7, 9]]]);
+    grown[p.id] = stages.map((list) => {
+      const parts: Geo[] = [], n = all.length;
+      for (const [a, size, g, hit] of list) if (!put(p, a, far, size, g.map((q) => (q.index ? q.toNonIndexed() : q)), hit, parts)) continue;
+      const o = all.splice(n), m = mesh(parts.length ? parts : [box(0.1, 0.1, 0.1, p.x, -50, p.z, 0)], paint, 'Grown');
+      m.visible = false;
+      return { m, o };
+    });
   }
   mesh(wood, paint, 'RegionPlaces');
   mesh(cloths, cloth, 'RegionCloth');
@@ -304,7 +350,7 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
   const near = new Nearby();
   group.add(near.host);
   if (!S0.own.river) {
-    const w = layWater((x, y, z, m, end) => near.add(x, y, z, [0, end], [m, null], false), net.river, [], (x, z) => t.height(x, z), { x: 1e6, z: 1e6 });
+    const w = layWater((x, y, z, m, end) => near.add(x, y, z, [0, end], [m, null], false), net.drawn, [], (x, z) => t.height(x, z), { x: 1e6, z: 1e6 });
     geos.push(...w.geos);
     mats.push(...w.mats);
   }
@@ -405,5 +451,13 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     for (const p of piles) p.m.visible = (built[p.slot] ?? 0) >= p.n && !(net.projects.find((q) => q.needs.some((n) => n.slot === p.slot))!.id === 'heyelan' ? s.heyelan : s.kopru);
     for (const r of rails) { const i = all.indexOf(r); if (s.kopru && i < 0) all.push(r); else if (!s.kopru && i >= 0) all.splice(i, 1); }
   };
-  return { geos, mats, textures, show, all, barrier, boulders };
+  const grow = (stages: Record<string, number>): void => {
+    for (const [id, list] of Object.entries(grown)) list.forEach(({ m, o }, i) => {
+      const on = (stages[id] ?? 0) > i;
+      if (m.visible === on) return;
+      m.visible = on;
+      if (on) all.push(...o); else for (const q of o) { const k = all.indexOf(q); if (k >= 0) all.splice(k, 1); }
+    });
+  };
+  return { geos, mats, textures, show, grow, all, barrier, boulders };
 }

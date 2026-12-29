@@ -10,12 +10,12 @@ const MAX_TILES = 150;
 export const SHEET = 8;
 interface Photo { l: number; i0: number; j0: number; i1: number; j1: number }
 type RGB = [number, number, number];
-interface Palette { dirt: RGB; grass: RGB; mud: RGB; sand: RGB; rock: RGB; snow: RGB; litter: RGB; ice: RGB; way: RGB; tree: RGB; shallow: RGB; deep: RGB; /** Bands of rock, as in a canyon */ bands?: true }
-const BASE: Palette = { dirt: [150, 124, 90], grass: [116, 134, 70], mud: [88, 68, 48], sand: [204, 184, 138], rock: [146, 140, 128], snow: [236, 242, 248], litter: [104, 98, 62], ice: [176, 214, 230], way: [178, 150, 112], tree: [52, 80, 42], shallow: [84, 150, 160], deep: [32, 84, 112] };
+interface Palette { dirt: RGB; grass: RGB; mud: RGB; sand: RGB; rock: RGB; snow: RGB; litter: RGB; ice: RGB; way: RGB; tree: RGB; /** A forest from far above */ wood: RGB; shallow: RGB; deep: RGB; /** Bands of rock, as in a canyon */ bands?: true }
+const BASE: Palette = { dirt: [150, 124, 90], grass: [116, 134, 70], mud: [88, 68, 48], sand: [204, 184, 138], rock: [146, 140, 128], snow: [236, 242, 248], litter: [104, 98, 62], ice: [176, 214, 230], way: [178, 150, 112], tree: [52, 80, 42], wood: [52, 80, 42], shallow: [84, 150, 160], deep: [32, 84, 112] };
 const LANDS: Record<string, Partial<Palette>> = {
-  kanyon: { dirt: [186, 112, 72], grass: [150, 134, 76], sand: [220, 164, 112], rock: [176, 96, 60], litter: [156, 106, 66], way: [206, 142, 98], tree: [92, 104, 52], shallow: [96, 146, 136], deep: [38, 92, 92], bands: true },
-  buzul: { grass: [150, 158, 128], way: [198, 204, 208], tree: [70, 98, 84], shallow: [98, 160, 172], deep: [36, 92, 110] },
-  nehir: { grass: [134, 158, 88], litter: [122, 128, 82], dirt: [160, 136, 98], tree: [58, 94, 54], shallow: [92, 162, 158], deep: [30, 88, 100] },
+  kanyon: { dirt: [186, 112, 72], grass: [150, 134, 76], sand: [220, 164, 112], rock: [176, 96, 60], litter: [156, 106, 66], way: [206, 142, 98], tree: [92, 104, 52], wood: [92, 104, 52], shallow: [96, 146, 136], deep: [38, 92, 92], bands: true },
+  buzul: { grass: [150, 158, 128], way: [198, 204, 208], tree: [70, 98, 84], wood: [128, 150, 142], shallow: [98, 160, 172], deep: [36, 92, 110] },
+  nehir: { grass: [134, 158, 88], litter: [122, 128, 82], dirt: [160, 136, 98], tree: [58, 94, 54], wood: [58, 94, 54], shallow: [92, 162, 158], deep: [30, 88, 100] },
   orman: { grass: [132, 152, 86], litter: [118, 114, 74], shallow: [98, 142, 130], deep: [42, 82, 84] }
 };
 interface Tile { canvas: HTMLCanvasElement; used: number }
@@ -39,12 +39,33 @@ export class MapPainter {
   private readonly sheets: Array<{ img: HTMLImageElement; i: number; j: number }> = [];
   private loading = true;
   private readonly snowy: boolean;
+  /** The four lands of the large map (north-west, north-east, south-west, south-east) and the mixtures between them */
+  private readonly lands: Palette[] | null;
+  private readonly mixed = new Map<number, Palette>();
 
   constructor(private readonly src: MapPicture) {
     this.pal = { ...BASE, ...LANDS[src.mapId.split('_')[0]] };
     this.snowy = src.mapId.startsWith('buzul');
+    this.lands = src.mapId === 'dort_diyar' ? ['buzul', 'nehir', 'orman', 'kanyon'].map((k) => ({ ...BASE, ...LANDS[k] })) : null;
     void this.loadPhoto().catch(() => undefined).finally(() => { this.loading = false; });
   }
+
+  /** Colours of a place: on the large map every land has its own, and they pass into each other */
+  private palAt(x: number, z: number): Palette {
+    const L = this.lands;
+    if (!L) return this.pal;
+    const part = (v: number): number => { const t = Math.max(0, Math.min(1, v / 340 + 0.5)); return Math.round(t * t * (3 - 2 * t) * 16); }, e = part(x), s = part(z), key = e * 32 + s;
+    let p = this.mixed.get(key);
+    if (!p) {
+      const w = [(16 - e) * (16 - s), e * (16 - s), (16 - e) * s, e * s].map((v) => v / 256);
+      p = { ...BASE };
+      for (const k of Object.keys(BASE) as Array<Exclude<keyof Palette, 'bands'>>) p[k] = [0, 1, 2].map((c) => L.reduce((v, q, i) => v + q[k][c] * w[i], 0)) as RGB;
+      if (w[3] > 0.5) p.bands = true;
+      this.mixed.set(key, p);
+    }
+    return p;
+  }
+  private snowyAt(x: number, z: number): boolean { return this.lands ? x < 0 && z < 0 : this.snowy; }
 
   /** The land never changes, so a finished picture of it comes with the game. Without one everything is painted here. */
   private async loadPhoto(): Promise<void> {
@@ -197,7 +218,7 @@ export class MapPainter {
   }
 
   private *paint(l: number, ti: number, tj: number): Generator<void, HTMLCanvasElement> {
-    const res = RES[l], M = N + PAD, x0 = ti * N * res - PAD * res, z0 = tj * N * res - PAD * res, P = this.pal, s = this.spot;
+    const res = RES[l], M = N + PAD, x0 = ti * N * res - PAD * res, z0 = tj * N * res - PAD * res, s = this.spot;
     // The land is asked at every second pixel; in between everything runs smoothly on.
     const G = M / 2 + 2, near = new Float32Array(G * G * 6), step = res * 2;
     for (let j = 0; j < G; j++) {
@@ -206,6 +227,7 @@ export class MapPainter {
         const o = (j * G + i) * 6, x = x0 + i * step, a = i ? near[o - 6] : 0, c = j ? near[o - 6 * G] : 0;
         const slope = i > 1 && j > 1 ? Math.hypot(a - near[o - 12], c - near[o - 12 * G]) / step : 0;
         this.src.at(x, z, Math.min(1.5, slope), s);
+        const P = this.palAt(x, z);
         let r = 0, g = 0, b = 0, w = 0.001;
         const add = (q: RGB, k: number): void => { if (k > 0) { r += q[0] * k; g += q[1] * k; b += q[2] * k; w += k; } };
         add(P.dirt, s.dirt); add(P.grass, s.grass); add(P.mud, s.mud); add(P.sand, s.sand); add(P.rock, s.rock); add(P.snow, s.snow * 1.6); add(P.litter, s.litter);
@@ -224,12 +246,13 @@ export class MapPainter {
     }
     // Height of the land and of what stands on it, colour, and where there is water
     const land = new Float32Array(M * M), high = new Float32Array(M * M), rgb = new Float32Array(M * M * 3), wet = new Uint8Array(M * M);
-    const lines = l === 0 ? 1e5 : l === 1 ? 50 : l === 2 ? 20 : 10, wood: RGB = this.snowy ? [128, 150, 142] : P.tree;
+    const lines = l === 0 ? 1e5 : l === 1 ? 50 : l === 2 ? 20 : 10;
     for (let j = 0; j < M; j++) {
       const v = (j + 0.5) / 2, jj = v | 0, fv = v - jj;
       for (let i = 0; i < M; i++) {
         const u = (i + 0.5) / 2, ii = u | 0, fu = u - ii, o = j * M + i, a = (jj * G + ii) * 6, c = a + G * 6, wa = (1 - fu) * (1 - fv), wb = fu * (1 - fv), wc = (1 - fu) * fv, wd = fu * fv;
         const of = (k: number): number => near[a + k] * wa + near[a + 6 + k] * wb + near[c + k] * wc + near[c + 6 + k] * wd, h = of(0), d = of(4), f = of(5), n = noise(i + ti * N, j + tj * N);
+        const px = x0 + i * res, pz = z0 + j * res, P = this.palAt(px, pz), wood = P.wood;
         let r = of(1), g = of(2), b = of(3);
         // Far out a wood is a colour, close up it is made of trees
         if (f > 0.02) { const t = l < 3 ? Math.min(0.72, f * 0.8) * (0.45 + 0.75 * n) : Math.min(0.56, f * 0.62) * (0.8 + 0.4 * n); r += (wood[0] - r) * t; g += (wood[1] - g) * t; b += (wood[2] - b) * t; }
@@ -246,7 +269,7 @@ export class MapPainter {
 
     const c = document.createElement('canvas'), q = c.getContext('2d')!, img = q.createImageData(N, N), D = img.data;
     c.width = c.height = N;
-    const steep = (l < 2 ? 1.9 : l === 2 ? 1.6 : 1.25) * (P.bands ? 0.55 : 1), reach = Math.min(PAD - 1, Math.ceil(26 / res));
+    const steep = (l < 2 ? 1.9 : l === 2 ? 1.6 : 1.25) * (this.pal.bands ? 0.55 : 1), reach = Math.min(PAD - 1, Math.ceil(26 / res));
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const o = (j + PAD) * M + i + PAD, e = (j * N + i) * 4;
@@ -275,13 +298,13 @@ export class MapPainter {
     for (let cz = Math.floor((z0 - 6) / S); cz <= Math.floor((z1 + 6) / S); cz++) for (let cx = Math.floor((x0 - 6) / S); cx <= Math.floor((x1 + 6) / S); cx++) {
       const L = this.src.trees(cx, cz);
       for (let t = 0; t < L.length; t += 4) {
-        const x = (L[t] - x0) / res, z = (L[t + 1] - z0) / res, R = (2.3 * L[t + 2]) / res, y = L[t + 3], tone = 0.8 + 0.45 * noise(Math.round(L[t] * 10), Math.round(L[t + 1] * 10));
+        const x = (L[t] - x0) / res, z = (L[t + 1] - z0) / res, R = (2.3 * L[t + 2]) / res, y = L[t + 3], tone = 0.8 + 0.45 * noise(Math.round(L[t] * 10), Math.round(L[t + 1] * 10)), pal = this.palAt(L[t], L[t + 1]), white = this.snowyAt(L[t], L[t + 1]);
         for (let j = Math.max(0, Math.floor(z - R)); j <= Math.min(M - 1, Math.ceil(z + R)); j++) for (let i = Math.max(0, Math.floor(x - R)); i <= Math.min(M - 1, Math.ceil(x + R)); i++) {
           const u = (i + 0.5 - x) / R, v = (j + 0.5 - z) / R, d = u * u + v * v;
           if (d > 1) continue;
           const o = j * M + i, h = y + 7 * L[t + 2] * (1 - d);
           if (h < high[o]) continue;
-          const f = tone * (1 - (u + v) * 0.28) * (0.82 + 0.36 * noise(i * 3 + t, j * 5)), c = this.snowy && noise(i + t, j) < 0.55 * (1 - (u + v) * 0.4) ? this.pal.snow : this.pal.tree;
+          const f = tone * (1 - (u + v) * 0.28) * (0.82 + 0.36 * noise(i * 3 + t, j * 5)), c = white && noise(i + t, j) < 0.55 * (1 - (u + v) * 0.4) ? pal.snow : pal.tree;
           high[o] = h; wet[o] = 0;
           rgb[o * 3] = c[0] * Math.min(1.25, f); rgb[o * 3 + 1] = c[1] * Math.min(1.25, f); rgb[o * 3 + 2] = c[2] * Math.min(1.25, f);
         }

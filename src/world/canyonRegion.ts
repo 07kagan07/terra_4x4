@@ -1,4 +1,4 @@
-import { CanyonTrail, waveOf, widthOf, type Kind } from './canyonTrail';
+import { CanyonTrail, waveOf, widthOf, type CanyonPlan, type Kind } from './canyonTrail';
 import { valueNoise } from './nearGround';
 import { regional } from './regional';
 import { buildNet, type Place, type Project, type RegionDef, type WayPlan } from './regionNet';
@@ -65,10 +65,11 @@ export class CanyonRegion extends regional(CanyonTrail) {
   override readonly mapId: MapId = 'kanyon_bolgesi';
   override readonly title: string = 'Kızıl Kanyon Bölgesi';
 
-  constructor(net = buildNet(CANYON_REGION)) {
+  constructor(net = buildNet(CANYON_REGION), more: Partial<Pick<CanyonPlan, 'buttes' | 'join'>> = {}) {
     super({
       course: net.laid, flat: (p, k) => net.flatAt(p, k), low: net.river.pts.filter((_, i) => i % 6 === 0).map((p): [number, number, number] => [p.x, p.z, p.level]),
-      buttes: [[-300, 480, 130, 125], [560, 480, 170, 140], [730, -1120, 100, 110], [-330, -850, 70, 95], [-1750, -650, 200, 160], [-1780, 560, 230, 150], [1850, -250, 220, 170], [1750, 900, 240, 150], [520, 1650, 230, 155], [-1250, 1500, 260, 165], [1650, -1450, 220, 170], [500, -2050, 260, 180], [-400, -2150, 220, 165], [-1650, -1650, 260, 175]]
+      buttes: [[-300, 480, 130, 125], [560, 480, 170, 140], [730, -1120, 100, 110], [-330, -850, 70, 95], [-1750, -650, 200, 160], [-1780, 560, 230, 150], [1850, -250, 220, 170], [1750, 900, 240, 150], [520, 1650, 230, 155], [-1250, 1500, 260, 165], [1650, -1450, 220, 170], [500, -2050, 260, 180], [-400, -2150, 220, 165], [-1650, -1650, 260, 175]],
+      ...more
     }, net);
   }
 }

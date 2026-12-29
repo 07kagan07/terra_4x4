@@ -186,7 +186,7 @@ export function decorateCanyon(T: CanyonTrail, group: THREE.Group, top: Top, wat
   const sage = leafMaterial(T.foliage!.pineBranch, new THREE.Color(2.5, 1.5, 2.7));
   const mats: THREE.Material[] = [paint, cloth, sage];
   // The same rock as the cliffs
-  const rock = (group.getObjectByName('PoolKarstCrags') as THREE.Mesh).material as THREE.Material;
+  const rock = ((group.getObjectByName('PoolKarstCrags') ?? group.parent!.getObjectByName('PoolKarstCrags')) as THREE.Mesh).material as THREE.Material;
   // Straw instead of green grass
   group.traverse((o) => { if (o.name === 'GrassField') ((o as THREE.Mesh).material as THREE.MeshStandardMaterial).color.setRGB(2.3, 1.35, 1.35); });
 

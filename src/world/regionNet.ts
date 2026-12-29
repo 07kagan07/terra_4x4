@@ -3,6 +3,7 @@ import type { CargoId } from '../game/cargo';
 import type { Obstacle } from '../physics/tireContactTypes';
 import type { Biome, KonyaaltiMapJson } from './konyaaltiMapWorld';
 import { valueNoise, type NearBase } from './nearGround';
+import type { Plan } from './grandPlan';
 import type { RegionStyle } from './regionProps';
 import { FALL, BASIN, Stream, bedAt } from './riverValley';
 import { Heights, clamp, layCourse, smooth, type CourseSpec, type Laid, type Station, type TrailCourse, type TrailSection } from './trailCourse';
@@ -11,15 +12,15 @@ import type { MapId, NavWay } from './worldTypes';
 /** What every region has in common: places, a network of roads in both directions, a river, and four things to rebuild. */
 
 /** One kind of goods a repair needs. `slot` names the counter the room keeps. */
-export interface Need { slot: string; cargo: CargoId; count: number; from: string; to: string }
+export interface Need { slot: string; cargo: CargoId; count: number; from: string; to: string; /** The place it comes from has it to give */ ready?: (b: Built) => boolean }
 /** What a repair does: opens the bridge, clears the closed road, adds a station, raises the pay */
 export type Role = 'kopru' | 'heyelan' | 'depo' | 'kule';
-export interface Project { id: Role; icon: string; name: string; gain: string; done: string; needs: Need[] }
+export interface Project { /** 'gelisim' = a place grows by one stage */ id: Role | 'gelisim'; icon: string; name: string; gain: string; done: string; needs: Need[]; /** Place that grows, and to which stage */ place?: string; stage?: number; /** Waits until something else is finished */ open?: (b: Built) => boolean }
 export type Built = Record<string, number>;
 export const projectDone = (p: Project, b: Built): boolean => p.needs.every((n) => (b[n.slot] ?? 0) >= n.count);
 
-export type Look = 'kamp' | 'kereste' | 'depo' | 'koy' | 'ocak' | 'kule' | 'vaha' | 'balikci' | 'istasyon' | 'yayla';
-export interface Place { id: string; name: string; x: number; z: number; /** Radius of the clearing */ r: number; look: Look; /** Stands on a mountain of its own, this much higher (m) */ peak?: number }
+export type Look = 'kamp' | 'kereste' | 'depo' | 'koy' | 'ocak' | 'kule' | 'vaha' | 'balikci' | 'istasyon' | 'yayla' | 'merkez' | 'gecit';
+export interface Place { id: string; name: string; x: number; z: number; /** Radius of the clearing */ r: number; look: Look; /** Stands on a mountain of its own, this much higher (m) */ peak?: number; /** The neighbouring part of a larger map builds it */ ghost?: true }
 /** Part of the truck without which a road ends at one place */
 export type GateNeed = 'mudTires' | 'snorkel';
 export interface Gate { need: GateNeed; s: number; x: number; z: number }
@@ -63,6 +64,8 @@ export interface RegionDef<K extends string> {
   /** Names of the places where goods are set down: bridge, closed road */
   sites: [string, string, string, string];
   style: RegionStyle;
+  /** Part of a larger map: no ranges around it, and the river goes on in the parts north and south of these lines (z) */
+  part?: { north?: number; south?: number };
 }
 
 /** Height of the bridge deck over the water, and half of its span */
@@ -84,7 +87,18 @@ const crossing = (st: Station[], R: Stream['pts'], q: TrailSection): number => {
   return clamp(s, q.from, q.to);
 };
 
-export function buildNet<K extends string>(def: RegionDef<K>): RegionNet<K> {
+/** River and hills of a region, before any place or road is levelled into them */
+export interface RegionGround<K extends string> {
+  river: Stream; crossings: Array<{ x: number; z: number; kind: 'ford' | 'bridge'; deep: boolean }>; pool: { x: number; z: number; level: number; tx: number; tz: number } | null;
+  crossOf: Map<string, { s: number; i: number }>; rows: Map<string, Row<K>[]>;
+  spec: (w: WayPlan<K>, plan: Row<K>[], land: CourseSpec<K>['land']) => CourseSpec<K>;
+  raw: (x: number, z: number) => number;
+  /** Rough distance to the river */
+  far: (x: number, z: number) => number;
+}
+export const buildNet = <K extends string>(def: RegionDef<K>): RegionNet<K> => { const g = layGround(def); return layNet(def, g, g.raw); };
+
+export function layGround<K extends string>(def: RegionDef<K>): RegionGround<K> {
   const { places, ways: WAYS } = def, spec = (w: WayPlan<K>, plan: Row<K>[], land: CourseSpec<K>['land']): CourseSpec<K> => {
     const a = places.find((p) => p.id === w.a)!, b = places.find((p) => p.id === w.b)!;
     return { ...def.rules, loop: [a.x, a.z, ...w.via, b.x, b.z], plan: plan.map((r) => [...r, '']), land, wind };
@@ -112,6 +126,8 @@ export function buildNet<K extends string>(def: RegionDef<K>): RegionNet<K> {
     p.calm = ford;
     p.bank = 0.12;
     p.isle = 0;
+    // Two parts of one map share this piece of the river
+    if (def.part) for (const z of [def.part.north, def.part.south]) if (z !== undefined) { const k = 1 - smooth(110, 260, Math.abs(p.z - z)); p.w += (8 - p.w) * k; p.depth += (1.2 - p.depth) * k; }
     // The pool under the waterfall
     if (def.fall) { const start = smooth(32, 60, p.s); p.w = p.w * start + (4.5 + 13 * Math.sin(Math.PI * clamp(p.s / 54, 0, 0.6))) * (1 - start); }
   }
@@ -123,7 +139,7 @@ export function buildNet<K extends string>(def: RegionDef<K>): RegionNet<K> {
   const top = R[Math.round(27 / river.step)], pool = def.fall ? { x: top.x, z: top.z, level: top.level, tx: top.tx, tz: top.tz } : null;
 
   // Level of the valley floor and distance from the river, everywhere
-  const some = R.filter((_, i) => i % 9 === 0), x0 = -8000, z0 = -9300, cell = 64, n = 251, far = new Float32Array(n * n);
+  const some = R.filter((_, i) => i % 9 === 0), x0 = -8000, z0 = -9300, cell = def.part ? 100 : 64, n = def.part ? 162 : 251, far = new Float32Array(n * n);
   const floor = new Heights(x0, z0, cell, n, (x, z) => {
     let a = 0, b = 0, d = 1e12;
     for (const p of some) { const q = (p.x - x) ** 2 + (p.z - z) ** 2, w = 1 / ((q + 900) * (q + 900)); a += w; b += w * p.level; if (q < d) d = q; }
@@ -143,13 +159,20 @@ export function buildNet<K extends string>(def: RegionDef<K>): RegionNet<K> {
       if (r < 330) h += FALL * 0.4 * smooth(BASIN + 14, BASIN + 60, r) * smooth(-0.35, 0.3, -((x - pool.x) * pool.tx + (z - pool.z) * pool.tz) / (r || 1)) * (1 - smooth(60, 330, r));
     }
     // High ranges all around keep the end of the map out of sight.
+    if (def.part) return h;
     const wall = smooth(2300, 5200, Math.hypot(x - 50, z + 200)) * smooth(60, 900, d);
     return h + wall * (380 + 620 * ridge(0.00042, 11.3) + 260 * ridge(0.0013, 4.1));
   };
+  return { river, crossings, pool, crossOf, rows, spec, raw, far: (x, z) => dist.at(x, z) };
+}
+
+/** Levels the places into the hills and lays the roads between them. `raw` = the hills, for a larger map together with those next door */
+export function layNet<K extends string>(def: RegionDef<K>, g: RegionGround<K>, raw: (x: number, z: number) => number): RegionNet<K> {
+  const { places, ways: WAYS } = def, { river, crossings, pool, crossOf, rows, spec } = g, R = river.pts;
   const level = new Map(places.map((p) => { let v = 0; for (let k = 0; k < 9; k++) v += raw(p.x + (k % 3 - 1) * p.r, p.z + (((k / 3) | 0) - 1) * p.r) / 9; return [p.id, v]; }));
   const land = (x: number, z: number): number => {
     let h = raw(x, z);
-    for (const p of places) { const d = Math.hypot(p.x - x, p.z - z); if (d < p.r + 150) h += (level.get(p.id)! - h) * (1 - smooth(p.r + 6, p.r + 150, d)); }
+    for (const p of places) { const dx = p.x - x, dz = p.z - z, q = dx * dx + dz * dz, d = q < 90000 ? Math.sqrt(q) : 300; if (d < p.r + 150) h += (level.get(p.id)! - h) * (1 - smooth(p.r + 6, p.r + 150, d)); }
     return h;
   };
 
@@ -174,6 +197,8 @@ type Mark = { s: number; x: number; z: number; y: number; heading: number };
 export interface RegionLook {
   geos: THREE.BufferGeometry[]; mats: THREE.Material[]; textures: THREE.Texture[];
   show: (s: Record<Role, boolean>, built: Built) => void;
+  /** Larger map: how far each place has grown */
+  grow?: (stages: Record<string, number>) => void;
   all: Obstacle[]; barrier: Obstacle[]; boulders: Obstacle[];
 }
 
@@ -196,6 +221,10 @@ export class RegionNet<K extends string = string> {
   fineWhere = '';
   readonly state: Record<Role, boolean> = { kopru: false, heyelan: false, depo: false, kule: false };
   look: RegionLook | null = null;
+  /** Only the large map: a road of a part next door runs here */
+  crossed?: (x: number, z: number, room: number) => boolean;
+  /** Only the large map: every job serves a place that grows */
+  readonly plan?: Plan;
   /** Obstacles that have nothing to do with the repairs */
   private fixed: Obstacle[] = [];
   private t!: TrailCourse<K>;
@@ -205,6 +234,13 @@ export class RegionNet<K extends string = string> {
     for (const w of def.ways) if (w.slide !== undefined) this.role.set(w.id, 'heyelan'); else if (w.cross?.kind === 'bridge') this.role.set(w.id, 'kopru');
   }
 
+  /** The river as far as this part of a larger map draws it */
+  get drawn(): Stream {
+    const p = this.def.part;
+    if (!p) return this.river;
+    const pts = this.river.pts.filter((q) => q.z >= (p.north ?? -1e9) - 5 && q.z <= (p.south ?? 1e9) + 5);
+    return Object.create(this.river, { pts: { value: pts } }) as Stream;
+  }
   get places(): Place[] { return this.def.places; }
   get projects(): Project[] { return this.def.projects; }
   get sections(): TrailSection<K>[] { return this.laid.sections; }
@@ -317,7 +353,7 @@ export class RegionNet<K extends string = string> {
   /** What has been rebuilt so far; true if the ground has changed. */
   apply(built: Built): boolean {
     const was = JSON.stringify(this.state);
-    for (const p of this.projects) this.state[p.id] = projectDone(p, built);
+    for (const p of this.projects) if (p.id !== 'gelisim') this.state[p.id] = projectDone(p, built);
     this.showState(built);
     return JSON.stringify(this.state) !== was;
   }
@@ -360,7 +396,7 @@ export class RegionNet<K extends string = string> {
 
   campGap(x: number, z: number): number {
     let d = 1e9;
-    for (const p of this.places) d = Math.min(d, Math.hypot(x - p.x, z - p.z) - p.r - 4);
+    for (const p of this.places) { const dx = x - p.x, dz = z - p.z, v = Math.sqrt(dx * dx + dz * dz) - p.r - 4; if (v < d) d = v; }
     return d;
   }
 

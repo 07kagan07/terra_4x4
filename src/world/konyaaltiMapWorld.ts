@@ -151,6 +151,7 @@ interface ChunkProps {
   greenhouses: number[];
   palms: number[];
   pines: number[];
+  others: number[];
   crags: number[];
   obstacles: Obstacle[];
 }
@@ -215,8 +216,10 @@ export interface WorldTheme {
   readonly dem: KonyaaltiMapJson['dem'];
   readonly pines: number;
   readonly snowLine: number;
-  /** Fresh green grass instead of dry */
-  readonly lush?: boolean;
+  /** The same as GLSL when it depends on the place `q` (x, z) */
+  readonly snowEdge?: string;
+  /** Fresh green grass instead of dry; GLSL 0..1 from the world position `vGW` when only a part of the map has it */
+  readonly lush?: boolean | string;
   readonly winchAnchors: WinchAnchor[];
   readonly obstacles: Obstacle[];
   readonly edgeTrees: Array<[number, number, number, number]>;
@@ -225,9 +228,18 @@ export interface WorldTheme {
   /** GLSL condition on the world position `p`: only there the fine ground is drawn, elsewhere the land under it shows (bridges) */
   readonly fineWhere?: string;
   /** Width (m) over which the ground beside the way runs up to it; missing = wider with the difference in height */
-  readonly shoulder?: number;
+  readonly shoulder?: number | ((x: number, z: number) => number | undefined);
   /** Other plants in place of the pines */
   plants?(tex: GameTextures['foliage']): PineAssets;
+  /** A second kind of tree, and where it grows instead of the first */
+  otherPlants?(tex: GameTextures['foliage']): PineAssets;
+  otherAt?(x: number, z: number): boolean;
+  /** Tint of the blades around the truck, where it depends on the place */
+  grassTint?(x: number, z: number): [number, number, number];
+  /** Water of other colours, handed to `decorate` in `water.userData.more` */
+  readonly moreWaters?: Array<[number, number]>;
+  /** The truck has moved into another square of the map */
+  showNear?(x: number, z: number): void;
   /** Colours of shallow and deep water; brown forest water if missing */
   readonly waterColors?: [number, number];
   height(x: number, z: number): number;
@@ -620,6 +632,9 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   private readonly poolGreenhouses: THREE.InstancedMesh;
   private readonly poolPalms: THREE.InstancedMesh;
   private readonly poolPalmsFar: THREE.InstancedMesh;
+  /** Trunks, crowns and distant shapes of the second kind of tree */
+  private poolOthers: [THREE.InstancedMesh, THREE.InstancedMesh, THREE.InstancedMesh] | null = null;
+  private readonly moreWaters: Array<ReturnType<typeof createRealisticWaterMaterial>> = [];
   private readonly poolPinesFar: THREE.InstancedMesh;
   private readonly poolPineTrunks: THREE.InstancedMesh;
   private readonly poolPineCanopies: THREE.InstancedMesh;
@@ -693,7 +708,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.near.mesh.add(this.grass);
     this.grassFar = createGrassField(tex.foliage, this.mid.uniforms, GRASS_FAR_TUFTS, { cell: MG_CELL, size: 192, n: MG_N });
     this.mid.mesh.add(this.grassFar);
-    if (theme?.lush) for (const g of [this.grass, this.grassFar]) (g.material as THREE.MeshStandardMaterial).color.setRGB(0.62, 1.02, 0.60);
+    if (theme?.lush === true) for (const g of [this.grass, this.grassFar]) (g.material as THREE.MeshStandardMaterial).color.setRGB(0.62, 1.02, 0.60);
     this.group.add(this.near.mesh, this.mid.mesh);
     this.ownedMats.push(this.terrainMat, nearMat, midMat, this.grassFar.material as THREE.Material, this.grass.material as THREE.Material);
 
@@ -724,6 +739,12 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       transparent: false
     });
     this.ownedMats.push(this.waterCtrl.material);
+    this.waterCtrl.material.userData.more = (theme?.moreWaters ?? []).map(([shallowColor, deepColor]) => {
+      const w = createRealisticWaterMaterial({ shallowColor, deepColor, fogColor: new THREE.Color().setRGB(HORIZON_SRGB.x, HORIZON_SRGB.y, HORIZON_SRGB.z, THREE.SRGBColorSpace).getHex(), fogDensity: 0.00028, waveScale: 0.14, opacityBase: 0.90, transparent: false });
+      this.moreWaters.push(w);
+      this.ownedMats.push(w.material);
+      return w.material;
+    });
 
     // Build global pooled InstancedMeshes (7 draw calls total!)
     const aptTex = createApartmentFacadeTexture();
@@ -734,7 +755,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     const houseGeo = buildVillageHouseGeo();
     const ghGeo = buildGreenhouseGeo();
     const palmGeo = buildPalmTreeGeo(), palmFar = buildPalmTreeGeo(true);
-    this.pine = theme?.plants?.(tex.foliage) ?? createPineAssets(renderer, tex.foliage, theme !== null, theme?.snowLine);
+    this.pine = theme?.plants?.(tex.foliage) ?? createPineAssets(renderer, tex.foliage, theme !== null, theme?.snowEdge ?? theme?.snowLine);
     const cragGeo = buildCragGeo();
     const guardGeo = buildGuardrailGeo();
     this.ownedGeos.push(aptGeo, houseGeo, ghGeo, palmGeo, palmFar, this.pine.trunk, this.pine.canopy, this.pine.far, cragGeo, guardGeo);
@@ -745,7 +766,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     houseMat.customProgramCacheKey = () => 'village-house';
     const ghMat = new THREE.MeshStandardMaterial({ color: 0xe6ebee, roughness: 0.36, metalness: 0.08 });
     const foliageMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide });
-    const cragMat = createGroundMaterial('rock', tex.ground, { look });
+    const cragMat = createGroundMaterial('rock', tex.ground, { look, placed: theme?.otherAt !== undefined });
     const guardMat = new THREE.MeshStandardMaterial({ color: 0x9aa4af, metalness: 0.72, roughness: 0.38 });
     this.ownedMats.push(aptMat, houseMat, ghMat, foliageMat, cragMat, guardMat, this.pine.trunkMat, this.pine.canopyMat, this.pine.farMat);
     for (const m of [aptMat, houseMat, ghMat, foliageMat, guardMat]) weatherSurface(m);
@@ -771,6 +792,13 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.poolPineTrunks = makePool(this.pine.trunk, this.pine.trunkMat, MAX_PINES_NEAR, 'PoolPineTrunks');
     this.poolPineCanopies = makePool(this.pine.canopy, this.pine.canopyMat, MAX_PINES_NEAR, 'PoolPineCanopies');
     this.poolPineTrunks.castShadow = this.poolPineCanopies.castShadow = true;
+    const other = theme?.otherPlants?.(tex.foliage);
+    if (other) {
+      this.ownedGeos.push(other.trunk, other.canopy, other.far);
+      this.ownedMats.push(other.trunkMat, other.canopyMat, other.farMat);
+      this.poolOthers = [makePool(other.trunk, other.trunkMat, MAX_PINES_NEAR, 'PoolOtherTrunks'), makePool(other.canopy, other.canopyMat, MAX_PINES_NEAR, 'PoolOtherCanopies'), makePool(other.far, other.farMat, 5000, 'PoolOtherFar')];
+      this.poolOthers[0].castShadow = this.poolOthers[1].castShadow = true;
+    }
     this.poolCrags = makePool(cragGeo, cragMat, MAX_CRAGS, 'PoolKarstCrags');
     this.poolGuardrails = makePool(guardGeo, guardMat, MAX_GUARDRAILS, 'PoolGuardrails');
 
@@ -1734,6 +1762,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       return;
     }
 
+    const given = this.theme?.shoulder, own = typeof given === 'function' ? given(x, z) : given;
     let wSum = 0;
     let ySum = 0;
     let bestOnScore = Infinity;
@@ -1759,7 +1788,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       const py = s.ay + (s.by - s.ay) * t + bank;
       const elevDiff = Math.abs(py - demY);
       // Cuttings and embankments get wider with their height instead of ending in a cliff at the kerb.
-      const rShoulder = this.theme?.shoulder ?? clamp(elevDiff * 1.35, Math.min(8.5, 1.65 * s.halfWidth), 13.5);
+      const rShoulder = own ?? clamp(elevDiff * 1.35, Math.min(8.5, 1.65 * s.halfWidth), 13.5);
       if (d > s.halfWidth + rShoulder + 4.0) continue;
 
       // Elevation-aware gating prevents stacked switchbacks from hijacking each other
@@ -2109,6 +2138,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   updateWater(timeSec: number, sunDir: THREE.Vector3): void {
     for (const g of [this.grass, this.grassFar]) (g.material as THREE.Material).userData.time.value = timeSec;
     this.waterCtrl.update(timeSec, sunDir);
+    for (const w of this.moreWaters) w.update(timeSec, sunDir);
     this.cityTime.value = this.traffic ? this.traffic.time % 4400 : timeSec;
   }
 
@@ -2135,7 +2165,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     return {
       mapId: this.mapId, bounds: this.bounds, chunk: TERRAIN_CHUNK_SIZE, built: this.built,
       at: (x, z, slope, out) => this.mapSpot(x, z, slope, out),
-      trees: (cx, cz) => { const p = chunkOf(cx, cz), o: number[] = []; for (const L of [p.pines, p.palms]) for (let i = 0; i < L.length; i += 16) o.push(L[i + 12], L[i + 14], Math.hypot(L[i], L[i + 2]), L[i + 13]); return o; },
+      trees: (cx, cz) => { const p = chunkOf(cx, cz), o: number[] = []; for (const L of [p.pines, p.others, p.palms]) for (let i = 0; i < L.length; i += 16) o.push(L[i + 12], L[i + 14], Math.hypot(L[i], L[i + 2]), L[i + 13]); return o; },
       houses: (x0, z0, x1, z1) => {
         const out: Array<{ p: ArrayLike<number>; h: number; k: number }> = [];
         for (const b of this.plan?.buildings ?? []) if (b.cx > x0 && b.cx < x1 && b.cz > z0 && b.cz < z1) out.push(b);
@@ -2693,7 +2723,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     const key = packKey(cix, ciz);
     const hit = this.propCache.get(key);
     if (hit) return hit;
-    const p: ChunkProps = { apts: [], aptColors: [], houses: [], greenhouses: [], palms: [], pines: [], crags: [], obstacles: [] };
+    const p: ChunkProps = { apts: [], aptColors: [], houses: [], greenhouses: [], palms: [], pines: [], others: [], crags: [], obstacles: [] };
     const d = this._dummy;
     const put = (list: number[], x: number, y: number, z: number, yaw: number, sx: number, sy: number, sz: number) => {
       d.position.set(x, y, z);
@@ -2752,12 +2782,12 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
       const cover = this.theme ? this.theme.cover(wx, wz, h) : h < 300 ? 0.16 + stand * 0.25 : h < 1500 ? 0.45 + stand * 0.75 : clamp((1790 - h) / 420, 0, 1) * stand;
       if (r(2.2) > cover) continue;
       const sc = 0.62 + r(8.3) * 0.62;
-      put(p.pines, wx, h - 0.25, wz, r(2.9) * 6.283, sc, sc * (0.88 + r(4.4) * 0.3), sc);
+      put(this.theme?.otherAt?.(wx, wz) ? p.others : p.pines, wx, h - 0.25, wz, r(2.9) * 6.283, sc, sc * (0.88 + r(4.4) * 0.3), sc);
       p.obstacles.push({ x: wx, z: wz, yMin: h - 1, yMax: h + 7 * sc, radius: 0.27 * sc, hx: 0, hz: 0, cos: 1, sin: 0 });
     }
     for (const [wx, wz, yaw, sc] of this.edgeTrees.get(key) ?? []) {
       const h = this.evalHeightAndSurface(wx, wz).height;
-      put(p.pines, wx, h - 0.25, wz, yaw, sc, sc, sc);
+      put(this.theme?.otherAt?.(wx, wz) ? p.others : p.pines, wx, h - 0.25, wz, yaw, sc, sc, sc);
       p.obstacles.push({ x: wx, z: wz, yMin: h - 1, yMax: h + 7 * sc, radius: 0.27 * sc, hx: 0, hz: 0, cos: 1, sin: 0 });
     }
     this.propCache.set(key, p);
@@ -2843,11 +2873,16 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     }
     this.fillPool(this.poolPalms, [close]);
     this.fillPool(this.poolPalmsFar, [away]);
-    const near = this.poolPineTrunks.instanceMatrix.array as Float32Array;
-    const far = this.poolPinesFar.instanceMatrix.array as Float32Array;
+    this.splitTrees([this.poolPineTrunks, this.poolPineCanopies, this.poolPinesFar], 'pines', px, pz);
+    if (this.poolOthers) this.splitTrees(this.poolOthers, 'others', px, pz);
+  }
+
+  private splitTrees([trunks, crowns, distant]: [THREE.InstancedMesh, THREE.InstancedMesh, THREE.InstancedMesh], kind: 'pines' | 'others', px: number, pz: number): void {
+    const near = trunks.instanceMatrix.array as Float32Array;
+    const far = distant.instanceMatrix.array as Float32Array;
     let n = 0, f = 0;
     for (const c of this.terrainChunks.values()) {
-      const L = c.props.pines;
+      const L = c.props[kind];
       for (let i = 0; i < L.length; i += 16) {
         const close = (L[i + 12] - px) ** 2 + (L[i + 14] - pz) ** 2 < PINE_NEAR_RADIUS ** 2;
         if (close && n < MAX_PINES_NEAR) {
@@ -2859,8 +2894,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
         }
       }
     }
-    (this.poolPineCanopies.instanceMatrix.array as Float32Array).set(near.subarray(0, n * 16));
-    for (const [pool, count] of [[this.poolPineTrunks, n], [this.poolPineCanopies, n], [this.poolPinesFar, f]] as Array<[THREE.InstancedMesh, number]>) {
+    (crowns.instanceMatrix.array as Float32Array).set(near.subarray(0, n * 16));
+    for (const [pool, count] of [[trunks, n], [crowns, n], [distant, f]] as Array<[THREE.InstancedMesh, number]>) {
       pool.count = count;
       pool.visible = count > 0;
       pool.instanceMatrix.clearUpdateRanges();
@@ -2888,6 +2923,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.backdropCut.y = (ciz0 + 0.5) * TERRAIN_CHUNK_SIZE;
 
     if (forceImmediate || cix0 !== this.lastChunkIx || ciz0 !== this.lastChunkIz) {
+      this.theme?.showNear?.(pos.x, pos.z);
       this.lastChunkIx = cix0;
       this.lastChunkIz = ciz0;
       this.queueChunks(cix0, ciz0);
@@ -2927,6 +2963,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.streamCity(pos.x, pos.z, forceImmediate);
 
     if (this.roadsPending) this.streamRoads(rix0, riz0, forceImmediate ? Infinity : performance.now() + ROAD_BUDGET_MS);
+    if (this.theme?.grassTint) { const c = this.theme.grassTint(pos.x, pos.z); for (const g of [this.grass, this.grassFar]) (g.material as THREE.MeshStandardMaterial).color.setRGB(c[0], c[1], c[2]); }
     this.near.recenter(pos.x, pos.z, forceImmediate);
     this.mid.recenter(pos.x, pos.z, forceImmediate);
     this.tracks.recenter(pos.x, pos.z);

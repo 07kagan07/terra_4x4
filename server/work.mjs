@@ -7,7 +7,7 @@
 const LEFT_GRACE_MS = 20000;
 const MAX_LOADS = 8;
 /** slot, kind, generation: a finished job makes room for the next one in its slot */
-const ID = /^(([hrdqbtkgz])\d)-(\d{1,6})$/;
+const ID = /^(([hrdqbtkgz])\d{1,2})-(\d{1,6})$/;
 /** t = stranded in a mire, needs two ropes; k = one precious load that the others escort. Neither works alone. */
 const PAIRS = 'tk';
 /** One load only, the others come along: k, g = heavy goods on a trailer, z = up to the summit */
@@ -16,7 +16,8 @@ const SOLO = 'kgz';
 const CREWS = 'dq';
 
 export const newWork = () => ({ day: new Date().toISOString().slice(0, 10), gens: {}, built: {}, jobs: new Map() });
-const NEED = /^b\d$/;
+/** b = repairs, c = growing places of the large map */
+const NEED = /^[bc]\d{1,3}$/;
 
 const onRoad = (p) => p.driving || p.lastState !== null;
 const drivers = (room) => [...room.peers.values()].filter(onRoad);
@@ -41,7 +42,7 @@ export function workView(room) {
 function refit(job) {
   if (job.kind === 'rescue' || SOLO.includes(job.id[0])) return;
   if (job.crew) { job.need = job.crew = Math.max(1, job.done + people(job).filter((m) => !m.gave).length); return; }
-  const n = Math.min(MAX_LOADS, people(job).length);
+  const n = Math.min(MAX_LOADS, job.most, people(job).length);
   job.need = Math.max(1, loaded(job) + job.done, job.done ? Math.min(job.need, n) : n);
 }
 
@@ -65,7 +66,7 @@ function settle(room, say) {
 function fill(room, job) {
   const at = room.peers.get(job.by)?.lastState?.p, far = (p) => (Array.isArray(at) && Array.isArray(p.lastState?.p) ? Math.hypot(p.lastState.p[0] - at[0], p.lastState.p[2] - at[2]) : Infinity);
   const free = drivers(room).filter((p) => !jobOf(room, p.id) && p.declined !== job.id).map((p) => [far(p), p]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  for (const [, p] of free) if (people(job).length < MAX_LOADS) job.members.set(p.id, { gave: false });
+  for (const [, p] of free) if (people(job).length < ('hb'.includes(job.id[0]) ? Math.max(2, job.most) : MAX_LOADS)) job.members.set(p.id, { gave: false });
   refit(job);
 }
 
@@ -81,7 +82,7 @@ export function onWork(room, client, msg, say) {
   const W = room.work, job = jobOf(room, client.id), me = job?.members.get(client.id);
   if (msg.a === 'bring') {
     // Every player keeps the progress and brings it back; the highest count wins
-    if (msg.built && typeof msg.built === 'object') for (const [k, v] of Object.entries(msg.built).slice(0, 10)) if (NEED.test(k) && Number.isInteger(v) && v > 0 && v < 1000) W.built[k] = Math.max(W.built[k] ?? 0, v);
+    if (msg.built && typeof msg.built === 'object') for (const [k, v] of Object.entries(msg.built).slice(0, 200)) if (NEED.test(k) && Number.isInteger(v) && v > 0 && v < 1000) W.built[k] = Math.max(W.built[k] ?? 0, v);
     return settle(room, say);
   }
   if (!onRoad(client)) return settle(room, say);
@@ -100,7 +101,7 @@ export function onWork(room, client, msg, say) {
       if (job) { takeOut(job, client); refit(job); }
       client.declined = null;
       if (there) { there.members.set(client.id, { gave: false }); refit(there); break; }
-      const next = { id: msg.id, kind: 'rt'.includes(kind) ? 'rescue' : 'haul', crew, by: client.id, need: crew || 1, done: 0, sum: 0, carry: new Set(), members: new Map([[client.id, { gave: false }]]), away: new Map(), owner: 'rt'.includes(kind) ? client.id : null, tow: false, aim: kind === 'b' ? slot : typeof msg.aim === 'string' && NEED.test(msg.aim) ? msg.aim : undefined };
+      const next = { id: msg.id, kind: 'rt'.includes(kind) ? 'rescue' : 'haul', crew, by: client.id, need: crew || 1, done: 0, sum: 0, carry: new Set(), members: new Map([[client.id, { gave: false }]]), away: new Map(), owner: 'rt'.includes(kind) ? client.id : null, tow: false, most: Number.isInteger(msg.most) && msg.most > 0 ? Math.min(MAX_LOADS, msg.most) : MAX_LOADS, aim: kind === 'b' ? slot : typeof msg.aim === 'string' && NEED.test(msg.aim) ? msg.aim : undefined };
       W.jobs.set(next.id, next);
       fill(room, next);
       break;

@@ -169,9 +169,12 @@ export class GlacierTrail extends TrailCourse<Kind> {
 
     // `turn` is added to the direction of the way
     const site = (k: Kind, frac: number, lat: number, r: number, turn: number): Site | undefined => { const q = this.part(k); if (!q || (net && k === 'ford')) return undefined; const p = this.pointAt(q.from + (q.to - q.from) * frac, lat); return { x: p.x, z: p.z, r, yaw: p.heading + turn }; };
+    // A wall of ice as long as this must not cut the road where it bends
+    const clear = (o: Site | undefined, long: number): boolean => { if (!o) return false; for (let k = -long / 2; k <= long / 2; k += 6) for (const e of [4, -4, -10]) { const f = this.fix(o.x + Math.cos(o.yaw) * k + Math.sin(o.yaw) * e, o.z - Math.sin(o.yaw) * k + Math.cos(o.yaw) * e); if (f && f.d < f.hw + 5) return false; } return true; };
+    const front = (): Site | undefined => { for (const lat of [40, -40, 55, -55, 70, -70]) for (const at of [0.55, 0.35, 0.75, 0.15, 0.95]) { const o = site('moraine', at, lat, 60, lat > 0 ? Math.PI / 2 : -Math.PI / 2); if (clear(o, 150)) return o; } return undefined; };
     this.sites = {
       hut: site('powder', 0.04, 19, 14, Math.PI / 2 - 0.3), groomer: site('jumps', 0.42, -13, 9, 0.7), fishing: site('lake', 0.36, -30, 14, 0), plane: site('firn', 0.5, 17, 14, 0.5),
-      front: site('moraine', 0.55, 40, 60, Math.PI / 2), serac: site('firn', 0.12, -36, 24, -Math.PI / 2), fall: site('ford', 0.5, 50, 30, Math.PI / 2)
+      front: net?.def.part ? front() : site('moraine', 0.55, 40, 60, Math.PI / 2), serac: site('firn', 0.12, -36, 24, -Math.PI / 2), fall: site('ford', 0.5, 50, 30, Math.PI / 2)
     };
 
     this.outer = new Heights(-8000, -9300, 64, 251, land);

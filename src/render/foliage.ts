@@ -135,7 +135,7 @@ export function seeThrough<T extends THREE.Material>(mat: T): T {
   return mat;
 }
 
-export function createPineAssets(renderer: THREE.WebGLRenderer, tex: FoliageTextures, slim = false, snowLine = 0): PineAssets {
+export function createPineAssets(renderer: THREE.WebGLRenderer, tex: FoliageTextures, slim = false, snowLine: number | string = 0): PineAssets {
   const { trunk, canopy } = buildPine(slim);
   const cards = [0, 1].map((k) => {
     const g = new THREE.PlaneGeometry(FAR_W, PINE_H * 1.08);
@@ -164,7 +164,9 @@ export function createPineAssets(renderer: THREE.WebGLRenderer, tex: FoliageText
 }
 
 /** Trees above the snow line carry snow all year round. */
-function snowyFoliage(mat: THREE.MeshStandardMaterial, line: number): void {
+function snowyFoliage(mat: THREE.MeshStandardMaterial, where: number | string): void {
+  // On a map with several lands the line depends on the place: GLSL with `q`, metres above the line then count
+  const line = typeof where === 'number' ? where : 0, above = typeof where === 'number' ? '' : ` - (${where})`;
   const base = mat.onBeforeCompile;
   mat.onBeforeCompile = (s, r) => {
     base.call(mat, s, r);
@@ -173,7 +175,7 @@ function snowyFoliage(mat: THREE.MeshStandardMaterial, line: number): void {
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vSnowP = vec4(transformed, 0.0);
         #ifdef USE_INSTANCING
-        vSnowP = vec4((instanceMatrix * vec4(transformed, 1.0)).xyz, instanceMatrix[3].y);
+        { vec2 q = instanceMatrix[3].xz; vSnowP = vec4((instanceMatrix * vec4(transformed, 1.0)).xyz, instanceMatrix[3].y${above}); }
         #endif`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec4 vSnowP;')
@@ -184,7 +186,7 @@ function snowyFoliage(mat: THREE.MeshStandardMaterial, line: number): void {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.85, 0.92), snowK * smoothstep(0.30, 0.62, lump) * 0.88);
         }`);
   };
-  mat.customProgramCacheKey = () => 'foliage-snow';
+  mat.customProgramCacheKey = () => `foliage-snow${where}`;
 }
 
 /**

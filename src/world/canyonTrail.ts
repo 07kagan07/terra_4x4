@@ -139,6 +139,8 @@ export interface CanyonPlan {
   view?: string;
   /** Water that has to lie at the bottom of the land: x, z, level */
   low: Array<[number, number, number]>;
+  /** Leads the country over into that of the neighbouring parts of a larger map */
+  join?: (x: number, z: number, h: number) => number;
 }
 const CANYON: CanyonPlan = {
   course: SPEC, buttes: BUTTES, view: 'Yayla Düzü', low: [],
@@ -180,8 +182,11 @@ export class CanyonTrail extends TrailCourse<Kind> {
   /** Middle of the salt pan */
   private readonly saltMid: [number, number];
 
+  private readonly join: CanyonPlan['join'];
+
   constructor(plan = CANYON, net: RegionNet<Kind> | null = null) {
     super(plan.course, net);
+    this.join = plan.join;
     this.buttes = plan.buttes;
     this.low = plan.low;
     const { st } = this, n = st.length;
@@ -287,7 +292,8 @@ export class CanyonTrail extends TrailCourse<Kind> {
     // Nothing stands in the view from the terrace on the plateau
     const vx = Math.abs(x - 120), vz = z + 2130;
     if (vz > 0 && !this.net) { const cap = 622 - 0.10 * Math.hypot(vx, vz); if (h > cap) h += (cap - h) * (1 - smooth(1.0, 1.7, vx / (vz + 260))) * (1 - smooth(1500, 2600, vz)); }
-    return h + (mean - h) * calm;
+    h += (mean - h) * calm;
+    return this.join ? this.join(x, z, h) : h;
   }
 
   /** Where on the course a point lies, up to about 130 m from it */

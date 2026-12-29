@@ -1171,7 +1171,7 @@ class OffroadProvingGroundApp {
     try {
       if (course && this.trailWorldInstance?.mapId !== mapId) {
         await new Promise((r) => setTimeout(r, 30)); // lets the message appear first
-        const trail = course.make(), old = this.trailWorldInstance;
+        const trail = await course.make(async (text) => { this.hud.showAlert(`${course.label}: ${text}`, 'success', 8000); await new Promise((r) => setTimeout(r, 30)); }), old = this.trailWorldInstance;
         this.trailWorldInstance = new KonyaaltiFeslikanWorld(trail.mapData(), this.renderer, this.textures, null, trail);
         this.trailWorldInstance.setGrassDensity(this.grassDensity);
         this.scene.add(this.trailWorldInstance.group);

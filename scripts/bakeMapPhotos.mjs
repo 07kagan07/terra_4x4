@@ -11,7 +11,7 @@ const puppeteer = createRequire(path.join(process.env.PUPPETEER ?? process.cwd()
 const out = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'maps', 'photos'), index = path.join(out, 'index.json');
 const [address = 'http://localhost:5173', ...wish] = process.argv.slice(2);
 /** Level of detail: 2 is 6 m per pixel, about 1 MB a map; closer up the game paints for itself */
-const MAPS = { orman_parkuru: 2, kanyon_parkuru: 2, buzul_parkuru: 2, nehir_parkuru: 2, orman_bolgesi: 2, kanyon_bolgesi: 2, buzul_bolgesi: 2, nehir_bolgesi: 2, konyaalti_feslikan: 2 };
+const MAPS = { orman_parkuru: 2, kanyon_parkuru: 2, buzul_parkuru: 2, nehir_parkuru: 2, orman_bolgesi: 2, kanyon_bolgesi: 2, buzul_bolgesi: 2, nehir_bolgesi: 2, dort_diyar: 2, konyaalti_feslikan: 2 };
 const SHEET = 8;
 
 fs.mkdirSync(out, { recursive: true });

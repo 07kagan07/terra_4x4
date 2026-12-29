@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 /** Maps that open only with the code. Empty the list to open them to everybody. */
-export const LOCKED_MAPS = ['kanyon_parkuru', 'buzul_parkuru', 'nehir_parkuru', 'kanyon_bolgesi', 'buzul_bolgesi', 'nehir_bolgesi'];
+export const LOCKED_MAPS = ['kanyon_parkuru', 'buzul_parkuru', 'nehir_parkuru', 'kanyon_bolgesi', 'buzul_bolgesi', 'nehir_bolgesi', 'dort_diyar'];
 
 const digest = (code) => createHash('sha256').update(`terra-4x4:${code}`).digest();
 /** MAP_CODE on the host replaces the usual code */

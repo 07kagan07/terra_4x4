@@ -67,11 +67,11 @@ export class RiverRegion extends regional(RiverTrail) {
   override readonly mapId: MapId = 'nehir_bolgesi';
   override readonly title: string = 'Yağmur Vadisi Bölgesi';
 
-  constructor(net = buildNet(RIVER_REGION)) {
+  constructor(net = buildNet(RIVER_REGION), M = { tea: ['Çay Basamakları', 'Çay Bahçesi'], logging: 'Tomruk Sahası', shelf: 'Çöken Yol', pasture: [1050, -1500] as [number, number] }) {
     const no = (name: string): number => net.sections.findIndex((q) => q.name === name);
     super({
       course: net.laid, valley: () => ({ river: net.river, land: net.land, pool: net.pool! }), z0: -3000, flat: (p, k) => net.flatAt(p, k),
-      marks: { tea: [no('Çay Basamakları'), no('Çay Bahçesi')], logging: no('Tomruk Sahası'), shelf: no('Çöken Yol'), scar: null }, pasture: [1050, -1500]
+      marks: { tea: [no(M.tea[0]), no(M.tea[1])], logging: no(M.logging), shelf: no(M.shelf), scar: null }, pasture: M.pasture
     }, net);
   }
 }
