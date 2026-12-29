@@ -238,6 +238,7 @@ export interface WorldTheme {
   stations?(): string[];
   /** Bottomless places in the roads, 0 = firm */
   mireAt?(x: number, z: number): number;
+  slickAt?(x: number, z: number): number;
   /** Share of tree places with a tree; below 0 no crag stands there either */
   cover(x: number, z: number, y: number): number;
   /** Middle lines of the rivers, for the maps */
@@ -556,6 +557,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   readonly group = new THREE.Group();
   readonly spawns: Record<string, ProvingGroundSpawn> = {};
   mireAt?: (x: number, z: number) => number;
+  slickAt?: (x: number, z: number) => number;
   readonly winchAnchors: WinchAnchor[];
   readonly bounds: WorldBounds;
   readonly halfSize: number;
@@ -641,6 +643,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.mapId = theme?.mapId ?? 'konyaalti_feslikan';
     this.winchAnchors = theme?.winchAnchors ?? [];
     if (theme?.mireAt) this.mireAt = (x, z) => theme.mireAt!(x, z);
+    if (theme?.slickAt) this.slickAt = (x, z) => theme.slickAt!(x, z);
     this.group.name = 'KonyaaltiFeslikanWorld';
     this.dem = data.dem;
     this.demHeights = Float32Array.from(data.dem.heights);

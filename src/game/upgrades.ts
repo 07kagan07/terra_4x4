@@ -5,17 +5,23 @@ export interface Upgrade { id: UpgradeId; icon: string; name: string; text: stri
 
 /** Order matters: the place in this list is the bit other players receive. */
 export const UPGRADES: Upgrade[] = [
-  { id: 'mudTires', icon: '🛞', name: 'Çamur lastiği', text: 'Çamur, kar ve kumda daha iyi tutunur. Asfaltta biraz daha zayıf.', price: 2400 },
-  { id: 'lift', icon: '⬆️', name: 'Yükseltme kiti (+5 cm)', text: 'Altı daha az sürter, sudan rahat geçer. Yan yatmaya biraz daha açık.', price: 3200 },
-  { id: 'snorkel', icon: '🤿', name: 'Şnorkel', text: 'Motor 1,1 metre suya kadar stop etmez.', price: 1800 },
-  { id: 'winch', icon: '🪝', name: 'Güçlü vinç', text: 'Yarım kat daha güçlü ve hızlı çeker.', price: 2600 },
-  { id: 'shafts', icon: '⚙️', name: 'Güçlendirilmiş akslar', text: 'Kilit takılıyken çok daha zor kırılır.', price: 2800 },
-  { id: 'chip', icon: '⚡', name: 'Motor yazılımı', text: 'Yüzde 12 daha çok tork.', price: 3500 },
-  { id: 'springs', icon: '🏋️', name: 'Yük yayları', text: 'Ağır yükte arka çökmez, araç daha az sallanır.', price: 1500 },
-  { id: 'tank', icon: '⛽', name: 'Uzun yol deposu', text: 'Depo yarım kat büyür.', price: 1200 },
-  { id: 'skid', icon: '🛡️', name: 'Karter koruması', text: 'Taş darbeleri motora yarı yarıya az zarar verir.', price: 1400 },
-  { id: 'lamps', icon: '🔦', name: 'Uzun menzilli lambalar', text: 'Gece çok daha uzağı görürsün.', price: 900 }
+  { id: 'mudTires', icon: '🛞', name: 'Çamur lastiği', text: 'Kaygan rampaları çıkmanın tek yolu: zirvelere bununla ulaşılır. Çamur, kar ve kumda da daha iyi tutunur.', price: 4500 },
+  { id: 'lift', icon: '⬆️', name: 'Yükseltme kiti (+5 cm)', text: 'Altı daha az sürter, sudan rahat geçer. Yan yatmaya biraz daha açık.', price: 6500 },
+  { id: 'snorkel', icon: '🤿', name: 'Şnorkel', text: 'Derin geçitlerden geçirir: motor 1,1 metre suya kadar stop etmez. Bölgelerde yeni kestirme yollar açar.', price: 4000 },
+  { id: 'winch', icon: '🪝', name: 'Güçlü vinç', text: 'Yarım kat daha güçlü ve hızlı çeker.', price: 5500 },
+  { id: 'shafts', icon: '⚙️', name: 'Güçlendirilmiş akslar', text: 'Kilit takılıyken çok daha zor kırılır.', price: 5500 },
+  { id: 'chip', icon: '⚡', name: 'Motor yazılımı', text: 'Yüzde 12 daha çok tork.', price: 8000 },
+  { id: 'springs', icon: '🏋️', name: 'Yük yayları', text: 'En ağır römork işlerini açar. Yükte arka çökmez, araç daha az sallanır.', price: 3500 },
+  { id: 'tank', icon: '⛽', name: 'Uzun yol deposu', text: 'Depo yarım kat büyür.', price: 2500 },
+  { id: 'skid', icon: '🛡️', name: 'Karter koruması', text: 'Taş darbeleri motora yarı yarıya az zarar verir.', price: 3000 },
+  { id: 'lamps', icon: '🔦', name: 'Uzun menzilli lambalar', text: 'Gece çok daha uzağı görürsün.', price: 2000 }
 ];
+
+/** Bought once, for every truck */
+export const TRAILER = { icon: '🚛', name: 'Römork', text: 'Kasaya sığmayan ağır yükleri taşır, çok daha iyi kazandıran işleri açar. Bir kere alınır, bütün araçlarında kullanılır.', price: 9000 };
+/** Share of the price that comes back */
+export const SELL_BACK = 0.5;
+export const partName = (id: string): string => (id === 'trailer' ? TRAILER.name : UPGRADES.find((u) => u.id === id)?.name ?? id);
 
 export type UpgradeSet = ReadonlySet<UpgradeId>;
 export const packUpgrades = (s: UpgradeSet): number => UPGRADES.reduce((m, u, i) => m | (s.has(u.id) ? 1 << i : 0), 0);

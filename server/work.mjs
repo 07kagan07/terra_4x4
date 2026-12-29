@@ -7,9 +7,11 @@
 const LEFT_GRACE_MS = 20000;
 const MAX_LOADS = 8;
 /** slot, kind, generation: a finished job makes room for the next one in its slot */
-const ID = /^(([hrdqbtk])\d)-(\d{1,6})$/;
+const ID = /^(([hrdqbtkgz])\d)-(\d{1,6})$/;
 /** t = stranded in a mire, needs two ropes; k = one precious load that the others escort. Neither works alone. */
 const PAIRS = 'tk';
+/** One load only, the others come along: k, g = heavy goods on a trailer, z = up to the summit */
+const SOLO = 'kgz';
 /** q comes from older pages */
 const CREWS = 'dq';
 
@@ -37,7 +39,7 @@ export function workView(room) {
 
 /** One load for everybody who is there; in a crew nobody brings two */
 function refit(job) {
-  if (job.kind === 'rescue' || job.id[0] === 'k') return;
+  if (job.kind === 'rescue' || SOLO.includes(job.id[0])) return;
   if (job.crew) { job.need = job.crew = Math.max(1, job.done + people(job).filter((m) => !m.gave).length); return; }
   const n = Math.min(MAX_LOADS, people(job).length);
   job.need = Math.max(1, loaded(job) + job.done, job.done ? Math.min(job.need, n) : n);

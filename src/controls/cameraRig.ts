@@ -58,6 +58,8 @@ export class CameraRig {
   private primed = false;
   private turnLook = 0;
 
+  /** A trailer hangs on the truck: 0..1, further back */
+  long = 0;
   private readonly fwd = new THREE.Vector3();
   private readonly pos = new THREE.Vector3();
   private readonly look = new THREE.Vector3();
@@ -117,9 +119,9 @@ export class CameraRig {
 
     this.stickYaw += (look.stickX * -2.4 - this.stickYaw) * ease(7, dt);
     this.stickPitch += (look.stickY * 0.55 - this.stickPitch) * ease(7, dt);
-    const pitch = Math.max(-0.05, Math.min(1.3, look.pitch + this.stickPitch + 0.10 * fast - this.slope * 0.55));
+    const pitch = Math.max(-0.05, Math.min(1.3, look.pitch + 0.2 * this.long + this.stickPitch + 0.10 * fast - this.slope * 0.55));
     const yaw = this.heading + Math.PI + look.yaw + this.stickYaw;
-    const dist = this.chaseDist * (1 + 0.12 * fast) + this.surge;
+    const dist = this.chaseDist * (1 + 0.12 * fast) + this.surge + 3.4 * this.long;
 
     // Aim ahead of the truck, further with speed, and never past its nose while looking at it from the front
     const ahead = (0.55 + 1.9 * fast) * Math.max(0, Math.cos(look.yaw + this.stickYaw));

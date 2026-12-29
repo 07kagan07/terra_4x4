@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 import { truckShape } from '../vehicles/truckShape';
 
-export type CargoId = 'logs' | 'barrels' | 'crates' | 'sand' | 'generator' | 'hay' | 'medic';
+export type CargoId = 'logs' | 'barrels' | 'crates' | 'sand' | 'generator' | 'hay' | 'medic' | 'pipes' | 'tank' | 'beams' | 'digger' | 'stone' | 'cabin';
 export interface CargoKind { id: CargoId; icon: string; name: string; kg: number; /** how much a knock hurts it */ fragile: number }
 export const CARGO: CargoKind[] = [
   { id: 'logs', icon: '🪵', name: 'Tomruk', kg: 560, fragile: 0.3 },
@@ -15,7 +15,17 @@ export const CARGO: CargoKind[] = [
 ];
 /** Only for convoys: its cooler runs on the current of the winch, so the friends have to pull */
 export const MEDIC: CargoKind = { id: 'medic', icon: '💉', name: 'Aşı dolabı', kg: 450, fragile: 1.3 };
-export const cargoKind = (id: unknown): CargoKind | null => (id === 'medic' ? MEDIC : CARGO.find((c) => c.id === id) ?? null);
+/** Too heavy for a bed: these need the trailer. The first three are the lighter ones. */
+export const HEAVY: CargoKind[] = [
+  { id: 'tank', icon: '💧', name: 'Su tankı', kg: 1100, fragile: 0.5 },
+  { id: 'beams', icon: '🪜', name: 'Çelik kirişler', kg: 950, fragile: 0.2 },
+  { id: 'pipes', icon: '🧱', name: 'Beton borular', kg: 1250, fragile: 0.8 },
+  { id: 'digger', icon: '🚜', name: 'Mini kepçe', kg: 1700, fragile: 0.7 },
+  { id: 'stone', icon: '🪨', name: 'Taş bloklar', kg: 1950, fragile: 0.2 },
+  { id: 'cabin', icon: '🏠', name: 'Hazır kabin', kg: 1500, fragile: 1 }
+];
+export const isHeavy = (id: unknown): boolean => HEAVY.some((c) => c.id === id);
+export const cargoKind = (id: unknown): CargoKind | null => (id === 'medic' ? MEDIC : CARGO.find((c) => c.id === id) ?? HEAVY.find((c) => c.id === id) ?? null);
 
 const cache = new Map<string, THREE.BufferGeometry>();
 let material: THREE.MeshStandardMaterial | null = null;
@@ -73,6 +83,44 @@ function build(id: CargoId): THREE.BufferGeometry {
     for (const e of [-1, 1]) { box(0.012, 0.32, 0.1, e * 0.456, 0.3, 0.1, 0xc4302b); box(0.012, 0.1, 0.32, e * 0.456, 0.41, 0.1, 0xc4302b); }
     box(0.1, 0.3, 0.012, 0, 0.31, -0.576, 0xc4302b); box(0.3, 0.1, 0.012, 0, 0.41, -0.576, 0xc4302b); box(0.5, 0.3, 0.05, 0, 0.36, 0.58, 0x3a434a);
     strap(0.36, 0.87, 0.94); strap(-0.36, 0.87, 0.94);
+  } else if (id === 'pipes') {
+    // On a deck of 1.7 x 3.2 m, like everything that rides on the trailer
+    for (let i = 0; i < 5; i++) {
+      const x = i < 3 ? (i - 1) * 0.55 : (i - 3.5) * 0.55, y = i < 3 ? 0.27 : 0.74, g = new THREE.CylinderGeometry(0.265, 0.265, 2.7, 18, 1, true).rotateX(Math.PI / 2).translate(x, y, 0);
+      parts.push(tint(g, 0xa9a69e, 0.9 + (i % 3) * 0.06), tint(new THREE.CylinderGeometry(0.2, 0.2, 2.7, 16, 1, true).rotateX(Math.PI / 2).translate(x, y, 0), 0x55534e));
+      for (const e of [-1, 1]) parts.push(tint(new THREE.RingGeometry(0.2, 0.265, 18).rotateY(e < 0 ? Math.PI : 0).translate(x, y, e * 1.35), 0xbcb9b0));
+    }
+    for (const e of [-1, 1]) box(0.09, 0.3, 2.4, e * 0.83, 0, 0, 0x7a6046);
+    strap(0.85, 1.02, 1.6); strap(-0.85, 1.02, 1.6);
+  } else if (id === 'tank') {
+    box(1.4, 0.14, 2.5, 0, 0, 0, 0x33383c);
+    parts.push(tint(new THREE.CylinderGeometry(0.56, 0.56, 2.3, 24).rotateX(Math.PI / 2).translate(0, 0.72, 0), 0x2f7fb5));
+    for (const z of [-1.0, -0.35, 0.35, 1.0]) parts.push(tint(new THREE.CylinderGeometry(0.575, 0.575, 0.05, 24).rotateX(Math.PI / 2).translate(0, 0.72, z), 0x1f5a83));
+    parts.push(tint(new THREE.CylinderGeometry(0.2, 0.2, 0.12, 16).translate(0, 1.31, 0.2), 0xcfd3d6));
+    for (const z of [-0.7, 0.7]) box(1.25, 0.32, 0.12, 0, 0.12, z, 0x33383c);
+    strap(0.55, 1.29, 1.1); strap(-0.55, 1.29, 1.1);
+  } else if (id === 'beams') {
+    for (let i = 0; i < 8; i++) {
+      const x = ((i % 4) - 1.5) * 0.36, y = 0.06 + ((i / 4) | 0) * 0.3, s = 0.9 + (i % 3) * 0.08;
+      box(0.2, 0.025, 3.1, x, y, 0, 0x8c3f2c, s); box(0.025, 0.2, 3.1, x, y + 0.025, 0, 0x7c3626, s); box(0.2, 0.025, 3.1, x, y + 0.225, 0, 0x8c3f2c, s);
+    }
+    for (const z of [-1.1, 1.1]) for (const y of [0, 0.31]) box(1.5, 0.05, 0.1, 0, y, z, 0x7a6046);
+    strap(0.8, 0.62, 1.45); strap(-0.8, 0.62, 1.45);
+  } else if (id === 'digger') {
+    for (const e of [-1, 1]) { box(0.28, 0.36, 1.6, e * 0.5, 0, -0.2, 0x1e2022); box(0.3, 0.2, 1.3, e * 0.5, 0.08, -0.2, 0x3a3d40); }
+    box(0.9, 0.12, 1.1, 0, 0.36, -0.25, 0x2b2d30); box(1.1, 0.5, 1.0, 0, 0.48, -0.5, 0xe0a51d); box(0.5, 0.8, 0.75, -0.24, 0.6, -0.1, 0x25303a); box(0.56, 0.06, 0.85, -0.24, 1.4, -0.1, 0xe0a51d);
+    const bar = (w: number, l: number, x: number, y: number, z: number, a: number, hex: number) => parts.push(tint(new THREE.BoxGeometry(w, w * 1.3, l).rotateX(a).translate(x, y, z), hex));
+    bar(0.16, 1.15, 0.25, 1.02, 0.5, -0.65, 0xe0a51d); bar(0.13, 0.95, 0.25, 0.98, 1.17, 1.05, 0xe0a51d); bar(0.07, 0.7, 0.25, 1.28, 0.55, -0.4, 0xb9bec2);
+    box(0.42, 0.3, 0.3, 0.25, 0.3, 1.3, 0x3a3d40); box(1.3, 0.22, 0.08, 0, 0.05, 0.75, 0x3a3d40);
+    strap(-0.85, 0.99, 1.1);
+  } else if (id === 'stone') {
+    for (const [x, y, z, w, h, l, s] of [[-0.38, 0, 0.75, 0.72, 0.5, 1.2, 1], [0.4, 0, 0.72, 0.74, 0.46, 1.1, 0.9], [0, 0, -0.65, 1.45, 0.55, 1.25, 1.06], [0.02, 0.56, -0.6, 1.1, 0.4, 0.95, 0.95]]) box(w, h, l, x, y, z, 0xb5ab99, s, (x + z) * 0.05);
+    strap(0.75, 0.52, 1.52); strap(-0.6, 0.97, 1.5);
+  } else if (id === 'cabin') {
+    box(1.66, 0.12, 2.9, 0, 0, 0, 0x33383c); box(1.6, 1.35, 2.84, 0, 0.12, 0, 0xe3e0d6); box(1.7, 0.08, 2.96, 0, 1.47, 0, 0x8c3b2a);
+    for (const e of [-1, 1]) { box(0.02, 0.5, 0.7, e * 0.805, 0.65, 0.65, 0x2c3a44); box(0.03, 0.06, 0.8, e * 0.81, 0.6, 0.65, 0xffffff); }
+    box(0.02, 1.05, 0.62, 0.805, 0.15, -0.6, 0x7a5c40); box(0.7, 0.45, 0.02, 0, 0.7, -1.43, 0x2c3a44);
+    strap(0.1, 1.56, 1.7);
   } else {
     for (let i = 0; i < 4; i++) {
       box(0.5, 0.36, 0.98, i & 1 ? 0.26 : -0.26, (i >> 1) * 0.37, 0, 0xc7a04b, 0.9 + (i % 3) * 0.07);
@@ -92,6 +140,38 @@ export function cargoMesh(id: CargoId): THREE.Mesh {
   m.castShadow = m.receiveShadow = true;
   m.name = 'Cargo';
   return m;
+}
+
+/** The trailer with its goods. Origin: the ball on the truck, `long` metres before the middle of the axles, `ball` over the ground. */
+export function trailerMesh(id: CargoId, long: number, ball: number): { body: THREE.Object3D; wheels: THREE.Object3D[] } {
+  const body = new THREE.Group(), y0 = 0.6 - ball, goods = cargoMesh(id);
+  let frame = cache.get('trailer'), wheel = cache.get('trailer-wheel');
+  if (!frame || !wheel) {
+    const parts: THREE.BufferGeometry[] = [], box = (w: number, h: number, l: number, x: number, y: number, z: number, hex: number, yaw = 0) => parts.push(tint(new THREE.BoxGeometry(w, h, l).rotateY(yaw).translate(x, y - ball, z - long), hex));
+    box(1.72, 0.05, 3.3, 0, 0.575, 0, 0x6b573f);
+    for (const e of [-1, 1]) {
+      box(0.07, 0.13, 3.3, e * 0.84, 0.51, 0, 0x26292c); box(0.05, 0.05, 3.3, e * 0.86, 0.86, 0, 0x26292c);
+      for (const z of [-1.62, -0.55, 0.55, 1.62]) box(0.05, 0.3, 0.05, e * 0.86, 0.72, z, 0x26292c);
+      // Mudguards, drawbar, lamps, reflectors
+      box(0.27, 0.04, 1.62, e * 0.99, 0.76, 0, 0x3a3e42); for (const z of [-0.8, 0.8]) box(0.27, 0.2, 0.04, e * 0.99, 0.66, z, 0x3a3e42);
+      box(0.07, 0.09, 1.78, e * 0.36, 0.5, 2.42, 0x26292c, -e * 0.4); box(0.2, 0.1, 0.05, e * 0.7, 0.5, -1.68, 0xb3261e); box(0.02, 0.06, 0.12, e * 0.885, 0.52, 1.3, 0xe08a1c);
+    }
+    for (const z of [-1.62, 1.62]) box(1.72, 0.05, 0.05, 0, 0.86, z, 0x26292c);
+    box(0.1, 0.1, 0.4, 0, 0.5, 3.2, 0x3a3e42); box(0.09, 0.4, 0.09, 0.14, 0.42, 2.75, 0x8d9296); box(0.42, 0.12, 0.02, 0, 0.5, -1.69, 0xe9edf0);
+    for (const z of [-0.42, 0.42]) box(1.8, 0.07, 0.07, 0, 0.33, z, 0x26292c);
+    frame = mergeGeometries(parts, false)!;
+    const w: THREE.BufferGeometry[] = [tint(new THREE.CylinderGeometry(0.36, 0.36, 0.2, 22).rotateZ(Math.PI / 2), 0x17181a), tint(new THREE.CylinderGeometry(0.2, 0.2, 0.215, 16).rotateZ(Math.PI / 2), 0x9aa0a5)];
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; w.push(tint(new THREE.BoxGeometry(0.225, 0.06, 0.06).translate(0, Math.cos(a) * 0.11, Math.sin(a) * 0.11), 0x4a4e52)); }
+    wheel = mergeGeometries(w, false)!;
+    frame.userData.shared = wheel.userData.shared = true;
+    cache.set('trailer', frame); cache.set('trailer-wheel', wheel);
+  }
+  const f = new THREE.Mesh(frame, material!);
+  f.castShadow = f.receiveShadow = true;
+  goods.position.set(0, y0, -long);
+  body.add(f, goods);
+  const wheels = [[-1, 0.42], [1, 0.42], [-1, -0.42], [1, -0.42]].map(([e, z]) => { const m = new THREE.Mesh(wheel!, material!); m.position.set(e * 0.99, 0.36 - ball, z - long); m.castShadow = true; return m; });
+  return { body, wheels };
 }
 
 /** No bed: the goods ride on a roof rack, a smaller lot of them. */
@@ -146,7 +226,6 @@ export class TruckExtras {
   constructor(private readonly body: THREE.Group, private readonly vehicle: VehicleId) {}
 
   set(cargo: CargoId | null, snorkel: boolean): void {
-    if (this.vehicle === 'jimny') snorkel = true;
     if (cargo !== this.cargoId) {
       if (this.cargo) this.body.remove(this.cargo);
       this.cargo = null;

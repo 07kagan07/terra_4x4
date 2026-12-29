@@ -89,6 +89,8 @@ export interface WheelState {
 export type VehicleHookEnd = 'front' | 'rear';
 /** Share of its grip a wheel loses in a mire, and what holds it back against its load */
 const MIRE_SLIP = 0.42, MIRE_HOLD = 0.3;
+/** Share of the grip that wet clay takes from standard and from mud tyres */
+const SLICK_PLAIN = 0.8, SLICK_MUD_TYRE = 0.1;
 export type VehicleWinchMode = 'reel_in' | 'tether' | 'spool_out';
 
 export interface ExternalWinchConstraint {
@@ -170,6 +172,7 @@ export class VehiclePhysics {
   rollDeg = 0;
   waterDepthM = 0;
   engineFlooded = false;
+  drowned = false;
   isBraking = false;
   driveshaftAngle = 0;
   private floodTimer = 0;
@@ -205,7 +208,7 @@ export class VehiclePhysics {
     omega: new Float64Array(4), react: new Float64Array(4), slope: new Float64Array(4), brake: new Float64Array(4)
   };
   private readonly request: DriveRequest = {
-    throttle: 0, brake: 0, handbrake: false, mode: '4H', manual: false, rearLock: false, frontLock: false, traction: true, flooded: false,
+    throttle: 0, brake: 0, handbrake: false, mode: '4H', manual: false, rearLock: false, frontLock: false, traction: true, flooded: false, drowned: false,
     forwardSpeed: 0, effRadius: 0.4, steerAbs: 0, massKg: 2000, broken: 0
   };
   private readonly flatCarcass: CarcassParams = {
@@ -354,7 +357,7 @@ export class VehiclePhysics {
     this.pitchDeg = 0;
     this.rollDeg = 0;
     this.waterDepthM = 0;
-    this.engineFlooded = false;
+    this.engineFlooded = this.drowned = false;
     this.isBraking = false;
     this.driveshaftAngle = 0;
     this.floodTimer = 0;
@@ -531,7 +534,7 @@ export class VehiclePhysics {
     this.pitchDeg = (Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180) / Math.PI;
     this.rollDeg = (Math.asin(Math.max(-1, Math.min(1, left.y))) * 180) / Math.PI;
     this.waterDepthM = sample.waterDepth;
-    this.engineFlooded = false;
+    this.engineFlooded = this.drowned = false;
     this.isBraking = false;
     this.driveshaftAngle = 0;
     this.floodTimer = 0;
@@ -953,11 +956,13 @@ export class VehiclePhysics {
 
     this.waterDepthM = maxWaterDepth;
     if (maxWaterDepth > spec.wadingDepth) {
-      this.floodTimer += dt;
+      this.floodTimer += dt * (1 + 4 * (maxWaterDepth - spec.wadingDepth));
       if (this.floodTimer > 1.6) this.engineFlooded = true;
+      // Over the bonnet: it is dead until it stands on dry ground again
+      if (this.engineFlooded && maxWaterDepth > 0.92) this.drowned = true;
     } else {
       this.floodTimer = Math.max(0, this.floodTimer - dt * 2);
-      if (this.floodTimer <= 0) this.engineFlooded = false;
+      if (this.floodTimer <= 0) this.engineFlooded = this.drowned = false;
     }
 
     // 2. Tyre and soil forces at the present wheel speeds
@@ -1012,6 +1017,8 @@ export class VehiclePhysics {
       // A mire: the lugs find little to push against, and the wheels have to shove their way through
       const mire = w.grounded && world.mireAt ? world.mireAt(w.contactPoint.x, w.contactPoint.z) : 0;
       if (mire > 0) inp.gripScale *= Math.max(0.3, 1 - MIRE_SLIP * mire);
+      const slick = w.grounded && world.slickAt ? world.slickAt(w.contactPoint.x, w.contactPoint.z) : 0;
+      if (slick > 0) inp.gripScale *= 1 - (this.tyreGrip ? SLICK_MUD_TYRE : SLICK_PLAIN) * slick;
       const soilOut = computeTireSoilForces(inp, this._soilOut);
       if (mire > 0) soilOut.rollingResistN += w.normalForce * MIRE_HOLD * mire;
 
@@ -1081,6 +1088,7 @@ export class VehiclePhysics {
     req.frontLock = this.frontDiffLock;
     req.traction = this.tractionControl;
     req.flooded = this.engineFlooded || this.fuelEmpty;
+    req.drowned = this.engineFlooded && this.drowned;
     req.forwardSpeed = this.forwardSpeedMs;
     req.effRadius = sumEffR * 0.25;
     req.steerAbs = Math.abs(this.currentSteer);

@@ -324,6 +324,7 @@ export class MultiplayerClient {
     if (state.up) compact.up = state.up;
     if (state.cg) compact.cg = state.cg;
     if (state.wr) compact.wr = state.wr;
+    if (state.tl) compact.tl = state.tl;
     this.sendRaw({ t: 'state', s: compact });
   }
 

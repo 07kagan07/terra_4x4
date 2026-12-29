@@ -11,7 +11,8 @@ import { BELLY, Helicopter, RING, slingPoints, type HeliPose } from '../vehicles
 import { FarTracks } from './farTracks';
 import { TrackHistory } from './trackHistory';
 import { WinchAnchor } from '../world/testBenchTerrain';
-import { cargoKind, TruckExtras } from '../game/cargo';
+import { cargoKind, TruckExtras, type CargoId } from '../game/cargo';
+import { RemoteTrailer } from '../game/trailer';
 import { hasBit } from '../game/upgrades';
 import type { GameWorld } from '../world/worldTypes';
 import { RemoteWreck, type WreckNetState } from './remoteWreck';
@@ -80,6 +81,7 @@ interface RemotePeerEntry {
   axles: number;
   extras: TruckExtras;
   wreck?: RemoteWreck;
+  trailer?: RemoteTrailer;
   heli?: { model: Helicopter; pose: HeliPose; ring: THREE.Vector3; corners: THREE.Vector3[] };
 }
 
@@ -222,7 +224,7 @@ export class RemotePlayerManager {
   setWorld(world: GameWorld): void {
     if (world !== this.world) {
       this.clearTracks();
-      for (const e of this.peers.values()) { e.wreck?.dispose(); e.wreck = undefined; }
+      for (const e of this.peers.values()) { e.wreck?.dispose(); e.wreck = undefined; e.trailer?.dispose(); e.trailer = undefined; }
     }
     this.world = world;
     for (const entry of this.peers.values()) {
@@ -408,6 +410,7 @@ export class RemotePlayerManager {
     entry.nameplateMat.dispose();
     this.scene.remove(entry.nameplate);
     entry.wreck?.dispose();
+    entry.trailer?.dispose();
     entry.heli?.model.dispose();
 
     this.peers.delete(id);
@@ -514,6 +517,16 @@ export class RemotePlayerManager {
       });
     }
     return out;
+  }
+
+  /** Goods too heavy for the bed of a friend's truck */
+  private updateTrailer(entry: RemotePeerEntry, dt: number): void {
+    const t = RemoteTrailer.valid(entry.snapshots[entry.snapshots.length - 1].state.tl);
+    if (entry.trailer && entry.trailer.goods !== t?.[6]) { entry.trailer.dispose(); entry.trailer = undefined; }
+    if (!t) return;
+    entry.trailer ??= new RemoteTrailer(this.scene, entry.profile.id, t[6] as CargoId);
+    entry.trailer.update(dt, t, entry.rearAnchor.position);
+    this.colliders.push(entry.trailer.collider);
   }
 
   /** Straight from the newest message: a wreck stands still or creeps behind a rope */
@@ -688,6 +701,7 @@ export class RemotePlayerManager {
       entry.rearAnchor.position.copy(this._hookWorld);
 
       this.winchAnchors.push(entry.frontAnchor, entry.rearAnchor);
+      this.updateTrailer(entry, dt);
       this.peerHookAnchors.push(entry.frontMeta, entry.rearMeta);
 
       // Stamp shared deformable mud/bog/sand tracks & mud carry-out (only on maps with deformable soil!)

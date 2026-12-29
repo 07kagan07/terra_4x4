@@ -24,6 +24,8 @@ export interface DriveRequest {
   /** The driver left the brake-based traction control on. */
   traction: boolean;
   flooded: boolean;
+  /** Water stands over the air intake: not even a limp is left */
+  drowned: boolean;
   forwardSpeed: number;
   effRadius: number;
   steerAbs: number;
@@ -202,7 +204,7 @@ export class Powertrain {
     this.boost += (need - this.boost) * Math.min(1, dt / (need > this.boost ? spool : spool * 0.6));
     const na = Math.min(curve, s.naTorqueNm);
     const heat = 1 - 0.22 * clamp((this.coolantC - 114) / 10, 0, 1);
-    const air = (na + (curve - na) * Math.min(1, this.boost * 1.06)) * heat * (r.flooded ? 0.12 : 1);
+    const air = (na + (curve - na) * Math.min(1, this.boost * 1.06)) * heat * (r.drowned ? 0 : r.flooded ? 0.12 : 1);
     // The pedal asks for a share of the full curve and gives in as the revs rise past what it stands for, so a gentle
     // foot keeps spinning wheels slow. Without boost the engine cannot burn all of it yet.
     const rise = s.idleRpm + 300 + (s.redlineRpm - s.idleRpm) * Math.pow(r.throttle, 0.65);

@@ -35,6 +35,8 @@ export interface NavWay {
   pts: number[];
   /** The same road in pieces with their level, 1 easy .. 4 very hard */
   parts: Array<{ level: number; pts: number[] }>;
+  /** Part of the truck this road asks for */
+  need?: string;
   /** Closed until something has been repaired; null = always open */
   shut: (() => boolean) | null;
 }

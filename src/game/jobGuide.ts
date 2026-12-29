@@ -20,6 +20,10 @@ export class JobGuide {
   private loop = false;
   /** Roads in every direction instead of one way */
   private net: RoadNet | null = null;
+  /** The same roads for a truck without any parts: jobs must look alike for everybody in a room */
+  private bare: RoadNet | null = null;
+  /** Parts of the truck at hand */
+  own: (part: string) => boolean = () => false;
   private readonly sign = document.createElement('div');
   private readonly signText = document.createElement('b');
   private readonly signDist = document.createElement('span');
@@ -37,7 +41,8 @@ export class JobGuide {
     this.world = world;
     this.X = []; this.Z = []; this.S = [];
     const nav = world.getMapNavData?.(), R = nav?.routePts;
-    this.net = nav?.ways ? new RoadNet(nav.ways) : null;
+    this.net = nav?.ways ? new RoadNet(nav.ways, (q) => this.own(q)) : null;
+    this.bare = nav?.ways ? new RoadNet(nav.ways) : null;
     if (R) for (let i = 0; i + 2 < R.length; i += 3) {
       const n = this.X.length, d = n ? Math.hypot(R[i] - this.X[n - 1], R[i + 2] - this.Z[n - 1]) : 0;
       if (n && d < 0.01) continue;
@@ -96,8 +101,11 @@ export class JobGuide {
     return Math.abs(this.along(p.s, q.s)) + (p.d > 15 ? p.d : 0) + (q.d > 15 ? q.d : 0);
   }
 
-  /** Hardest level on the best way between two places */
-  level(a: Spot, b: Spot): number { return this.net?.route(a, b).level ?? 1; }
+  /** Metres, hardest level and parts asked for on the best way, the same for every truck */
+  plain(a: Spot, b: Spot): { m: number; level: number; needs: string[] } {
+    const r = this.bare?.route(a, b);
+    return r ? { m: r.len + r.off, level: r.level, needs: r.needs } : { m: this.distance(a, b), level: 1, needs: [] };
+  }
 
   /** The whole way for the large map, x and z in turn */
   path(a: Spot, b: Spot): number[] {

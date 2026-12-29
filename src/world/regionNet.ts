@@ -19,17 +19,22 @@ export type Built = Record<string, number>;
 export const projectDone = (p: Project, b: Built): boolean => p.needs.every((n) => (b[n.slot] ?? 0) >= n.count);
 
 export type Look = 'kamp' | 'kereste' | 'depo' | 'koy' | 'ocak' | 'kule' | 'vaha' | 'balikci' | 'istasyon' | 'yayla';
-export interface Place { id: string; name: string; x: number; z: number; /** Radius of the clearing */ r: number; look: Look }
+export interface Place { id: string; name: string; x: number; z: number; /** Radius of the clearing */ r: number; look: Look; /** Stands on a mountain of its own, this much higher (m) */ peak?: number }
+/** Part of the truck without which a road ends at one place */
+export type GateNeed = 'mudTires' | 'snorkel';
+export interface Gate { need: GateNeed; s: number; x: number; z: number }
 type Level = 1 | 2 | 3 | 4;
 export type Row<K extends string> = [K, string, number, Level];
 export interface WayPlan<K extends string> {
   id: string; a: string; b: string; name: string; via: number[]; plan: Row<K>[];
   /** Where it meets the river: after how many rows, how (m) */
   cross?: { after: number; kind: 'ford' | 'bridge'; half: number; name: string; level: Level };
+  /** One place of it asks for a part: a slick clay ramp, or the ford is deep */
+  need?: GateNeed;
   /** Number of the stretch that is closed at first */
   slide?: number;
 }
-export interface RegionWay { id: string; a: string; b: string; name: string; from: number; to: number; /** Place on the way where it meets the river or the landslide */ mid: number | null }
+export interface RegionWay { id: string; a: string; b: string; name: string; from: number; to: number; need?: GateNeed; /** Place on the way where it meets the river or the landslide */ mid: number | null }
 export type Relief = (x: number, z: number, d: number, floor: number) => number;
 export interface RegionDef<K extends string> {
   mapId: MapId;
@@ -48,6 +53,8 @@ export interface RegionDef<K extends string> {
   fall?: true;
   /** Height of the land; `d` metres from the river, `floor` the level of the river nearby */
   relief: Relief;
+  /** Height of the steep hills between the places (m) */
+  hills: number;
   rules: Omit<CourseSpec<K>, 'loop' | 'plan' | 'land'>;
   /** Radius of level ground around a stretch of this kind */
   flat: (k: K) => number;
@@ -65,6 +72,8 @@ export const SPAN = 13;
 export const MIRE = 5.5;
 /** Metres from the middle of a mire to its posts */
 export const POST_AT = 18;
+/** Half the length of a ramp of wet clay (m) */
+const SLICK = 22;
 /** Metres from the middle of a broken place to where goods are set down */
 export const WORK_AT = 36;
 export const regionSpawns = (d: { places: Place[] }): Array<[string, string]> => d.places.map((p) => [p.id, p.name]);
@@ -78,9 +87,9 @@ const crossing = (st: Station[], R: Stream['pts'], q: TrailSection): number => {
 export function buildNet<K extends string>(def: RegionDef<K>): RegionNet<K> {
   const { places, ways: WAYS } = def, spec = (w: WayPlan<K>, plan: Row<K>[], land: CourseSpec<K>['land']): CourseSpec<K> => {
     const a = places.find((p) => p.id === w.a)!, b = places.find((p) => p.id === w.b)!;
-    return { ...def.rules, loop: [a.x, a.z, ...w.via, b.x, b.z], plan: plan.map((r) => [...r, '']), land };
+    return { ...def.rules, loop: [a.x, a.z, ...w.via, b.x, b.z], plan: plan.map((r) => [...r, '']), land, wind };
   };
-  const river = new Stream(def.river), R = river.pts, crossings: Array<{ x: number; z: number; kind: 'ford' | 'bridge' }> = [];
+  const river = new Stream(def.river), R = river.pts, wind = (x: number, z: number): number => { let d = 1e12; for (let i = 0; i < R.length; i += 4) d = Math.min(d, (R[i].x - x) ** 2 + (R[i].z - z) ** 2); return smooth(45, 130, Math.sqrt(d)); }, crossings: Array<{ x: number; z: number; kind: 'ford' | 'bridge'; deep: boolean }> = [];
   // Where the roads meet the river decides how wide and deep it is there.
   const crossOf = new Map<string, { s: number; i: number }>(), rows = new Map<string, Row<K>[]>();
   for (const w of WAYS) {
@@ -89,17 +98,17 @@ export function buildNet<K extends string>(def: RegionDef<K>): RegionNet<K> {
     let bd = 1e9, bs = 0, bi = 0;
     for (const p of flat.st) R.forEach((q, i) => { const d = Math.hypot(p.x - q.x, p.z - q.z); if (d < bd) { bd = d; bs = p.s; bi = i; } });
     crossOf.set(w.id, { s: bs, i: bi });
-    crossings.push({ x: R[bi].x, z: R[bi].z, kind: w.cross.kind });
+    crossings.push({ x: R[bi].x, z: R[bi].z, kind: w.cross.kind, deep: w.need === 'snorkel' });
     const { after, half, kind, name, level } = w.cross, sum = (l: Row<K>[]): number => l.reduce((v, r) => v + r[2], 0), head = w.plan.slice(0, after), tail = w.plan.slice(after);
     const h = (bs - half) / sum(head), t = (flat.length - bs - half) / sum(tail);
     rows.set(w.id, [...head.map((r): Row<K> => [r[0], r[1], r[2] * h, r[3]]), [kind as K, name, half * 2, level], ...tail.map((r): Row<K> => [r[0], r[1], r[2] * t, r[3]])]);
   }
   for (const p of R) {
-    let ford = 0, span = 0;
-    for (const c of crossings) { const d = Math.hypot(c.x - p.x, c.z - p.z); if (c.kind === 'ford') ford = Math.max(ford, 1 - smooth(16, 60, d)); else span = Math.max(span, 1 - smooth(16, 60, d)); }
+    let ford = 0, span = 0, deep = 0;
+    for (const c of crossings) { const d = Math.hypot(c.x - p.x, c.z - p.z); if (c.deep) deep = Math.max(deep, 1 - smooth(20, 60, d)); if (c.kind === 'ford') ford = Math.max(ford, 1 - smooth(16, 60, d)); else span = Math.max(span, 1 - smooth(16, 60, d)); }
     const n = valueNoise(p.s * 0.012, 2.2), m = valueNoise(p.s * 0.035, 8.1);
     p.w = (6.5 + 3 * n + 1.5 * m) * (1 - span) + 6 * span + ford * 1.5;
-    p.depth = (0.9 + 0.7 * n) * (1 - ford) + (0.40 + 0.08 * m) * ford;
+    p.depth = (0.9 + 0.7 * n) * (1 - ford) + (0.40 + 0.08 * m + 0.52 * deep) * ford;
     p.calm = ford;
     p.bank = 0.12;
     p.isle = 0;
@@ -125,6 +134,9 @@ export function buildNet<K extends string>(def: RegionDef<K>): RegionNet<K> {
   const raw = (x: number, z: number): number => {
     const ridge = (f: number, o: number): number => 1 - Math.abs(valueNoise(x * f + o, z * f - o) * 2 - 1), d = Math.max(0, dist.at(x, z));
     let h = def.relief(x, z, d, floor.at(x, z));
+    // Short steep hills: a road over them never stays level for long
+    h += def.hills * smooth(70, 230, d) * ((valueNoise(x * 0.0056 + 21.3, z * 0.0056 - 6.1) - 0.5) * 1.5 + ridge(0.0039, 4.7) * 0.7 - 0.35);
+    for (const p of places) if (p.peak) h += p.peak * Math.exp(-((x - p.x) ** 2 + (z - p.z) ** 2) / 80000) * smooth(50, 220, d);
     if (pool) {
       // The step the waterfall drops over, around the pool and open downstream
       const r = Math.hypot(x - pool.x, z - pool.z);
@@ -152,7 +164,7 @@ export function buildNet<K extends string>(def: RegionDef<K>): RegionNet<K> {
     if (mid !== null && (slide || w.cross?.kind === 'bridge')) for (const p of one.st) p.hw = Math.max(p.hw, 3.2 * (1 - smooth(8, 16, Math.abs(Math.abs(p.s - mid) - WORK_AT))));
     for (const p of one.st) { p.s += off; st.push(p); }
     one.sections.forEach((q, i) => sections.push({ ...q, id: `${w.id}-${i}`, from: q.from + off, to: q.to + off }));
-    ways.push({ id: w.id, a: w.a, b: w.b, name: w.name, from: off, to: off + one.length, mid: mid === null ? null : mid + off });
+    ways.push({ id: w.id, a: w.a, b: w.b, name: w.name, from: off, to: off + one.length, need: w.need, mid: mid === null ? null : mid + off });
     off += one.length + 1000;
   }
   return new RegionNet(def, { st, length: ways[ways.length - 1].to, sections }, ways, river, crossings, land, pool);
@@ -178,6 +190,9 @@ export class RegionNet<K extends string = string> {
   /** Asked for every spot of ground: by squares of 64 m, no two are that close */
   private readonly mireAt = new Map<number, Mark>();
   hard = 1;
+  /** Where a part of the truck decides whether it gets on */
+  readonly gates: Gate[] = [];
+  private readonly slickAt = new Map<number, Gate>();
   fineWhere = '';
   readonly state: Record<Role, boolean> = { kopru: false, heyelan: false, depo: false, kule: false };
   look: RegionLook | null = null;
@@ -203,8 +218,35 @@ export class RegionNet<K extends string = string> {
     // Wheels roll on raised ground; what is seen under the planks is the river
     const f5 = (v: number): string => v.toFixed(5), q = `p - vec2(${f5(this.bridge.x)}, ${f5(this.bridge.z)})`, a = this.bridge.heading;
     this.fineWhere = `max(abs(dot(${q}, vec2(${f5(Math.sin(a))}, ${f5(Math.cos(a))}))) - ${f5(SPAN + 1.5)}, abs(dot(${q}, vec2(${f5(-Math.cos(a))}, ${f5(Math.sin(a))}))) - 2.3) > 0.0`;
+    this.layGates();
     this.layMires();
     this.layWays();
+  }
+
+  /** The steepest place of a way becomes a ramp of wet clay; a deep ford is where the river is */
+  private layGates(): void {
+    for (const w of this.roads) {
+      if (!w.need) continue;
+      let s = w.mid ?? 0, best = 0;
+      if (w.need === 'mudTires') for (let v = w.from + 170; v < w.to - 110; v += 6) {
+        const k = this.t.sectionAt(v).kind;
+        if (k === 'ford' || k === 'bridge') continue;
+        let least = 1;
+        for (let e = -SLICK; e < SLICK - 1; e += 11) least = Math.min(least, (this.pointAt(v + e + 11).y - this.pointAt(v + e).y) / 11);
+        if (least > best) { best = least; s = v; }
+      }
+      const p = this.pointAt(s), g: Gate = { need: w.need, s, x: p.x, z: p.z };
+      this.gates.push(g);
+      if (w.need === 'mudTires') for (let e = -SLICK - 6; e <= SLICK + 6; e += 6) { const q = this.pointAt(s + e); for (const x of [q.x - 8, q.x + 8]) for (const z of [q.z - 8, q.z + 8]) this.slickAt.set(cell(x, z), g); }
+    }
+  }
+
+  /** 1 on the wet clay of a gate, 0 elsewhere */
+  inSlick(x: number, z: number): number {
+    const g = this.slickAt.get(cell(x, z));
+    if (!g) return 0;
+    const f = this.t.fix(x, z);
+    return f ? (1 - smooth(SLICK - 4, SLICK + 2, Math.abs(f.s - g.s))) * (1 - smooth(5, 9, f.d)) : 0;
   }
 
   /** About every half kilometre, where the road is level and straight enough to winch, the most level place of each stretch */
@@ -217,7 +259,7 @@ export class RegionNet<K extends string = string> {
         let best = 1e9, m: Mark | null = null;
         const a = from + ((to - from) * (i + 0.22)) / n, b = from + ((to - from) * (i + 0.78)) / n;
         for (let s = a; s <= b; s += 6) {
-          if (bad.has(this.t.sectionAt(s).kind) || (w.mid !== null && Math.abs(s - w.mid) < 75)) continue;
+          if (bad.has(this.t.sectionAt(s).kind) || (w.mid !== null && Math.abs(s - w.mid) < 75) || this.gates.some((g) => Math.abs(g.s - s) < 70)) continue;
           const p = at(s), q0 = at(s - POST_AT), q1 = at(s + POST_AT), f = this.river.fix(p.x, p.z);
           if (f && f.d < f.w + 22) continue;
           const bend = Math.abs(Math.atan2(Math.sin(q1.heading - q0.heading), Math.cos(q1.heading - q0.heading))), rise = Math.abs(q1.y - q0.y) / (2 * POST_AT);
@@ -257,7 +299,7 @@ export class RegionNet<K extends string = string> {
     const line = (from: number, to: number): number[] => { const o: number[] = [], n = Math.max(1, Math.round((to - from) / 12)); for (let i = 0; i <= n; i++) { const p = this.pointAt(from + ((to - from) * i) / n); o.push(p.x, p.z); } return o; };
     const levels = (from: number, to: number): NavWay['parts'] => this.sections.filter((q) => q.to > from + 1 && q.from < to - 1).map((q) => ({ level: q.level, pts: line(Math.max(from, q.from), Math.min(to, q.to)) }));
     for (const w of this.roads) {
-      const put = (a: string, b: string, from: number, to: number, shut: (() => boolean) | null = null) => this.ways.push({ a, b, pts: line(from, to), parts: levels(from, to), shut });
+      const put = (a: string, b: string, from: number, to: number, shut: (() => boolean) | null = null) => this.ways.push({ a, b, pts: line(from, to), parts: levels(from, to), shut, need: w.need });
       const id = this.role.get(w.id);
       if (id) {
         const m = w.mid!;
@@ -341,6 +383,8 @@ export class RegionNet<K extends string = string> {
       b.dirt = b.dirt * keep + g * 0.62; b.rock = b.rock * keep + g * (0.42 + 0.18 * tone); b.sand = b.sand * keep + g * (0.22 - 0.16 * tone);
       b.wet = b.wet * keep + g * (0.25 + 0.6 * (1 - smooth(-0.5, 2.5, f.d - f.w)));
     }
+    const slick = this.inSlick(x, z);
+    if (slick > 0.02) { const keep = 1 - slick; b.grass *= keep; b.litter *= keep; b.snow *= keep; b.rock *= keep; b.sand *= keep; b.mud *= keep; if (b.ice) b.ice *= keep; b.dirt += slick * 1.6; b.wet = Math.max(b.wet, slick); }
     const mire = this.inMire(x, z);
     if (mire > 0.02) {
       const keep = 1 - mire * 0.9;
@@ -399,7 +443,7 @@ export class RegionNet<K extends string = string> {
   /** False in the river and around the repairs, where no plant may grow */
   grows(x: number, z: number): boolean {
     const f = this.river.fix(x, z);
-    return !(f && f.d < f.w + 3) && this.mires.every((m) => Math.hypot(m.x - x, m.z - z) > 8) && Math.hypot(this.slide.x - x, this.slide.z - z) >= 26 && Math.hypot(this.bridge.x - x, this.bridge.z - z) >= 46;
+    return !(f && f.d < f.w + 3) && this.mires.every((m) => Math.hypot(m.x - x, m.z - z) > 8) && this.gates.every((g) => g.need !== 'mudTires' || Math.hypot(g.x - x, g.z - z) > 40) && Math.hypot(this.slide.x - x, this.slide.z - z) >= 26 && Math.hypot(this.bridge.x - x, this.bridge.z - z) >= 46;
   }
 
   // --- map ---------------------------------------------------------------------------------------------------------------------

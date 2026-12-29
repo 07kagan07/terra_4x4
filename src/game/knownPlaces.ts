@@ -20,4 +20,4 @@ export function discover(map: string, id: string): boolean {
   return true;
 }
 /** Less than a job over the same way brings in */
-export const flightPrice = (metres: number): number => Math.round((150 + metres * 0.12) / 10) * 10;
+export const flightPrice = (metres: number): number => Math.round((80 + metres * 0.06) / 10) * 10;

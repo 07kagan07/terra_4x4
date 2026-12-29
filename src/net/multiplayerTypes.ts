@@ -1,5 +1,6 @@
 import type { VehicleId } from '../vehicles/specs';
 import type { WreckNetState } from './remoteWreck';
+import type { TrailerNetState } from '../game/trailer';
 
 export type MpConnectionStatus = 'offline' | 'connecting' | 'connected';
 
@@ -52,6 +53,8 @@ export interface VehicleNetState {
   cg?: string;
   /** The stranded truck of a rescue job */
   wr?: WreckNetState;
+  /** Loaded trailer behind the truck */
+  tl?: TrailerNetState;
   /** Helicopter that carries the truck: x, y, z, yaw, pitch, metres of rope, 1 = the truck hangs on it */
   he?: [number, number, number, number, number, number, number];
   /** Forest course: metres done, seconds, 1 when finished */

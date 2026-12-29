@@ -15,7 +15,8 @@ const PLACES: Place[] = [
   { id: 'depo', name: 'Yakıt Deposu', x: -300, z: 1150, r: 30, look: 'depo' },
   { id: 'koy', name: 'Dağ Köyü', x: 1300, z: 200, r: 38, look: 'koy' },
   { id: 'ocak', name: 'Taş Ocağı', x: 1150, z: -950, r: 34, look: 'ocak' },
-  { id: 'kule', name: 'Telsiz Kulesi', x: -500, z: -1500, r: 28, look: 'kule' }
+  { id: 'kule', name: 'Telsiz Kulesi', x: -500, z: -1500, r: 28, look: 'kule' },
+  { id: 'zirve', name: 'Kartal Yuvası', x: -600, z: -770, r: 27, look: 'yayla', peak: 105 }
 ];
 /** Every goal can be reached at least two ways: a long easy one, or a short hard one */
 const WAYS: WayPlan<Kind>[] = [
@@ -28,7 +29,8 @@ const WAYS: WayPlan<Kind>[] = [
   { id: 'kopru', a: 'kamp', b: 'koy', name: 'Köprü Yolu', via: [180, 62, 330, 30, 600, 120, 900, -50, 1100, 120], plan: [['flow', 'Köprü Yolu', 240, 1], ['flow', 'Karşı Yaka', 440, 1], ['whoops', 'Köy Dalgaları', 220, 1], ['flow', 'Köy Yolu', 300, 1]], cross: { after: 1, kind: 'bridge', half: 52, name: 'Yıkık Köprü', level: 1 } },
   { id: 'keci', a: 'kamp', b: 'kule', name: 'Keçi Yolu', via: [-60, -330, -290, -600, -130, -900, -390, -1180], plan: [['ruts', 'Derin İzler', 420, 3], ['climb', 'Keçi Tırmanışı', 560, 4], ['rocks', 'Kaya Bahçesi', 200, 3], ['snow', 'Zirve Yolu', 380, 3]] },
   { id: 'heyelan', a: 'kereste', b: 'depo', name: 'Güney Yolu', via: [-1260, 200, -950, 480, -1010, 800, -650, 940], plan: [['flow', 'Güney Yolu', 420, 1], ['hills', 'Deve Sırtı', 340, 2], ['plain', 'Heyelan Yamacı', 320, 1], ['flow', 'Depo Yolu', 520, 1]], slide: 2 },
-  { id: 'eski', a: 'kamp', b: 'ocak', name: 'Eski Geçit', via: [170, -260, 130, -520, 400, -640, 630, -560, 780, -830], plan: [['ruts', 'Eski Tomruk İzi', 380, 3], ['swamp', 'Bataklık', 170, 4], ['mud', 'Bataklık Çıkışı', 170, 3], ['rocks', 'Kaya Eşiği', 170, 4], ['climb', 'Ocak Rampası', 260, 3], ['mud', 'Ocak Çamuru', 260, 3]], cross: { after: 3, kind: 'ford', half: 26, name: 'Eski Geçit', level: 3 } }
+  { id: 'eski', a: 'kamp', b: 'ocak', name: 'Eski Geçit', via: [170, -260, 130, -520, 400, -640, 630, -560, 780, -830], plan: [['ruts', 'Eski Tomruk İzi', 380, 3], ['swamp', 'Bataklık', 170, 4], ['mud', 'Bataklık Çıkışı', 170, 3], ['rocks', 'Kaya Eşiği', 170, 4], ['climb', 'Ocak Rampası', 260, 3], ['mud', 'Ocak Çamuru', 260, 3]], cross: { after: 3, kind: 'ford', half: 26, name: 'Eski Geçit', level: 3 }, need: 'snorkel' },
+  { id: 'zirve', a: 'kamp', b: 'zirve', name: 'Kartal Yolu', via: [-190, -150, -370, -300, -400, -480, -590, -560], plan: [['flow', 'Kartal Virajları', 360, 2], ['climb', 'Kaygan Rampa', 420, 4], ['side', 'Kartal Rafı', 220, 3]], need: 'mudTires' }
 ];
 
 
@@ -52,6 +54,7 @@ export const FOREST_REGION: RegionDef<Kind> = {
   mapId: 'orman_bolgesi', title: 'Orman Bölgesi', places: PLACES, ways: WAYS, projects: PROJECTS, stations: ['kamp', 'koy'], river: RIVER, low: 556, heap: 'earth', style: FOREST_STYLE,
   sites: ['Köprü, kamp tarafı', 'Köprü, köy tarafı', 'Heyelan, kuzey', 'Heyelan, depo tarafı'],
   drop: (z) => (z < -1500 ? 0.045 : z < -800 ? 0.034 : 0.016),
+  hills: 34,
   relief: (x, z, d, floor) => {
     const g = (cx: number, cz: number, r: number): number => Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (2 * r * r)), hill = smooth(40, 380, d);
     let h = floor + 2.4 + 70 * smooth(60, 1500, d) + 12 * smooth(50, 240, d);
@@ -60,8 +63,8 @@ export const FOREST_REGION: RegionDef<Kind> = {
   },
   rules: {
     widthOf, waveOf, snowLine: SNOW,
-    gentle: { plain: 0.06, climb: 0.20, hills: 0.09, side: 0.10, icedown: 0.17, deepsnow: 0.09, snow: 0.11, mud: 0.07, ruts: 0.10, swamp: 0.01 },
-    upTo: { mud: 0.08, ruts: 0.11, climb: 0.21, snow: 0.11, icedown: 0.13, deepsnow: 0.08, twist: 0.08, hills: 0.24, side: 0.15, flow: 0.18, rocks: 0.13, whoops: 0.16, plain: 0.08 },
+    gentle: { plain: 0.13, flow: 0.21, whoops: 0.15, climb: 0.21, hills: 0.16, side: 0.15, icedown: 0.17, deepsnow: 0.09, snow: 0.12, mud: 0.07, ruts: 0.10, twist: 0.12, rocks: 0.13, swamp: 0.01 },
+    upTo: { mud: 0.08, ruts: 0.10, climb: 0.165, snow: 0.12, icedown: 0.13, deepsnow: 0.08, twist: 0.08, hills: 0.26, side: 0.18, flow: 0.23, rocks: 0.14, whoops: 0.20, plain: 0.15 },
     still: ['swamp', 'ford', 'bridge'], upright: ['logs', 'jumps', 'twist']
   },
   flat: (k) => (k === 'swamp' ? 50 : k === 'ford' ? 26 : k === 'side' ? 20 : 0)

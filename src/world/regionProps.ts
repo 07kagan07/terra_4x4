@@ -264,6 +264,12 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
       if (f && f.d < f.hw + 0.6) continue;
       rows.push({ text: `${net.places.find((o) => o.id === (end ? w.a : w.b))!.name.toLocaleUpperCase('tr')}  ${km.toFixed(1)} km`, level: Math.max(...net.sections.filter((q) => q.from >= w.from - 1 && q.to <= w.to + 1).map((q) => q.level)), x: p.x, z: p.z, yaw: p.heading + (end ? 0 : Math.PI) });
     }
+    // What a road asks for, in time to turn round
+    for (const a of net.gates) for (const e of [-1, 1]) {
+      if (a.need === 'mudTires' && e > 0) continue;
+      const p = t.pointAt(a.s + e * 62, e * -(t.widthAt(a.s + e * 62) + 1.3));
+      rows.push({ text: a.need === 'mudTires' ? 'DİKKAT: ÇAMUR LASTİĞİ ŞART' : 'DERİN GEÇİT: ŞNORKEL ŞART', level: 4, x: p.x, z: p.z, yaw: p.heading + (e < 0 ? Math.PI : 0) });
+    }
     const c = document.createElement('canvas'), H = 64;
     c.width = 1024; c.height = H * rows.length;
     const g = c.getContext('2d')!, pos: number[] = [], uv: number[] = [], nrm: number[] = [], posts: Geo[] = [];
