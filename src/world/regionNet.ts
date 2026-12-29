@@ -15,7 +15,7 @@ import type { MapId, NavWay } from './worldTypes';
 export interface Need { slot: string; cargo: CargoId; count: number; from: string; to: string; /** The place it comes from has it to give */ ready?: (b: Built) => boolean }
 /** What a repair does: opens the bridge, clears the closed road, adds a station, raises the pay */
 export type Role = 'kopru' | 'heyelan' | 'depo' | 'kule';
-export interface Project { /** 'gelisim' = a place grows by one stage */ id: Role | 'gelisim'; icon: string; name: string; gain: string; done: string; needs: Need[]; /** Place that grows, and to which stage */ place?: string; stage?: number; /** Waits until something else is finished */ open?: (b: Built) => boolean }
+export interface Project { /** 'gelisim' = a place grows by one stage */ id: Role | 'gelisim'; icon: string; name: string; gain: string; done: string; needs: Need[]; /** Place that grows, and to which stage */ place?: string; stage?: number; /** Waits until something else is finished */ open?: (b: Built) => boolean; /** What has to come first, when that is not simply the stage before */ after?: string }
 export type Built = Record<string, number>;
 export const projectDone = (p: Project, b: Built): boolean => p.needs.every((n) => (b[n.slot] ?? 0) >= n.count);
 

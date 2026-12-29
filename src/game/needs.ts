@@ -16,7 +16,7 @@ const summit = (n: Need): boolean => n.to.endsWith('zirve');
 export function repairsDue(R: RegionNet, b: Built, crowd: number): Need[] {
   const first = new Map<number, Need[]>();
   for (const p of R.projects) {
-    if (p.id === 'gelisim' || projectDone(p, b)) continue;
+    if (p.id === 'gelisim' || !isOpen(p, b)) continue;
     const part = Math.floor(Number(p.needs[0].slot.slice(1)) / 6), can = p.needs.filter((n) => (b[n.slot] ?? 0) < n.count && (n.ready?.(b) ?? true));
     if (can.length && !first.has(part)) first.set(part, can);
   }

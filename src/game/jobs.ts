@@ -108,7 +108,7 @@ export class Jobs {
   private world: GameWorld | null = null;
   private course: TrailCourse | null = null;
   /** The course is a region with things to rebuild */
-  private region: RegionNet | null = null;
+  region: RegionNet | null = null;
   /** Loads brought to each repair of this map */
   built: Built = {};
   private readonly marker = new THREE.Group();
@@ -235,6 +235,8 @@ export class Jobs {
   get grows(): boolean { return this.region?.plan !== undefined; }
   /** How many stages a place has reached */
   stageOf(place: string): number { return this.region?.plan?.stage(place, this.built) ?? 0; }
+  /** Its turn has come */
+  opened(p: Project): boolean { return !p.open || p.open(this.built); }
   /** Waits for something else first */
   waits(p: Project): boolean { return !isOpen(p, this.built) || !p.needs.some((n) => (this.built[n.slot] ?? 0) < n.count && (n.ready?.(this.built) ?? true)); }
 

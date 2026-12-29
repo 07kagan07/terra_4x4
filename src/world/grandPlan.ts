@@ -111,6 +111,17 @@ export function makePlan(repairs: Array<{ key: string; p: Project }>): Plan {
     grow.push(p);
     all.set(`${place}:${i + 1}`, p);
   });
+  // The story keeps its order: roads before the tower of a land, all towers before the box on the summit, the box before the monument
+  const towers = repairs.filter((r) => r.p.id === 'kule'), hut = all.get('b_zirve:1')!, monument = all.get('kamp:5')!, before = monument.open!;
+  for (const { key, p } of towers) {
+    const roads = repairs.filter((r) => r.key === key && r.p !== p);
+    p.open = (b) => roads.every((r) => projectDone(r.p, b));
+    p.after = 'önce bu diyarın yolları ve deposu onarılmalı';
+  }
+  hut.open = (b) => towers.every((r) => projectDone(r.p, b));
+  hut.after = 'önce dört telsiz kulesi de çalışmalı';
+  monument.open = (b) => before(b) && projectDone(hut, b);
+  monument.after = 'önce Buzul Zirvesi\'ne kurtarma kulübesi kurulmalı';
   const trade: Project = { id: 'gelisim', icon: '🐪', name: 'Dörtyol kervanı', gain: 'Diyar canlı kalır, kasabanın ambarı dolar', done: 'Kervan tamam!', place: 'ticaret', stage: 1, needs: TRADE.map(([cargo, count, from]) => ({ slot: `c${n++}`, cargo, count, from, to: 'kamp' })), open: (b) => grow.filter((p) => !projectDone(p, b)).length <= 8 };
   for (const p of [...repairs.map((r) => r.p), ...grow]) for (const need of p.needs) need.ready = (b) => has(need, b);
   const stage = (place: string, b: Built): number => { let k = 0; for (const p of grow) if (p.place === place && projectDone(p, b)) k = p.stage!; return k; };

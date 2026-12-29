@@ -12,6 +12,8 @@ import { KonyaaltiFeslikanWorld, KonyaaltiMapJson } from './world/konyaaltiMapWo
 import type { CityJson } from './world/cityPlan';
 import { COURSES } from './world/courses';
 import { regionPage } from './ui/regionPage';
+import { StoryRadio, storyPage } from './ui/storyRadio';
+import type { RegionNet } from './world/regionNet';
 import { Career } from './game/career';
 import { CareWatch } from './game/care';
 import { TruckExtras } from './game/cargo';
@@ -292,6 +294,9 @@ class OffroadProvingGroundApp {
   /** Table of the room; without one the laps stay with this player */
   private get boardRoom(): string { return this.mp.roomCode ?? 'SOLO'; }
   private workPanel!: WorkPanel;
+  private readonly story: StoryRadio;
+  /** The region when it is the one with a story */
+  private get tale(): RegionNet | null { const R = this.jobs.region; return R?.plan ? R : null; }
   /** The host's choice counts for everybody in the room. */
   private roomDamage: number | null = null;
   private roomHard: number | null = null;
@@ -425,6 +430,10 @@ class OffroadProvingGroundApp {
         this.syncInterpToCurrent();
       }
     });
+    this.story = new StoryRadio(document.getElementById('status-stack')!, {
+      region: () => this.tale, built: () => this.jobs.built, sound: () => this.radio.chirp(),
+      ready: () => this.driving && !this.garageOpen && !this.isLoadingMap && !this.photo.open
+    });
     this.jobs.guide.own = (q) => this.career.owns(this.activeVehicleId, q);
     this.ghost = new Ghost(this.scene);
     this.photo = new PhotoMode({
@@ -468,6 +477,7 @@ class OffroadProvingGroundApp {
       }
     });
     this.workPanel.addTab('region', 'Bölge', () => regionPage(this.jobs), () => this.jobs.projects.length > 0);
+    this.workPanel.addTab('story', 'Hikâye', () => storyPage(this.tale!, this.jobs.built), () => this.tale !== null);
     this.workPanel.addTab('records', 'Rekorlar', () => {
       const box = document.createElement('div'), note = document.createElement('p'), map = this.activeMapId, course = COURSES[map];
       note.className = 'work-note';
@@ -2866,6 +2876,7 @@ class OffroadProvingGroundApp {
     this.condition.update(this.garageOpen || onRope ? 0 : simDt, this.physics, this.garageOpen ? 0 : this.physics.impactSpeed);
     this.care.update(simDt, this.physics, at.heading, this.world.stations ?? this.world.spawns, !this.garageOpen);
     if (!this.garageOpen && !onRope) this.jobs.update(simDt, this.physics, this.activeVehicleId, this.physics.impactSpeed, at.heading);
+    this.story.update(rawDt);
     if (this.inRegion && this.driving && !this.garageOpen && !onRope) this.jobs.watchGates(at.x, at.z, this.physics.velocity.x, this.physics.velocity.z);
     if (!this.garageOpen && this.driving && simDt > 0 && !onRope) this.stats.update(simDt, this.physics, this.condition, this.jobs);
     this.impactFelt = Math.max(this.impactFelt * Math.exp(-rawDt * 14), this.physics.impactSpeed);

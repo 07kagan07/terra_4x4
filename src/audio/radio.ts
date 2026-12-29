@@ -439,6 +439,13 @@ export class Radio {
     this.mixTalkers();
   }
 
+  /** Somebody of the story comes on the air: one soft click, also when playing alone */
+  chirp(): void {
+    if (this.receiving || this.transmitting) return;
+    this.wake();
+    this.burst(this.local, 0.07, 0.22);
+  }
+
   // ------------------------------------------------------------------------------------------ sound
 
   private wake(): void {
