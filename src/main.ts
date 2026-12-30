@@ -1,6 +1,7 @@
 import type { TrafficTruck } from './world/cityTraffic';
 import './styles.css';
 import * as THREE from 'three';
+import { loadBuildTextures } from './world/buildKit';
 import {
   ProvingGroundWorld,
   setupProvingGroundScene,
@@ -3853,6 +3854,7 @@ function showStartupError(err: unknown): void {
 installLightCulling();
 installSunShadow();
 installFriendLamps();
+void loadBuildTextures().catch((e) => console.warn('Building textures did not load', e));
 void loadGameTextures().then((textures) => {
   const app = new OffroadProvingGroundApp(textures);
   if (new URLSearchParams(window.location.search).has('debug')) {

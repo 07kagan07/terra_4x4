@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Obstacle } from '../physics/tireContactTypes';
 import { weatherSurface } from '../render/atmosphere';
-import { nomadTent, palm } from './canyonProps';
+import { buildMaterial, Build, placed, raise, type P3, type Placed } from './buildKit';
+import { palm } from './canyonProps';
+import { clayHouse, house, type Walls } from './houseKit';
+import { boat, cabin, campfire, crate, dish, domeTent, drum, excavator, fence, fishRack, flag, fuelTank, geoDome, hall, haystack, heap, logPile, mast, monument, nomadTent, pumpStand, ridgeTent, sawmill, shed, silo, slab, stall, stone, well, winchPost } from './propKit';
 import type { CargoId } from '../game/cargo';
 import { SPAN, WORK_AT, type Built, type Look, type Place, type RegionLook, type RegionNet, type Role, POST_AT } from './regionNet';
-import { Nearby, rock } from './riverProps';
+import { Nearby } from './riverProps';
 import { layWater } from './riverWater';
 import { hash, type TrailCourse } from './trailCourse';
 import { pondSurface } from './pond';
@@ -39,18 +42,19 @@ const tint = (g: Geo, hex: number): Geo => {
   q.deleteAttribute('uv');
   return q;
 };
-const box = (w: number, h: number, l: number, x: number, y: number, z: number, hex: number): Geo => tint(new THREE.BoxGeometry(w, h, l).translate(x, y + h / 2, z), hex);
-const rod = (r: number, len: number, hex: number, seg = 8): Geo => tint(new THREE.CylinderGeometry(r, r, len, seg), hex);
-/** Broken rock without moss */
-const rubble1 = (seed: number, r: number, k: [number, number, number]): Geo => { const g = rock(seed, r > 0.6 ? 2 : 1, 0).scale(r * 1.1, r, r), q = g.index ? g.toNonIndexed() : g, c = q.attributes.color; for (let i = 0; i < c.count * 3; i++) c.array[i] *= k[i % 3]; return q; };
-const WOOD = [0x6a523c, 0x7a6046, 0x5b4533];
+/** What a wall is made of shows in its colour: pale = plaster, brown = logs, grey = sheets, bright = painted boards */
+const wallsOf = (hex: number): Walls => { const q = new THREE.Color(hex).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace); return q.l > 0.65 ? 'plaster' : q.s < 0.14 ? 'sheet' : q.h > 0.05 && q.h < 0.115 && q.s < 0.45 ? 'log' : 'board'; };
 
 export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Group, top: Top, water: THREE.Material): RegionLook {
-  const S0 = net.def.style, pools = (t as unknown as { pools?: Pool[] }).pools ?? [], stone = (seed: number, r: number): Geo => rubble1(seed, r, S0.stone);
+  const S0 = net.def.style, pools = (t as unknown as { pools?: Pool[] }).pools ?? [], snow = !!S0.snow;
+  /** Colour of the rock of this landscape */
+  const ROCK = new THREE.Color(0.24 * S0.stone[0], 0.23 * S0.stone[1], 0.215 * S0.stone[2]).getHex();
   const geos: Geo[] = [], textures: THREE.Texture[] = [];
   const paint = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
   const cloth = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }));
-  const mats: THREE.Material[] = [paint, cloth];
+  // Everything built has one material, whatever it is made of
+  const kit = buildMaterial(snow ? 0xb9c4cc : S0.clay ? 0x9a5f3c : 0x4b3d2c, snow ? 0.4 : 0.6, snow ? 0.4 : 0.85), mats: THREE.Material[] = [paint, cloth, kit];
+  const solidMesh = (list: Placed[], name: string): THREE.Mesh => { const m = raise(list, kit, name); geos.push(m.geometry); group.add(m); return m; };
   const all: Obstacle[] = [], barrier: Obstacle[] = [], boulders: Obstacle[] = [], rails: Obstacle[] = [];
   const mesh = (parts: Geo[], mat: THREE.Material, name: string, host: THREE.Object3D = group): THREE.Mesh => {
     const g = mergeGeometries(parts, false)!, m = new THREE.Mesh(g, mat);
@@ -77,111 +81,68 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     }
     return null;
   };
-  const wood: Geo[] = [], cloths: Geo[] = [];
+  const leaves: Geo[] = [];
+  let here: Placed[] = [];
   /** `size` = radius kept free, `hit` = half width and half length of the thing itself */
-  const put = (p: Place, a: number, dist: number, size: number, parts: Geo[], hit: [number, number, number] | null, into = wood): { x: number; z: number; y: number; yaw: number } | null => {
+  const put = (p: Place, a: number, dist: number, size: number, b: Build, hit: [number, number, number] | null): { x: number; z: number; y: number; yaw: number } | null => {
     const s = spot(p, a, dist, size);
-    if (!s) { for (const g of parts) g.dispose(); return null; }
+    if (!s) return null;
     const y = Math.min(top(s.x, s.z), top(s.x + Math.sin(s.yaw) * size * 0.6, s.z + Math.cos(s.yaw) * size * 0.6));
-    for (const g of parts) into.push(g.rotateY(s.yaw).translate(s.x, y, s.z));
+    here.push(placed(b, s.x, y, s.z, s.yaw));
     if (hit) solid(s.x, s.z, y, hit[2], hit[0] === hit[1] && hit[0] < 1.6 ? hit[0] : 0, hit[0], hit[1], s.yaw);
     return { ...s, y };
   };
-
-  const stack = (rows: number, wide: number, len: number): Geo[] => {
-    const o: Geo[] = [];
-    for (let r = 0; r < rows; r++) for (let i = 0; i < wide - r; i++) o.push(tint(new THREE.CylinderGeometry(0.26, 0.28, len, 9).rotateX(Math.PI / 2).translate((i - (wide - r - 1) / 2) * 0.55, 0.27 + r * 0.46, ((i + r) % 3) * 0.12), WOOD[(i + r) % 3]));
-    return o;
+  const make = (seed: number, draw: (b: Build) => unknown): Build => { const b = new Build(seed); draw(b); return b; };
+  const stack = (rows: number, wide: number, len: number): Build => make(rows * 7 + wide, (b) => logPile(b, rows, wide, len, snow));
+  const hut = (w: number, l: number, h: number, wall: number, roof: number): Build => {
+    const seed = Math.round(w * 97 + l * 31 + h * 7) + (wall & 63);
+    return S0.clay ? clayHouse({ w, l, h, wall, seed }) : house({ w, l, h, walls: wallsOf(wall), wall, roof, snow, seed });
   };
-  const clayHut = (w: number, l: number, h: number, wall: number): Geo[] => {
-    const o = [box(w, h + 1, l, 0, -0.7, 0, wall), box(w + 0.1, 0.18, l + 0.1, 0, h + 0.1, 0, 0x7a4a30), box(1, 2, 0.08, 0, 0.32, l / 2 + 0.02, 0x4a3423)];
-    // A low wall around the flat roof, beams sticking out below it
-    for (const e of [-1, 1]) o.push(box(0.28, 0.5, l + 0.1, e * (w / 2 - 0.09), h + 0.25, 0, wall), box(w + 0.1, 0.5, 0.28, 0, h + 0.25, e * (l / 2 - 0.09), wall), box(0.7, 0.8, 0.06, e * w * 0.32, 1.3, l / 2 + 0.02, 0x2f5f78), box(0.06, 0.7, 0.8, e * (w / 2 + 0.01), 1.4, 0, 0x2a2a2a));
-    for (let i = 0; i < 6; i++) o.push(tint(new THREE.CylinderGeometry(0.07, 0.07, 0.6, 6).rotateX(Math.PI / 2).translate((i / 5 - 0.5) * (w - 0.8), h - 0.12, l / 2 + 0.2), 0x6a4a30));
-    if (w > 5.6) o.push(box(w * 0.5, 2.2, l * 0.5, -w * 0.2, h + 0.2, -l * 0.2, wall), box(w * 0.5 + 0.1, 0.16, l * 0.5 + 0.1, -w * 0.2, h + 2.4, -l * 0.2, 0x7a4a30));
-    return o;
-  };
-  const hut = (w: number, l: number, h: number, wall: number, roof: number): Geo[] => {
-    if (S0.clay) return clayHut(w, l, h, wall);
-    const s = new THREE.Shape([new THREE.Vector2(-w / 2 - 0.45, 0), new THREE.Vector2(0, w * 0.42), new THREE.Vector2(w / 2 + 0.45, 0)]), gable = new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(0, w * 0.37), new THREE.Vector2(w / 2, 0)]);
-    const o = [box(w + 0.3, 1.2, l + 0.3, 0, -0.75, 0, 0x7c7a74), box(w, h, l, 0, 0.4, 0, wall), tint(new THREE.ExtrudeGeometry(s, { depth: l + 1, bevelEnabled: false }).translate(0, h + 0.38, -l / 2 - 0.5), roof), tint(new THREE.ExtrudeGeometry(gable, { depth: 0.06, bevelEnabled: false }).translate(0, h + 0.4, l / 2 + 0.48), wall)];
-    o.push(box(1, 2, 0.08, 0, 0.42, l / 2 + 0.02, 0x4a3423));
-    for (const e of [-1, 1]) { if (w > 4) o.push(box(0.9, 0.9, 0.06, e * w * 0.32, 1.35, l / 2 + 0.02, 0x2a3640), box(1.1, 0.08, 0.1, e * w * 0.32, 1.28, l / 2 + 0.05, 0xe8e2d2)); o.push(box(0.06, 0.9, 1, e * (w / 2 + 0.01), 1.35, 0, 0x2a3640)); }
-    o.push(box(0.55, 1.5, 0.55, w * 0.22, h + 0.9, -l * 0.2, 0x8a5a48));
-    if (S0.snow) { const a = Math.atan2(w * 0.42, w / 2 + 0.45), k = Math.hypot(w * 0.42, w / 2 + 0.45); for (const e of [-1, 1]) o.push(tint(new THREE.BoxGeometry(k, 0.24, l + 0.9).rotateZ(-e * a).translate(e * (w / 4 + 0.24), h + 0.48 + w * 0.21, 0), 0xe8eef4)); o.push(box(0.65, 0.16, 0.65, w * 0.22, h + 2.4, -l * 0.2, 0xe8eef4)); }
-    return o;
-  };
-  const drum = (x: number, z: number, y: number, hex: number): Geo[] => [tint(new THREE.CylinderGeometry(0.29, 0.29, 0.88, 14).translate(x, y + 0.44, z), hex), tint(new THREE.CylinderGeometry(0.3, 0.3, 0.03, 14).translate(x, y + 0.6, z), 0x20262b)];
 
   // --- places --------------------------------------------------------------------------------------------------------------------
-  const full: Geo[] = [];
+  const full: Placed[] = [];
   let lampAt: THREE.Vector3 | null = null;
   const LOOKS: Record<Look, (p: Place) => void> = {
   kamp: (p) => {
-    [[0.55, 0x3f6b57], [0.9, 0xb5672a], [2.35, 0x3a5876], [3.75, 0x7c7a3c]].forEach(([a, hex]) => {
-      const s = new THREE.Shape([new THREE.Vector2(-1.5, 0), new THREE.Vector2(0, 1.75), new THREE.Vector2(1.5, 0)]);
-      put(p, a, 27, 2.6, [tint(new THREE.ExtrudeGeometry(s, { depth: 3.2, bevelEnabled: false }).translate(0, 0, -1.6), hex)], [1.4, 1.4, 1.6], cloths);
-    });
-    const fire: Geo[] = [];
-    for (let i = 0; i < 11; i++) fire.push(tint(new THREE.IcosahedronGeometry(0.2, 0).translate(Math.cos(i * 0.571) * 0.85, 0.06, Math.sin(i * 0.571) * 0.85), 0x77736b));
-    for (let i = 0; i < 6; i++) fire.push(tint(new THREE.CylinderGeometry(0.06, 0.07, 1.1, 6).rotateX(0.9).rotateY(i * 1.05).translate(0, 0.3, 0), 0x3a2a1f));
-    for (const a of [0.5, 1.8, 3.3, 4.7]) fire.push(tint(new THREE.CylinderGeometry(0.24, 0.26, 2.2, 8).rotateZ(Math.PI / 2).rotateY(-a + Math.PI / 2).translate(Math.cos(a) * 3, 0.2, Math.sin(a) * 3), WOOD[0]));
-    put(p, 0.75, 17, 4.2, fire, [1, 1, 0.7]);
-    put(p, 2.1, 30, 5, hut(5.4, 7, 2.6, 0x7a6046, 0x3d4a3f), [2.7, 3.5, 4]);
+    [[0.55, 0x5c6444], [0.9, 0x9c5a28], [2.35, 0x94835f], [3.75, 0x35566e]].forEach(([a, hex], i) => put(p, a, 27, 2.6, make(i + 3, (b) => (i & 1 ? domeTent(b, hex, { r: 1.6, h: 1.55, snow }) : ridgeTent(b, hex, { snow }))), [1.4, 1.4, 1.6]));
+    put(p, 0.75, 17, 4.2, make(9, (b) => campfire(b, [0.5, 1.8, 3.3, 4.7], true, ROCK)), [1, 1, 0.7]);
+    put(p, 2.1, 30, 5, hut(5.4, 7, 2.6, 0x7a6046, 0x59604f), [2.7, 3.5, 4]);
     // Kept open, so that the things after it stay where they are
     spot(p, 3.5, 32, 6);
     put(p, 5.2, 31, 3, stack(3, 5, 5), [1.5, 2.6, 1.6]);
-    for (let i = 0; i < 3; i++) put(p, 1.55 + i * 0.09, 37, 0.8, [rod(0.045, 6.5, 0xb9bfc2).translate(0, 3.2, 0), tint(new THREE.PlaneGeometry(1.7, 1.05, 4, 1).translate(0.87, 5.8, 0), [0xc8261d, 0xf2f2ee, 0x1f5a38][i])], [0.08, 0.08, 6], cloths);
+    for (let i = 0; i < 3; i++) put(p, 1.55 + i * 0.09, 37, 0.8, make(i + 20, (b) => flag(b, [0xb3231b, 0xdedcd2, 0x1f5a38][i], 6.4, 1.7, 1.05)), [0.08, 0.08, 6]);
   },
   /** Timber camp */
   kereste: (p) => {
     for (const [a, r, w] of [[0.4, 4, 7], [1.3, 3, 5], [2.4, 4, 6], [3.4, 3, 6]]) put(p, a, 22, 3.6, stack(r, w, 6.5), [w * 0.28, 3.3, r * 0.46]);
     put(p, 5.1, 24, 4.6, hut(4.6, 6, 2.5, 0x6b573f, 0x4b4038), [2.3, 3, 4]);
-    const mill: Geo[] = [box(7, 0.18, 4.4, 0, 3, 0, 0x7a4a36), box(5.6, 0.7, 0.8, 0, 0.3, 0, 0x4a5358), tint(new THREE.CylinderGeometry(0.62, 0.62, 0.03, 24).rotateX(Math.PI / 2).translate(0.4, 1.15, 0), 0xc2c8cc)];
-    for (const x of [-3.2, 3.2]) for (const z of [-1.9, 1.9]) mill.push(box(0.2, 3, 0.2, x, 0, z, 0x5b4533));
-    put(p, 4.3, 23, 4.4, mill, [2.9, 0.7, 1.4]);
+    put(p, 4.3, 23, 4.4, make(5, (b) => sawmill(b, snow)), [2.9, 0.7, 1.4]);
   },
   /** Fuel depot */
   depo: (p) => {
-    for (const a of [0.2, 0.75]) {
-      const tank: Geo[] = [tint(new THREE.CylinderGeometry(1.35, 1.35, 6, 22).rotateX(Math.PI / 2).translate(0, 2.2, 0), 0xd8d6cc), tint(new THREE.CylinderGeometry(1.37, 1.37, 0.5, 22).rotateX(Math.PI / 2).translate(0, 2.2, 0), 0xc8261d)];
-      for (const z of [-2, 2]) tank.push(box(2.4, 1.1, 0.4, 0, 0, z, 0x7c7a74));
-      put(p, a, 23, 4, tank, [1.4, 3, 3.6]);
-    }
+    for (const a of [0.2, 0.75]) put(p, a, 23, 4, make(a * 100, (b) => fuelTank(b, 0xc9c6ba, 0xb3331f, snow)), [1.4, 3, 3.6]);
     put(p, 2.0, 22, 4.2, hut(4, 4.6, 2.5, 0x8d9aa0, 0x7a2f26), [2, 2.3, 4]);
-    put(p, 1.35, 15, 1.4, [box(1.6, 0.18, 1, 0, 0, 0, 0x7c7a74), box(0.7, 1.7, 0.5, 0, 0.18, 0, 0xc8261d), box(0.5, 0.35, 0.03, 0, 1.3, 0.26, 0xe8ecef), box(0.16, 3.4, 0.16, -1.6, 0, 0, 0xb9bfc2), box(0.16, 3.4, 0.16, 1.6, 0, 0, 0xb9bfc2), box(5.4, 0.35, 3.6, 0, 3.4, 0, 0xe9e6dc), box(5.44, 0.14, 3.64, 0, 3.5, 0, 0xc8261d)], [1.7, 0.5, 3.4]);
-    put(p, 2.75, 20, 1.6, [...drum(-0.4, 0, 0, 0x6d7276), ...drum(0.3, 0.25, 0, 0x23568c), tint(new THREE.CylinderGeometry(0.29, 0.29, 0.88, 14).rotateZ(Math.PI / 2).rotateY(0.6).translate(0.1, 0.29, 1), 0x6d7276)], [0.7, 0.7, 0.9]);
+    put(p, 1.35, 15, 1.4, make(2, (b) => pumpStand(b, snow)), [1.7, 0.5, 3.4]);
+    put(p, 2.75, 20, 1.6, make(3, (b) => { drum(b, -0.4, 0, 0, 0x6d7276); drum(b, 0.3, 0.25, 0, 0x23568c); drum(b, -0.3, 1, 0, 0x7a4a34, 0.9); }), [0.7, 0.7, 0.9]);
   },
   /** Village */
   koy: (p) => {
     const W = S0.walls, R = S0.roofs;
     for (let i = 0; i < 8; i++) { const w = 5 + hash(i, 4) * 2, l = 6 + hash(i, 5) * 2.4, h = 2.7 + (i % 3 === 0 ? 2.3 : 0); put(p, i * 0.79 + 0.25, i & 1 ? 32 : 26, 5.4, hut(w, l, h, W[i & 3], R[i % 3]), [w / 2, l / 2, h + 2]); }
-    put(p, 2.2, 15, 1.8, [tint(new THREE.CylinderGeometry(0.9, 1, 0.9, 16).translate(0, 0.45, 0), 0x8d8a82), box(0.14, 2.2, 0.14, -0.9, 0, 0, 0x5b4533), box(0.14, 2.2, 0.14, 0.9, 0, 0, 0x5b4533), box(2.4, 0.12, 1.3, 0, 2.2, 0, 0x6a3a2c)], [1, 1, 2.2]);
-    for (let i = 0; i < 3; i++) put(p, 4.2 + i * 0.35, 20, 1.6, [tint(new THREE.ConeGeometry(1.3, 2.3, 12).translate(0, 1.15, 0), 0xc7a04b)], [1.1, 1.1, 2]);
+    put(p, 2.2, 15, 1.8, make(4, (b) => well(b, S0.clay ? 0xa87a58 : 0x8d8a82, S0.clay ? 0x7a5a40 : 0x6a4634, snow)), [1, 1, 2.2]);
+    for (let i = 0; i < 3; i++) put(p, 4.2 + i * 0.35, 20, 1.6, make(i + 30, (b) => haystack(b, 0xb8984e, 1.25 + i * 0.05, 2.2 + i * 0.15, snow)), [1.1, 1.1, 2]);
   },
   /** Quarry */
   ocak: (p) => {
-    for (const [a, r] of [[0.2, 3.4], [0.65, 4.4], [1.2, 3]]) put(p, a, 26, r + 0.4, [tint(new THREE.ConeGeometry(r, r * 0.62, 18, 3).translate(0, r * 0.3 - 0.1, 0), (S0.stone[0] > S0.stone[2] * 1.4 ? 0xa8603e : 0x9a958a))], [r * 0.7, r * 0.7, r * 0.4]);
-    for (let i = 0; i < 9; i++) { const r = 0.7 + hash(i, 7) * 1.1; put(p, i * 0.7, 29 + hash(i, 8) * 3, r, [stone(i + 20, r).rotateY(i).translate(0, r * 0.25, 0)], [Math.min(1.5, r * 0.9), Math.min(1.5, r * 0.9), r]); }
-    // Excavator
-    const Y = 0xd8a21c, dig: Geo[] = [box(0.55, 0.8, 3.6, -1.1, 0, 0, 0x202326), box(0.55, 0.8, 3.6, 1.1, 0, 0, 0x202326), box(2.6, 1.1, 2.9, 0, 0.85, -0.3, Y), box(1, 1.4, 1.3, -0.7, 1.9, 0.5, 0x2a3640), box(1.06, 0.08, 1.36, -0.7, 3.3, 0.5, Y), tint(new THREE.BoxGeometry(0.4, 0.5, 3.6).rotateX(-0.75).translate(0.45, 2.9, 2.2), Y), tint(new THREE.BoxGeometry(0.32, 0.4, 2.9).rotateX(0.95).translate(0.45, 2.7, 4.2), Y), box(0.9, 0.8, 0.8, 0.45, 0.8, 5.1, 0x3a3e42)];
-    put(p, 2.6, 23, 4.6, dig, [1.5, 2.2, 3]);
+    for (const [a, r] of [[0.2, 3.4], [0.65, 4.4], [1.2, 3]]) put(p, a, 26, r + 0.4, make(r * 10, (b) => heap(b, r, S0.stone[0] > S0.stone[2] * 1.4 ? 0xa8603e : 0x9a958a, snow)), [r * 0.7, r * 0.7, r * 0.4]);
+    for (let i = 0; i < 9; i++) { const r = 0.7 + hash(i, 7) * 1.1; put(p, i * 0.7, 29 + hash(i, 8) * 3, r, make(i, (b) => stone(b, i + 20, r, ROCK, 0, r * 0.25, 0, 2, snow)), [Math.min(1.5, r * 0.9), Math.min(1.5, r * 0.9), r]); }
+    put(p, 2.6, 23, 4.6, make(6, (b) => excavator(b)), [1.5, 2.2, 3]);
     put(p, 4.6, 26, 4.6, hut(4.4, 5.4, 2.5, 0x8d9aa0, 0x4a5358), [2.2, 2.7, 4]);
   },
   /** Radio mast */
   kule: (p) => {
-    const H = 34, m: Geo[] = [], leg = (y: number) => 1.5 - (y / H) * 1.15;
-    for (let k = 0; k < 17; k++) {
-      const y0 = k * 2, y1 = y0 + 2, a = leg(y0), b = leg(y1);
-      for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-        const bar = (x0: number, z0: number, ya: number, x1: number, z1: number, yb: number, r: number): void => { const d = new THREE.Vector3(x1 - x0, yb - ya, z1 - z0), l = d.length(), g = new THREE.CylinderGeometry(r, r, l, 5); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())); m.push(tint(g.translate((x0 + x1) / 2, (ya + yb) / 2, (z0 + z1) / 2), ((y0 / 6) | 0) & 1 ? 0xf2f2ee : 0xc8261d)); };
-        const [i2, j2] = i === j ? [-i, j] : [i, -j];
-        bar(i * a, j * a, y0, i * b, j * b, y1, 0.06);
-        bar(i * a, j * a, y0, i2 * b, j2 * b, y1, 0.03);
-      }
-    }
-    m.push(tint(new THREE.SphereGeometry(0.9, 16, 8, 0, 6.3, 0, 1.1).rotateX(1.4).translate(0, 24, 0.9), 0xe8ecef), tint(new THREE.SphereGeometry(0.7, 16, 8, 0, 6.3, 0, 1.1).rotateX(1.5).rotateY(2.2).translate(0.5, 28, 0), 0xe8ecef));
-    const s = put(p, 0.9, 17, 3, m, [1.7, 1.7, 34]);
+    const H = 34;
+    const s = put(p, 0.9, 17, 3, make(7, (b) => mast(b, H)), [1.7, 1.7, 34]);
     if (s) lampAt = new THREE.Vector3(s.x, s.y + H + 0.3, s.z);
     put(p, 1.7, 19, 4, hut(3.6, 4.4, 2.4, 0x8d9aa0, 0x4a5358), [1.8, 2.2, 4]);
   },
@@ -191,78 +152,76 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     const s = spot(p, 0.6, 16, 7);
     if (s) {
       const y = top(s.x, s.z);
-      wood.push(tint(new THREE.CylinderGeometry(5.2, 5.2, 0.12, 30).translate(s.x, y + 0.06, s.z), 0x2f6a62));
-      for (let i = 0; i < 26; i++) wood.push(stone(i + 60, 0.4 + hash(i, 3) * 0.25).translate(s.x + Math.cos(i * 0.2417) * 5.3, y + 0.05, s.z + Math.sin(i * 0.2417) * 5.3));
+      here.push(placed(make(8, (b) => {
+        b.use('gravel', 0x8a5f42).tone(0.7).patch(30, 2, (u, v) => { const q = u * Math.PI * 2, r = 6.1 - v * 1.4; return [Math.sin(q) * r, [-0.06, 0.13, 0.03][Math.round(v * 2)], Math.cos(q) * r]; }, { loop: true });
+        b.use('plain', 0x1d4a44, 0.06).disc(5.1, 0.07, 1, 30);
+        for (let i = 0; i < 30; i++) stone(b, i + 60, 0.3 + hash(i, 3) * 0.4, ROCK, Math.cos(i * 0.2094) * (5.2 + hash(i, 5) * 0.5), 0.05, Math.sin(i * 0.2094) * (5.2 + hash(i, 5) * 0.5));
+      }), s.x, y, s.z));
       solid(s.x, s.z, y, 0.6, 5.3);
     }
     for (let i = 0; i < 15; i++) {
       const a = hash(i, 11) * 6.28, d = 13 + hash(i, 12) * 22, o = spot(p, a, d, 0.9);
       if (!o) continue;
       const g = palm(i + 40, 5 + hash(i, 13) * 4), y = top(o.x, o.z) - 0.15;
-      wood.push(g.trunk.translate(o.x, y, o.z));
-      cloths.push(g.leaves.translate(o.x, y, o.z));
+      const trunk = new Build(i);
+      trunk.use('bark', 0xffffff).geo(g.trunk, [1.2, 1.2, 1.2]);
+      here.push(placed(trunk, o.x, y, o.z));
+      leaves.push(g.leaves.translate(o.x, y, o.z));
       solid(o.x, o.z, y, 5, 0.2);
     }
-    for (const [a, w] of [[2.2, 6], [3.1, 5], [4.0, 5.5]]) put(p, a, 25, 4.4, nomadTent(w).map((g) => (g.index ? g.toNonIndexed() : g)), [w * 0.6, 2.1, 2], cloths);
+    for (const [a, w] of [[2.2, 6], [3.1, 5], [4.0, 5.5]]) put(p, a, 25, 4.4, make(w * 10, (b) => nomadTent(b, w)), [w * 0.6, 2.1, 2]);
     put(p, 5.0, 30, 5.2, hut(6, 7, 3, S0.walls[0], S0.roofs[0]), [3, 3.5, 5]);
     put(p, 5.7, 31, 4.6, hut(4.6, 5.4, 2.8, S0.walls[1], S0.roofs[1]), [2.3, 2.7, 4]);
   },
   /** Fishing village on the shore: small bright huts, boats on trestles, racks for fish */
   balikci: (p) => {
     [0xa83a2c, 0x2f6a86, 0xc79a34, 0x3f7a52, 0xa83a2c, 0x5a6d78].forEach((hex, i) => put(p, i * 0.95 + 0.2, i & 1 ? 27 : 22, 4.4, hut(4.2 + hash(i, 6), 5.4, 2.6, hex, S0.roofs[i % S0.roofs.length]), [2.3, 2.7, 4]));
-    for (const a of [0.7, 2.5]) {
-      const hull = new THREE.CylinderGeometry(0.95, 0.45, 5, 9, 6), P = hull.attributes.position;
-      for (let i = 0; i < P.count; i++) { const e = Math.abs(P.getY(i)) / 2.5; P.setX(i, P.getX(i) * (1 - 0.75 * e ** 2.4)); }
-      hull.computeVertexNormals();
-      put(p, a, 15, 2.8, [tint(hull.rotateX(Math.PI / 2).scale(1, 0.75, 1).translate(0, 1.15, 0), a < 1 ? 0x3a6f94 : 0xe6e0d0), box(1.9, 0.09, 5, 0, 1.55, 0, 0x7a6046), box(1.6, 0.5, 0.2, 0, 0, -1.4, 0x5b4533), box(1.6, 0.5, 0.2, 0, 0, 1.4, 0x5b4533)], [0.9, 2.4, 1.7]);
-    }
-    const rack: Geo[] = [];
-    for (const z of [-2.2, 0, 2.2]) for (const x of [-0.9, 0.9]) rack.push(tint(new THREE.CylinderGeometry(0.06, 0.07, 2.4, 6).translate(x, 1.1, z), WOOD[0]));
-    for (const x of [-0.9, 0, 0.9]) { rack.push(box(0.07, 0.07, 4.8, x, 2.2, 0, WOOD[1])); for (let i = 0; i < 13; i++) rack.push(box(0.05, 0.42, 0.13, x, 1.75, -2.2 + i * 0.36, i & 1 ? 0xb9a58c : 0x9d8b76)); }
-    put(p, 3.9, 17, 2.8, rack, [1.1, 2.5, 2.2]);
+    for (const a of [0.7, 2.5]) put(p, a, 15, 2.8, make(a * 10, (b) => boat(b, a < 1 ? 0x3a6f94 : 0xd6d0c0, snow)), [0.9, 2.4, 1.7]);
+    put(p, 3.9, 17, 2.8, make(9, (b) => fishRack(b)), [1.1, 2.5, 2.2]);
   },
   /** Research station: orange containers, a white dome and a dish */
   istasyon: (p) => {
-    const can = (hex: number): Geo[] => { const o = [box(2.6, 2.6, 6.2, 0, 0.5, 0, hex), box(2.66, 0.18, 6.26, 0, 3.05, 0, S0.snow ? 0xe8eef4 : 0x4a5358), box(0.95, 2, 0.06, 0.5, 0.6, 3.12, 0xe6e0d0), box(0.06, 0.7, 1.4, 1.32, 1.6, -0.8, 0x22303a), box(0.06, 0.7, 1.4, -1.32, 1.6, 0.8, 0x22303a)]; for (const x of [-1, 1]) for (const z of [-2.6, 0, 2.6]) o.push(box(0.2, 0.6, 0.2, x, 0, z, 0x33383c)); return o; };
-    [0xc8541c, 0xb9bfc2, 0xc8541c, 0x2f5f86].forEach((hex, i) => put(p, [0.3, 1.1, 3.3, 4.2][i], 23, 4, can(hex), [1.4, 3.2, 3.2]));
-    put(p, 2.1, 24, 5, [tint(new THREE.SphereGeometry(4, 22, 10, 0, 6.3, 0, 1.62).translate(0, 0.2, 0), 0xe6eaec), tint(new THREE.TorusGeometry(4.02, 0.09, 6, 40).rotateX(Math.PI / 2).translate(0, 0.9, 0), 0xc8541c), box(1.4, 2.1, 1.2, 0, 0, 3.7, 0xc8541c)], [3.4, 3.4, 4]);
-    put(p, 5.3, 19, 2.6, [tint(new THREE.CylinderGeometry(0.2, 0.3, 3, 10).translate(0, 1.5, 0), 0x8d969d), tint(new THREE.SphereGeometry(2.1, 20, 8, 0, 6.3, 0, 0.95).rotateX(-0.9 + Math.PI).translate(0, 4.6, 0.6), 0xdfe4e6), tint(new THREE.CylinderGeometry(0.05, 0.05, 1.9, 6).rotateX(0.65).translate(0, 4.4, 1.2), 0x33383c)], [0.5, 0.5, 3]);
+    [0xb4501f, 0xaab0b2, 0xb4501f, 0x2f5f86].forEach((hex, i) => put(p, [0.3, 1.1, 3.3, 4.2][i], 23, 4, make(i, (b) => cabin(b, hex, snow)), [1.4, 3.2, 3.2]));
+    put(p, 2.1, 24, 5, make(1, (b) => geoDome(b, 0xd9ddda, 0xb8531f, snow)), [3.4, 3.4, 4]);
+    put(p, 5.3, 19, 2.6, make(2, (b) => dish(b)), [0.5, 0.5, 3]);
   },
   /** Huts of boards on a pasture, haystacks and a fence */
   yayla: (p) => {
     for (let i = 0; i < 6; i++) put(p, i * 1.02 + 0.3, i & 1 ? 29 : 23, 5, hut(5 + hash(i, 14) * 1.4, 6 + hash(i, 15), 2.5, [0x64492f, 0x5a4330, 0x74583c][i % 3], S0.roofs[i % S0.roofs.length]), [2.9, 3.4, 4]);
-    for (let i = 0; i < 4; i++) put(p, 2.9 + i * 0.3, 17, 1.6, [tint(new THREE.ConeGeometry(1.3, 2.4, 12).translate(0, 1.2, 0), 0xb59a4a), tint(new THREE.CylinderGeometry(0.05, 0.05, 3, 5).translate(0, 1.5, 0), 0x5b4533)], [1.1, 1.1, 2]);
-    for (let i = 0; i < 5; i++) { const o: Geo[] = []; for (const z of [-2, 0, 2]) o.push(box(0.12, 1.25, 0.12, 0, -0.1, z, 0x6b573f)); for (const h of [0.45, 0.85]) o.push(box(0.06, 0.1, 4.2, 0.07, h, 0, 0x7d6950)); put(p, 5.2 + i * 0.13, 34, 1.9, o.map((g) => g.rotateY(Math.PI / 2)), [2.1, 0.12, 1.2]); }
-  }
-  ,
+    for (let i = 0; i < 4; i++) put(p, 2.9 + i * 0.3, 17, 1.6, make(i + 40, (b) => haystack(b, 0xa89250, 1.2 + (i & 1) * 0.12, 2.2 + i * 0.12, snow)), [1.1, 1.1, 2]);
+    for (let i = 0; i < 5; i++) put(p, 5.2 + i * 0.13, 34, 1.9, make(i + 50, (b) => fence(b, snow)), [2.1, 0.12, 1.2]);
+  },
   /** The town where all roads meet: a hall, a market and houses all around */
   merkez: (p) => {
     const W = S0.walls, R = S0.roofs;
-    put(p, 0.8, 44, 8, [box(16, 5, 9, 0, 0, 0, 0xe4ddca), box(17, 0.5, 10, 0, 5, 0, 0x8c3b2a), box(6, 1.6, 6, 0, 5.4, 0, 0xe4ddca), box(6.6, 0.4, 6.6, 0, 7, 0, 0x8c3b2a), box(2.4, 2.8, 0.1, 0, 0.1, 4.52, 0x4a3423), ...[-6, -3.6, 3.6, 6].map((x) => box(1.3, 1.6, 0.08, x, 1.6, 4.52, 0x2a3640))], [8, 4.5, 6]);
+    put(p, 0.8, 44, 8, make(1, (b) => hall(b, 0xe4ddca, 0x9a4a34, snow)), [8, 4.5, 6]);
     spot(p, 3.9, 46, 7.4);
-    put(p, 5.3, 30, 2.4, [box(1.6, 0.18, 1, 0, 0, 0, 0x7c7a74), box(0.7, 1.7, 0.5, 0, 0.18, 0, 0xc8261d), box(0.5, 0.35, 0.03, 0, 1.3, 0.26, 0xe8ecef), box(0.16, 3.4, 0.16, -1.6, 0, 0, 0xb9bfc2), box(0.16, 3.4, 0.16, 1.6, 0, 0, 0xb9bfc2), box(5.4, 0.35, 3.6, 0, 3.4, 0, 0xe9e6dc)], [1.7, 0.5, 3.4]);
+    put(p, 5.3, 30, 2.4, make(2, (b) => pumpStand(b, snow, false)), [1.7, 0.5, 3.4]);
     for (let i = 0; i < 7; i++) { const w = 5.4 + hash(i, 4) * 2, l = 6.4 + hash(i, 5) * 2.4, h = 2.8 + (i & 1 ? 2.3 : 0); put(p, i * 0.9 + 0.35, 58, 5.6, hut(w, l, h, W[i & 3], R[i % 3]), [w / 2, l / 2, h + 2]); }
-    for (let i = 0; i < 4; i++) put(p, 2.0 + i * 0.13, 33, 1.3, [rod(0.05, 8, 0xb9bfc2).translate(0, 4, 0), tint(new THREE.PlaneGeometry(2, 1.25, 4, 1).translate(1.02, 7.2, 0), [0x9fc4dd, 0x2f6a43, 0x3f8f6a, 0xb5562c][i])], [0.08, 0.08, 7], cloths);
+    for (let i = 0; i < 4; i++) put(p, 2.0 + i * 0.13, 33, 1.3, make(i + 60, (b) => flag(b, [0x86a9c2, 0x2f6a43, 0x3f7f6a, 0xa8502c][i], 7.9, 2, 1.25)), [0.08, 0.08, 7]);
   },
   /** A pass on the border: a small hut and two flags */
   gecit: (p) => {
     put(p, 0.8, 25, 4, hut(3.8, 4.6, 2.5, 0x8a6a4a, 0x4b4038), [1.9, 2.3, 4]);
-    put(p, 2.6, 24, 1.2, [rod(0.05, 7, 0xb9bfc2).translate(0, 3.4, 0), tint(new THREE.PlaneGeometry(1.8, 1.1, 4, 1).translate(0.92, 6.2, 0), 0xc8261d)], [0.08, 0.08, 6], cloths);
+    put(p, 2.6, 24, 1.2, make(70, (b) => flag(b, 0xb3231b, 6.8, 1.8, 1.1)), [0.08, 0.08, 6]);
     put(p, 4.2, 24, 2.4, stack(2, 4, 3), [1.1, 1.6, 1]);
   }
   };
   for (const p of net.places) {
     if (p.ghost) continue;
+    here = [];
     LOOKS[p.look](p);
+    if (here.length) solidMesh(here, 'RegionPlaces');
     if (p.id !== net.projects.find((o) => o.id === 'depo')!.needs[0].to) continue;
     // Goods that stand there once the friends have filled the depot
     const s = spot(p, 3.4, 21, 3);
-    if (s) for (let i = 0; i < 12; i++) full.push(...drum((i % 4) * 0.66 - 1, ((i / 4) | 0) * 0.66 - 0.6, 0, i % 5 ? 0x23568c : 0xb8472b).map((g) => g.rotateY(s.yaw).translate(s.x, top(s.x, s.z), s.z)));
+    if (s) full.push(placed(make(11, (b) => { for (let i = 0; i < 12; i++) drum(b, (i % 4) * 0.66 - 1, ((i / 4) | 0) * 0.66 - 0.6, 0, i % 5 ? 0x23568c : 0xa8432b); }), s.x, top(s.x, s.z), s.z, s.yaw));
   }
+  const posts: Placed[] = [];
   // A stout post on either side of every mire: one pull of the winch gets a truck through
   for (const [i, m] of net.mires.entries()) for (const e of [-1, 1]) {
     const f = t.fix(m.x, m.z), p = net.pointAt(m.s + e * POST_AT, (e * (i & 1 ? 1 : -1)) * ((f?.hw ?? 1.8) + 1)), y = top(p.x, p.z);
-    wood.push(tint(new THREE.CylinderGeometry(0.17, 0.2, 2, 9).translate(p.x, y + 0.55, p.z), 0x5b4630), tint(new THREE.CylinderGeometry(0.185, 0.185, 0.2, 9).translate(p.x, y + 1.3, p.z), 0xe8b21c));
+    posts.push(placed(make(i * 2 + (e > 0 ? 1 : 0), winchPost), p.x, y, p.z, i));
     solid(p.x, p.z, y, 1.6, 0.2);
     t.winchAnchors.push({ id: `mire-${i}-${e}`, position: new THREE.Vector3(p.x, y + 0.75, p.z), kind: 'post' });
   }
@@ -271,30 +230,28 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
   if (net.def.part) for (const p of net.places) {
     if (p.ghost || p.look === 'gecit' || p.look === 'kamp' || p.look === 'kule') continue;
     const W = S0.walls, R = S0.roofs, live = 'koy vaha balikci yayla merkez'.includes(p.look), far = p.r - 9;
-    const house = (i: number, big = 0): Geo[] => hut(5 + hash(i, 4) * 1.8 + big, 6 + hash(i, 5) * 2 + big, 2.7 + (i & 1 ? 2.2 : 0), W[i & 3], R[i % 3]);
-    const shed = (hex: number): Geo[] => [box(9, 4, 6.4, 0, 0, 0, hex), box(9.6, 0.3, 7, 0, 4, 0, 0x4a5358), box(3.4, 3.2, 0.1, 0, 0, 3.22, 0x33383c), box(9.7, 0.5, 0.12, 0, 3.5, 3.52, 0xd8a21c)];
-    const silo = (): Geo[] => [tint(new THREE.CylinderGeometry(2, 2, 7, 20).translate(0, 3.5, 0), 0xc9ced1), tint(new THREE.ConeGeometry(2.15, 1.2, 20).translate(0, 7.6, 0), 0x8d969d), box(0.5, 7, 0.12, 0, 0, 2.02, 0x6d7276)];
-    const stall = (hex: number): Geo[] => [box(3, 0.9, 1.1, 0, 0, 0, 0x7a6046), box(3.4, 0.1, 2.2, 0, 2.3, 0.2, hex), ...[-1.5, 1.5].flatMap((x) => [box(0.1, 2.3, 0.1, x, 0, -0.7, 0x5b4533), box(0.1, 2.3, 0.1, x, 0, 1.1, 0x5b4533)]), ...[-1, -0.3, 0.4, 1.1].map((x, i) => box(0.5, 0.35, 0.6, x, 0.9, 0, [0xb8472b, 0xc7a04b, 0x4f7a3a, 0x8a6a44][i]))];
-    const stages: Array<Array<[number, number, Geo[], [number, number, number] | null]>> = live ? [
-      [[0.5, 5.4, house(3), [3, 3.6, 5]], [1.9, 5.4, house(6), [3, 3.6, 4]], [3.3, 1.8, stack(3, 4, 3), [1.2, 1.6, 1.4]]],
-      [[2.7, 2.6, stall(0xb8472b), [1.6, 0.8, 2.4]], [3.0, 2.6, stall(0xd9a62e), [1.6, 0.8, 2.4]], [4.3, 5.4, house(5), [3, 3.6, 5]], [5.4, 5.4, house(8), [3, 3.6, 4]]],
-      [[1.2, 7, house(1, 3.4), [4.4, 5, 6]], [5.9, 3, silo(), [1.6, 1.6, 7]]]
+    const home = (i: number, big = 0): Build => hut(5 + hash(i, 4) * 1.8 + big, 6 + hash(i, 5) * 2 + big, 2.7 + (i & 1 ? 2.2 : 0), W[i & 3], R[i % 3]);
+    const barn = (hex: number): Build => make(1, (b) => shed(b, hex, snow)), tower = (): Build => make(2, (b) => silo(b, snow)), booth = (hex: number): Build => make(hex & 15, (b) => stall(b, hex, snow));
+    const stages: Array<Array<[number, number, Build, [number, number, number] | null]>> = live ? [
+      [[0.5, 5.4, home(3), [3, 3.6, 5]], [1.9, 5.4, home(6), [3, 3.6, 4]], [3.3, 1.8, stack(3, 4, 3), [1.2, 1.6, 1.4]]],
+      [[2.7, 2.6, booth(0xb8472b), [1.6, 0.8, 2.4]], [3.0, 2.6, booth(0xd9a62e), [1.6, 0.8, 2.4]], [4.3, 5.4, home(5), [3, 3.6, 5]], [5.4, 5.4, home(8), [3, 3.6, 4]]],
+      [[1.2, 7, home(1, 3.4), [4.4, 5, 6]], [5.9, 3, tower(), [1.6, 1.6, 7]]]
     ] : [
-      [[0.6, 6, shed(0x74818a), [4.5, 3.2, 4]], [2.4, 2.4, stack(3, 5, 4), [1.4, 2, 1.4]]],
-      [[3.5, 3, silo(), [1.6, 1.6, 7]], [4.4, 5.4, house(4), [3, 3.6, 4]]],
-      [[1.6, 6, shed(0xa8603e), [4.5, 3.2, 4]], [5.3, 3, silo(), [1.6, 1.6, 7]], [5.8, 5.4, house(7), [3, 3.6, 5]]]
+      [[0.6, 6, barn(0x74818a), [4.5, 3.2, 4]], [2.4, 2.4, stack(3, 5, 4), [1.4, 2, 1.4]]],
+      [[3.5, 3, tower(), [1.6, 1.6, 7]], [4.4, 5.4, home(4), [3, 3.6, 4]]],
+      [[1.6, 6, barn(0xa8603e), [4.5, 3.2, 4]], [5.3, 3, tower(), [1.6, 1.6, 7]], [5.8, 5.4, home(7), [3, 3.6, 5]]]
     ];
-    if (p.look === 'merkez') stages.push([[2.2, 7, house(2, 3), [4.2, 4.8, 5]], [2.9, 7, house(9, 3), [4.2, 4.8, 6]], [4.9, 5.4, house(12), [3, 3.6, 4]]], [[0.2, 4, [box(3.4, 1.2, 3.4, 0, 0, 0, 0x9d988d), box(1.6, 7, 1.6, 0, 1.2, 0, 0xe4ddca), box(2, 0.4, 2, 0, 8.2, 0, 0x8c3b2a), tint(new THREE.SphereGeometry(0.8, 16, 10).translate(0, 9.3, 0), 0xd8a21c)], [1.7, 1.7, 9]]]);
+    if (p.look === 'merkez') stages.push([[2.2, 7, home(2, 3), [4.2, 4.8, 5]], [2.9, 7, home(9, 3), [4.2, 4.8, 6]], [4.9, 5.4, home(12), [3, 3.6, 4]]], [[0.2, 4, make(3, (b) => monument(b, 0xd6cfbc, 0x8c3b2a, snow)), [1.7, 1.7, 9]]]);
     grown[p.id] = stages.map((list) => {
-      const parts: Geo[] = [], n = all.length;
-      for (const [a, size, g, hit] of list) if (!put(p, a, far, size, g.map((q) => (q.index ? q.toNonIndexed() : q)), hit, parts)) continue;
-      const o = all.splice(n), m = mesh(parts.length ? parts : [box(0.1, 0.1, 0.1, p.x, -50, p.z, 0)], paint, 'Grown');
+      const n = all.length;
+      here = [];
+      for (const [a, size, b, hit] of list) put(p, a, far, size, b, hit);
+      const o = all.splice(n), m = solidMesh(here, 'Grown');
       m.visible = false;
       return { m, o };
     });
   }
-  mesh(wood, paint, 'RegionPlaces');
-  mesh(cloths, cloth, 'RegionCloth');
+  if (leaves.length) mesh(leaves, cloth, 'RegionPalms');
 
   // --- signposts ------------------------------------------------------------------------------------------------------------------
   {
@@ -313,18 +270,32 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     }
     const c = document.createElement('canvas'), H = 64;
     c.width = 1024; c.height = H * rows.length;
-    const g = c.getContext('2d')!, pos: number[] = [], uv: number[] = [], nrm: number[] = [], posts: Geo[] = [];
+    const g = c.getContext('2d')!, pos: number[] = [], uv: number[] = [], nrm: number[] = [];
     rows.forEach((r, i) => {
-      g.fillStyle = i & 1 ? '#6b4f35' : '#73573b'; g.fillRect(0, i * H, 1024, H);
-      g.fillStyle = ['', '#4ade80', '#facc15', '#fb923c', '#ef4444'][r.level]; g.beginPath(); g.arc(40, (i + 0.5) * H, 15, 0, 7); g.fill();
-      g.fillStyle = '#f7f1e3'; g.font = '700 40px "Segoe UI", Arial, sans-serif'; g.textBaseline = 'middle'; g.fillText(r.text, 72, (i + 0.53) * H, 930);
+      // Three weathered planks, the writing carved and painted
+      for (let k = 0; k < 3; k++) {
+        const y0 = i * H + (k * H) / 3, tone = 88 + hash(i * 3 + k, 50) * 26;
+        g.fillStyle = `rgb(${tone},${tone * 0.76},${tone * 0.54})`; g.fillRect(0, y0, 1024, H / 3 + 1);
+        for (let q = 0; q < 34; q++) { const x = hash(q + k * 40, i + 51) * 1024, l = 60 + hash(q, i + 52) * 260; g.fillStyle = hash(q, k + i * 7) > 0.45 ? 'rgba(30,19,10,.16)' : 'rgba(255,232,196,.09)'; g.fillRect(x, y0 + 1 + hash(q + 9, k + i) * 18, l, 1.4); }
+        g.fillStyle = 'rgba(20,12,6,.7)'; g.fillRect(0, y0, 1024, 1.6);
+        for (const x of [252, 772]) { g.beginPath(); g.arc(x, y0 + H / 6, 3, 0, 7); g.fill(); }
+      }
+      g.fillStyle = 'rgba(20,12,6,.75)'; g.beginPath(); g.arc(40, (i + 0.5) * H + 1, 18, 0, 7); g.fill();
+      g.fillStyle = ['', '#3fae68', '#d9ae22', '#dd7f33', '#cf3f3c'][r.level]; g.beginPath(); g.arc(40, (i + 0.5) * H, 15, 0, 7); g.fill();
+      g.font = '700 40px "Segoe UI", Arial, sans-serif'; g.textBaseline = 'middle';
+      g.fillStyle = 'rgba(20,12,6,.75)'; g.fillText(r.text, 73.5, (i + 0.53) * H + 2, 930); g.fillStyle = '#efe8d6'; g.fillText(r.text, 72, (i + 0.53) * H, 930);
       const y = top(r.x, r.z), cx = Math.cos(r.yaw), sz = -Math.sin(r.yaw), nx = Math.sin(r.yaw), nz = Math.cos(r.yaw), W = 1.35;
-      posts.push(tint(new THREE.CylinderGeometry(0.07, 0.08, 2.4, 7).translate(r.x, y + 0.9, r.z), 0x5b4533), tint(new THREE.BoxGeometry(W * 2, 0.36, 0.05).rotateY(r.yaw).translate(r.x + nx * 0.09, y + 1.72, r.z + nz * 0.09), 0x5e462f));
+      posts.push(placed(make(i, (b) => {
+        b.use('wood', 0x6f5d49).turn([[0.095, -0.4], [0.08, 2.08], [0.08, 2.08], [0.02, 2.16]], 9, 0.06);
+        for (let k = 0; k < 3; k++) b.use('wood', 0x6a5238).tone(0.85 + hash(i, k) * 0.3).box(W * 2, 0.115, 0.032, (hash(i, k + 5) - 0.5) * 0.05, 1.535 + k * 0.121, 0.103);
+        b.fine(() => { for (const e of [-0.75, 0.75]) b.use('wood', 0x5b4533).box(0.07, 0.36, 0.03, e, 1.53, 0.07); b.use('plain', 0x55595c, 0.5).box(0.2, 0.03, 0.2, 0, 1.62, 0.02).box(0.2, 0.03, 0.2, 0, 1.78, 0.02); });
+        stone(b, i, 0.17, ROCK, 0.14, 0, 0.05); stone(b, i + 3, 0.14, ROCK, -0.13, 0, 0.08);
+        if (snow) b.use('snow', 0xe4ebf2).box(W * 1.96, 0.05, 0.07, 0, 1.897, 0.1);
+      }), r.x, y, r.z, r.yaw));
       solid(r.x, r.z, y, 2, 0.09);
       const v = (e: number, h: number): number[] => [r.x + nx * 0.125 + cx * W * e, y + 1.72 + h * 0.17, r.z + nz * 0.125 + sz * W * e];
       for (const [e, h] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) { pos.push(...v(e, h)); nrm.push(nx, 0, nz); uv.push((e + 1) / 2, 1 - (i + (1 - h) / 2) / rows.length); }
     });
-    mesh(posts, paint, 'SignPosts');
     const tex = new THREE.CanvasTexture(c), b = new THREE.BufferGeometry();
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
@@ -339,6 +310,8 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     m.name = 'SignFaces';
     group.add(m);
   }
+
+  if (posts.length) solidMesh(posts, 'RegionPosts');
 
   // --- water and marker poles ----------------------------------------------------------------------------------------------------
   const near = new Nearby();
@@ -372,64 +345,94 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
   geos.push(pole);
 
   // --- the bridge ----------------------------------------------------------------------------------------------------------------
-  const B = net.bridge, along = (g: Geo): Geo => g.rotateY(B.heading).translate(B.x, B.y, B.z), bed = net.river.fix(B.x, B.z)!.level - 1.6 - B.y;
+  const B = net.bridge, bed = net.river.fix(B.x, B.z)!.level - 1.6 - B.y;
   const at = (u: number, v: number): [number, number] => [B.x + Math.sin(B.heading) * u + Math.cos(B.heading) * v, B.z + Math.cos(B.heading) * u - Math.sin(B.heading) * v];
-  const abut: Geo[] = [], broken: Geo[] = [], whole: Geo[] = [], L = SPAN + 1.6;
+  // Drawn 2 m above its origin, so that only the feet are muddy
+  const UP = 2, L = SPAN + 1.6, bridge = (seed: number, draw: (b: Build) => void): Placed[] => [placed(make(seed, (b) => b.at(0, UP, 0, 0, () => draw(b))), B.x, B.y - UP, B.z, B.heading)], ends: Array<(b: Build) => void> = [];
   for (const e of [-1, 1]) {
-    abut.push(along(box(5.4, 5.2, 1.6, 0, -5.24, e * (SPAN + 0.7), 0x8d8a82)));
-    for (const v of [-1, 1]) { abut.push(along(box(0.5, 0.9, 1.6, v * 2.55, -0.05, e * (SPAN + 0.9), 0x9a968c))); const [x, z] = at(e * (SPAN + 0.9), v * 2.55); solid(x, z, B.y, 0.9, 0, 0.25, 0.8, B.heading); }
-    // Splintered ends of the old deck
-    for (let i = 0; i < 6; i++) broken.push(along(tint(new THREE.CylinderGeometry(0.15, 0.17, 2.2 + hash(i, 61 + e) * 2.6, 8).rotateX(Math.PI / 2 + 0.10 * e).translate(-1.7 + i * 0.68, -0.32, e * (SPAN - 1 - hash(i, 61 + e) * 1.3)), WOOD[i % 3])));
-    // Barrier across the way
-    for (const h of [0.45, 0.85]) for (let i = 0; i < 6; i++) broken.push(along(box(0.75, 0.2, 0.05, -1.9 + i * 0.75, h, e * (SPAN + 4.4), i & 1 ? 0xf2f2ee : 0xc8261d)));
-    for (const v of [-2, 2]) broken.push(along(box(0.1, 1.15, 0.1, v, 0, e * (SPAN + 4.35), 0x33383c)));
+    ends.push((b) => {
+      b.use('stone', 0x8d8a82).box(5.4, 4.98, 1.6, 0, -5.24, e * (SPAN + 0.7), { shade: [0.6, 1] }).use('concrete', 0x9a968c).box(5.6, 0.22, 1.7, 0, -0.26, e * (SPAN + 0.7));
+      for (const v of [-1, 1]) {
+        b.use('stone', 0x9a968c).box(0.5, 0.85, 1.6, v * 2.55, -0.05, e * (SPAN + 0.9)).use('concrete', 0xa39e92).box(0.6, 0.1, 1.7, v * 2.55, 0.8, e * (SPAN + 0.9));
+        if (snow) b.use('snow', 0xe4ebf2).box(0.62, 0.1, 1.72, v * 2.55, 0.89, e * (SPAN + 0.9));
+        // Rough stones hold the bank beside the wall
+        for (let k = 0; k < 5; k++) { const r = 0.4 + hash(k, 40 + e * 3 + v) * 0.45; stone(b, k * 3 + e + v * 7, r, ROCK, v * (3 + k * 0.35), -0.55 - k * 0.75, e * (SPAN + 0.5 - hash(k, 44) * 0.7), 1, snow); }
+      }
+    });
+    for (const v of [-1, 1]) { const [x, z] = at(e * (SPAN + 0.9), v * 2.55); solid(x, z, B.y, 0.9, 0, 0.25, 0.8, B.heading); }
     const [x, z] = at(e * (SPAN + 4.4), 0);
     barrier.push(solid(x, z, B.y, 1.1, 0, 2.2, 0.12, B.heading));
   }
-  for (let i = 0; i < 9; i++) { const v = -3 + hash(i, 70) * 6, u = -7 + hash(i, 71) * 14; broken.push(along(tint(new THREE.CylinderGeometry(0.14, 0.16, 3 + hash(i, 72) * 3, 8).rotateZ(1.3 + hash(i, 73) * 0.5).rotateY(hash(i, 74) * 3).translate(v, bed + 1.6 + hash(i, 75) * 0.4, u), WOOD[i % 3]))); }
-  for (let u = -L, i = 0; u < L; u += 0.3, i++) whole.push(along(tint(new THREE.BoxGeometry(4.5 + hash(i, 82) * 0.2, 0.1, 0.275).rotateY((hash(i, 83) - 0.5) * 0.03).translate(0, -0.05 + hash(i, 84) * 0.01, u), [0x8b7355, 0x7a6348, 0x967e5e][i % 3])));
-  // Log beams on two stone piers at the edge of the water
-  for (const v of [-1.7, -0.57, 0.57, 1.7]) whole.push(along(tint(new THREE.CylinderGeometry(0.21, 0.23, 2 * L, 9).rotateX(Math.PI / 2).translate(v, -0.33, 0), 0x6f5a43)));
-  for (const u of [-5.6, 5.6]) {
-    whole.push(along(box(4.3, -0.86 - bed, 0.9, 0, bed, u, 0x8f8b82)), along(box(4.7, 0.3, 1.25, 0, -0.86, u, 0x9d988d)), along(box(4.7, 0.9, 1.5, 0, bed, u, 0x85817a)));
-    for (const v of [-1.7, 1.7]) for (const e of [-1, 1]) whole.push(along(tint(new THREE.CylinderGeometry(0.09, 0.1, 2.9, 7).rotateX(e * 0.95).translate(v, -1.35, u + e * 1.45), 0x5f4c38)));
-  }
+  const wreck = bridge(2, (b) => {
+    for (const e of [-1, 1]) {
+      // Splintered ends of the old deck
+      for (let i = 0; i < 6; i++) {
+        const l = 2.2 + hash(i, 61 + e) * 2.6, x = -1.7 + i * 0.68, z = e * (SPAN - 1 - hash(i, 61 + e) * 1.3), tip = z - (e * l) / 2;
+        b.at(x, -0.32, z, 0, () => { b.log(l, 0.16, 0, 0, 0, 0x6a5844); }, 0.1 * e);
+        for (let k = 0; k < 5; k++) { const a = k * 1.3 + i, q = 0.3 + hash(i * 5 + k, 63 + e) * 0.45; b.use('wood', 0xb08d62).rod([x + Math.cos(a) * 0.08, -0.32 + (l / 2) * 0.1 + Math.sin(a) * 0.08, tip + e * 0.05], [x + Math.cos(a) * 0.12, -0.32 + (l / 2) * 0.1 + Math.sin(a) * 0.12, tip - e * q], 0.045, 0.004, 4, false); }
+      }
+      for (let i = 0; i < 6; i++) b.use('wood', 0x83694c).tone(0.7 + hash(i, 64 + e) * 0.5).box(1.6 + hash(i, 66 + e) * 2.8, 0.09, 0.27, (hash(i, 67 + e) - 0.5) * 1.3, -0.14, e * (SPAN - 0.1 - i * 0.31), { yaw: (hash(i, 68 + e) - 0.5) * 0.25, roll: (hash(i, 69 + e) - 0.5) * 0.06 });
+      // Barrier across the way
+      b.at(0, 0, e * (SPAN + 4.4), 0, () => {
+        for (const h of [0.45, 0.85]) for (let i = 0; i < 6; i++) b.use('paint', i & 1 ? 0xdad7cc : 0xb3331f).box(0.75, 0.2, 0.045, -1.875 + i * 0.75, h, 0, { shade: [0.9, 1] });
+        for (const v of [-1.7, 1.7]) { b.use('wood', 0x6b563f).box(0.1, 1.3, 0.1, v, -0.12, -0.075); for (const f of [-1, 1]) b.at(v, 0.32, f * 0.24, 0, () => { b.box(0.08, 0.85, 0.08, 0, -0.42, 0); }, -f * 0.6); b.box(0.12, 0.1, 1, v, -0.05, 0); }
+        if (snow) b.use('snow', 0xe4ebf2).box(4.5, 0.06, 0.08, 0, 1.045, 0);
+      });
+    }
+    for (let i = 0; i < 9; i++) { const v = -3 + hash(i, 70) * 6, u = -7 + hash(i, 71) * 14; b.at(v, bed + 1.6 + hash(i, 75) * 0.4, u, hash(i, 74) * 3, () => { b.log(3 + hash(i, 72) * 3, 0.16, 0, 0, 0, 0x5d4c3b); }, 0.1 - hash(i, 73) * 0.45); }
+  });
+  const timber = bridge(3, (b) => {
+    for (let u = -L, i = 0; u < L; u += 0.3, i++) b.use('wood', [0x8b7355, 0x7a6348, 0x967e5e][i % 3]).tone(0.8 + hash(i, 85) * 0.35).box(4.5 + hash(i, 82) * 0.2, 0.1, 0.275, 0, -0.1 + hash(i, 84) * 0.01, u, { yaw: (hash(i, 83) - 0.5) * 0.03 });
+    // Wheel tracks polished by the traffic, nails, log beams on two stone piers at the edge of the water
+    b.fine(() => { for (let u = -L, i = 0; u < L; u += 0.3, i++) for (const v of [-1.7, -0.57, 0.57, 1.7]) b.use('plain', 0x3a3632, 0.5).box(0.03, 0.008, 0.03, v, 0.005, u); });
+    for (const v of [-1.7, -0.57, 0.57, 1.7]) b.log(2 * L, 0.22, v, -0.33, 0, 0x6f5a43);
+    for (const u of [-5.6, 5.6]) {
+      b.use('stone', 0x8f8b82).box(4.3, -0.86 - bed, 0.9, 0, bed, u, { shade: [0.55, 0.9] }).box(4.7, 0.9, 1.5, 0, bed, u, { shade: [0.5, 0.75] }).use('concrete', 0x9d988d).box(4.7, 0.3, 1.25, 0, -0.86, u);
+      for (const v of [-1.7, 1.7]) for (const e of [-1, 1]) b.use('bark', 0x5f4c38).at(v, -1.35, u + e * 1.45, 0, () => { b.rod([0, -1.45, 0], [0, 1.45, 0], 0.1, 0.09, 8); }, e * 0.95);
+    }
+    for (const v of [-1, 1]) {
+      for (const h of [0.55, 1.0]) b.use('bark', 0x7d654a).rod([v * 2.32, h, -L], [v * 2.32, h, L], 0.06, 0.055, 7);
+      for (let u = -L + 0.4, i = 0; u < L; u += 2.35, i++) { b.use('wood', 0x6b543c).tone(0.85 + hash(i, 86) * 0.3).box(0.13, 1.42, 0.13, v * 2.32, -0.3, u).at(v * 2.32, 0, u, v * Math.PI / 2, () => slab(b, [[0.06, -0.34], [0.5, -0.34], [0.06, 0.5]], 0.07)); if (snow) b.use('snow', 0xe4ebf2).box(0.15, 0.07, 0.15, v * 2.32, 1.12, u); }
+      if (snow) b.use('snow', 0xe4ebf2).rod([v * 2.32, 1.05, -L], [v * 2.32, 1.05, L], 0.045, 0.045, 6);
+    }
+  });
   for (const v of [-1, 1]) {
-    for (const h of [0.55, 1.0]) whole.push(along(tint(new THREE.CylinderGeometry(0.06, 0.06, 2 * L, 7).rotateX(Math.PI / 2).translate(v * 2.32, h, 0), 0x6a523c)));
-    for (let u = -L + 0.4; u < L; u += 2.35) whole.push(along(box(0.13, 1.1, 0.13, v * 2.32, 0, u, 0x5b4533)));
     const [x, z] = at(0, v * 2.36);
     rails.push({ x, z, yMin: B.y - 0.3, yMax: B.y + 1.1, radius: 0, hx: 0.1, hz: SPAN + 0.6, cos: Math.cos(B.heading), sin: Math.sin(B.heading) });
   }
-  mesh(abut, paint, 'BridgeEnds');
-  const oldBridge = mesh(broken, paint, 'BridgeBroken'), newBridge = mesh(whole, paint, 'BridgeWhole');
+  solidMesh(bridge(1, (b) => { for (const f of ends) f(b); }), 'BridgeEnds');
+  const oldBridge = solidMesh(wreck, 'BridgeBroken'), newBridge = solidMesh(timber, 'BridgeWhole');
 
   // --- the landslide -------------------------------------------------------------------------------------------------------------
-  const S = net.slide, rubble: Geo[] = [];
+  const S = net.slide, rubble: Placed[] = [];
   for (let i = 0; i < 17; i++) {
     const u = (hash(i, 90) - 0.5) * 13, v = (i / 16 - 0.5) * 30 + (hash(i, 91) - 0.5) * 2, r = 0.7 + hash(i, 92) ** 2 * 1.5, x = S.x + Math.sin(S.heading) * u + Math.cos(S.heading) * v, z = S.z + Math.cos(S.heading) * u - Math.sin(S.heading) * v, y = top(x, z);
-    rubble.push(stone(i, r).rotateY(i * 1.7).translate(x, y + r * 0.2, z));
+    rubble.push(placed(make(i, (b) => stone(b, i, r, ROCK, 0, r * 0.2, 0, 2, snow)), x, y, z, i * 1.7));
     boulders.push(solid(x, z, y, r * 0.9, r * 0.85));
   }
-  for (let i = 0; i < 40; i++) { const u = (hash(i, 97) - 0.5) * 22, v = (hash(i, 98) - 0.5) * 40, r = 0.12 + hash(i, 99) * 0.3, x = S.x + Math.sin(S.heading) * u + Math.cos(S.heading) * v, z = S.z + Math.cos(S.heading) * u - Math.sin(S.heading) * v; rubble.push(stone(i, r).translate(x, top(x, z) + r * 0.2, z)); }
-  for (let i = 0; i < 6; i++) { const u = (hash(i, 95) - 0.5) * 12, v = (hash(i, 96) - 0.5) * 24, x = S.x + Math.sin(S.heading) * u + Math.cos(S.heading) * v, z = S.z + Math.cos(S.heading) * u - Math.sin(S.heading) * v; rubble.push(tint(new THREE.CylinderGeometry(0.12, 0.2, 6, 8).rotateZ(1.35).rotateY(i * 1.1).translate(x, top(x, z) + 0.5, z), WOOD[i % 3])); }
-  const slide = mesh(rubble, paint, 'Landslide');
+  for (let i = 0; i < 40; i++) { const u = (hash(i, 97) - 0.5) * 22, v = (hash(i, 98) - 0.5) * 40, r = 0.12 + hash(i, 99) * 0.3, x = S.x + Math.sin(S.heading) * u + Math.cos(S.heading) * v, z = S.z + Math.cos(S.heading) * u - Math.sin(S.heading) * v; rubble.push(placed(make(i, (b) => stone(b, i + 50, r, ROCK, 0, r * 0.2, 0, 1)), x, top(x, z), z)); }
+  // Earth that came down with them
+  for (let i = 0; i < 7; i++) { const u = (hash(i, 87) - 0.5) * 9, v = (i / 6 - 0.5) * 24, x = S.x + Math.sin(S.heading) * u + Math.cos(S.heading) * v, z = S.z + Math.cos(S.heading) * u - Math.sin(S.heading) * v, r = 2.2 + hash(i, 88) * 1.6; rubble.push(placed(make(i + 90, (b) => b.use('gravel', S0.clay ? 0x9a5a3a : snow ? 0x8d9298 : 0x5f4f3c).patch(20, 5, (a, k) => { const q = a * Math.PI * 2, d = (1 - k) * r * (0.8 + 0.4 * hash(Math.round(a * 20) % 20, i)); return [Math.sin(q) * d * 1.3, top(x + Math.sin(q) * d * 1.3, z + Math.cos(q) * d) - top(x, z) + (k * k * (3 - 2 * k)) * r * 0.17 - 0.06, Math.cos(q) * d]; }, { loop: true })), x, top(x, z), z)); }
+  for (let i = 0; i < 6; i++) { const u = (hash(i, 95) - 0.5) * 12, v = (hash(i, 96) - 0.5) * 24, x = S.x + Math.sin(S.heading) * u + Math.cos(S.heading) * v, z = S.z + Math.cos(S.heading) * u - Math.sin(S.heading) * v; rubble.push(placed(make(i, (b) => { b.log(6, 0.17, 0, 0, 0); for (let k = 0; k < 5; k++) b.use('bark', 0x6b5848).rod([0, 0, k * 0.9 - 1.6], [Math.cos(k * 2.3) * 0.7, Math.sin(k * 2.3) * 0.5 + 0.2, k * 0.9 - 1.2], 0.04, 0.012, 5, false); }), x, top(x, z) + 0.5, z, i * 1.1, 0.2)); }
+  const slide = solidMesh(rubble, 'Landslide');
 
   // --- what has been brought so far, and the lights of the depot and the mast ------------------------------------------------------
-  const piles: Array<{ slot: string; n: number; m: THREE.Mesh }> = [], pile = (slot: string, count: number, s: number, make: (i: number) => Geo[]): void => {
+  const piles: Array<{ slot: string; n: number; m: THREE.Mesh }> = [], pile = (slot: string, count: number, s: number, load: (b: Build, i: number) => unknown): void => {
     const p = t.pointAt(s, -(t.widthAt(s) + 2.6)), y = top(p.x, p.z);
-    for (let i = 0; i < count; i++) piles.push({ slot, n: i + 1, m: mesh(make(i).map((g) => g.rotateY(p.heading).translate(p.x, y, p.z)), paint, 'Delivered') });
+    for (let i = 0; i < count; i++) piles.push({ slot, n: i + 1, m: solidMesh([placed(make(i + 1, (b) => load(b, i)), p.x, y, p.z, p.heading)], 'Delivered') });
   };
-  const heapOf: Partial<Record<CargoId, (i: number) => Geo[]>> = {
-    logs: (i) => [0, 1, 2].map((k) => tint(new THREE.CylinderGeometry(0.2, 0.22, 4, 9).rotateX(Math.PI / 2).translate((k - 1) * 0.45, 0.2 + i * 0.38, 0), WOOD[(i + k) % 3])),
-    sand: (i) => [box(1.3, 0.5, 1.8, 0, i * 0.52, 0, i ? 0xb9b3a6 : 0xa8a294)],
-    barrels: (i) => [0, 1].flatMap((k) => drum(k * 0.65 - 0.3, i * 0.66 - 0.6, 0, i % 2 ? 0xb8472b : 0x23568c)),
-    crates: (i) => [box(1.1, 0.7, 1.1, i & 1 ? 0.15 : 0, i * 0.7, 0, i & 1 ? 0x8a6a44 : 0x9a7a50)]
+  const heapOf: Partial<Record<CargoId, (b: Build, i: number) => unknown>> = {
+    logs: (b, i) => { for (const k of [0, 1, 2]) b.log(4, 0.21, (k - 1) * 0.45, 0.2 + i * 0.38, (hash(i, k) - 0.5) * 0.2); },
+    // Big bags of sand, their loops on top
+    sand: (b, i) => b.at(0, i * 0.52, 0, 0, () => { b.use('cloth', i ? 0xb3ad9f : 0xa29d8e).patch(20, 6, (u, v) => { const a = u * Math.PI * 2, q = 0.45, c = Math.cos(a), d = Math.sin(a), k = [0.94, 1.02, 1.05, 1.03, 0.97, 0.7, 0][Math.round(v * 6)]; return [Math.sign(d) * Math.abs(d) ** q * 0.63 * k, [0, 0.09, 0.22, 0.36, 0.46, 0.51, 0.53][Math.round(v * 6)], Math.sign(c) * Math.abs(c) ** q * 0.88 * k]; }, { loop: true }); b.fine(() => { for (const x of [-0.4, 0.4]) for (const z of [-0.6, 0.6]) b.use('cloth', 0x3d5a78).box(0.05, 0.12, 0.2, x, 0.46, z); }); }),
+    barrels: (b, i) => { for (const k of [0, 1]) drum(b, k * 0.65 - 0.3, i * 0.66 - 0.6, 0, i % 2 ? 0xa8432b : 0x23568c); },
+    crates: (b, i) => crate(b, 1.1, 0.7, 1.1, i & 1 ? 0.15 : 0, i * 0.7, 0, i & 1 ? 0x8a6a44 : 0x9a7a50, (hash(i, 9) - 0.5) * 0.12)
   };
   for (const n of net.projects.flatMap((p) => p.needs)) {
-    const at = { 'kopru-a': B.s - WORK_AT + 6, 'kopru-b': B.s + WORK_AT - 6, 'heyelan-a': S.s - WORK_AT + 6, 'heyelan-b': S.s + WORK_AT - 6 }[n.to], make = heapOf[n.cargo];
-    if (at !== undefined && make) pile(n.slot, n.count, at, make);
+    const at = { 'kopru-a': B.s - WORK_AT + 6, 'kopru-b': B.s + WORK_AT - 6, 'heyelan-a': S.s - WORK_AT + 6, 'heyelan-b': S.s + WORK_AT - 6 }[n.to], load = heapOf[n.cargo];
+    if (at !== undefined && load) pile(n.slot, n.count, at, load);
   }
-  const stock = full.length ? mesh(full, paint, 'DepotStock') : null;
+  const stock = full.length ? solidMesh(full, 'DepotStock') : null;
   const glow = new THREE.MeshBasicMaterial({ color: 0xff3a24 }), ball = new THREE.SphereGeometry(0.28, 10, 8), lamp = new THREE.Mesh(ball, glow);
   mats.push(glow);
   geos.push(ball);
