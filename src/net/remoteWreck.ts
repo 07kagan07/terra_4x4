@@ -4,6 +4,7 @@ import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 import { createVehicleVisual, type RemoteVehicleVisualPose, type VehicleVisualRig } from '../vehicles/vehicleModels';
 import type { WinchAnchor } from '../world/testBenchTerrain';
 import type { GameWorld } from '../world/worldTypes';
+import type { Actor } from '../game/replay';
 
 /** Vehicle, position [x, y, z], quaternion [x, y, z, w] */
 export type WreckNetState = [string, number, number, number, number, number, number, number];
@@ -62,6 +63,13 @@ export class RemoteWreck {
     this.visual.syncFromRemotePose(p);
     this.hook('front', this.front.position);
     this.hook('rear', this.rear.position);
+  }
+
+  get root(): THREE.Object3D { return this.visual.root; }
+  /** For the replay */
+  actor(id: string): Actor {
+    const p = this.pose;
+    return { id: `wreck-${id}`, name: '', v: this.vehicle as VehicleId, color: '#b9a13a', p: p.position.toArray(), q: p.quaternion.toArray(), h: [...p.hubLocalY], sp: [...p.spinAngle], mc: [...p.mudCoat], st: 0, psi: p.tirePsi, brake: false, rev: false, lights: true, axles: 3, cargo: null, parts: 0, trailer: null };
   }
 
   /** Where the rope is tied */

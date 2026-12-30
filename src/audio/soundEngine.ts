@@ -842,6 +842,20 @@ export class OffroadSoundEngine {
     }
   }
 
+  /** A rubber duck, squeezed by a knock */
+  playSqueak(distanceM = 0): void {
+    if (!this.live || distanceM > 60) return;
+    const c = this.ctx!, t = c.currentTime, g = c.createGain(), o = c.createOscillator(), f = c.createBiquadFilter(), v = 0.05 / (1 + distanceM * 0.12), p = 0.94 + Math.random() * 0.12;
+    o.type = 'sawtooth';
+    f.type = 'bandpass'; f.frequency.value = 1900; f.Q.value = 1.6;
+    for (const [at, hz] of [[0, 620], [0.06, 1180], [0.13, 900], [0.17, 760], [0.24, 1050]]) o.frequency.linearRampToValueAtTime(hz * p, t + at);
+    g.gain.setValueAtTime(0, t);
+    for (const [at, k] of [[0.02, 1], [0.12, 0.55], [0.15, 0.05], [0.19, 0.7], [0.27, 0]]) g.gain.linearRampToValueAtTime(v * k, t + at);
+    o.connect(f).connect(g).connect(this.ext);
+    o.start(t);
+    o.stop(t + 0.3);
+  }
+
   playWinchClank(attached: boolean): void {
     this.shot(attached ? 'hook0' : 'unhook0', attached ? 0.42 : 0.34, 0.96 + Math.random() * 0.08);
   }

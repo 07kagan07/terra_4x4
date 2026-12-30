@@ -43,6 +43,7 @@ export class Wreck {
     this.sync();
   }
 
+  get root(): THREE.Object3D { return this.visual.root; }
   get linked(): boolean { return this.player.winch.active && (this.player.winch.anchor === this.front || this.player.winch.anchor === this.rear); }
 
   /** Together with every step of the player's truck */

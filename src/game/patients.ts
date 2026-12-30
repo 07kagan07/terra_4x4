@@ -33,5 +33,15 @@ export const LINES = {
   loaded: 'Hastalar yola çıktı. Hastanede hazırız, sakin sürün.',
   late: 'Hastaların durumu ağırlaşıyor. Neredesiniz?',
   well: 'Hepsi doktorda, hepsi iyi olacak. Siz olmasaydınız ne yapardık? Eve hoş geldiniz.',
-  poor: 'Hastalar yetişti ama yol onları çok yormuş. Bir dahakine biraz daha yavaş.'
+  poor: 'Hastalar yetişti ama yol onları çok yormuş. Bir dahakine biraz daha yavaş.',
+  tree: 'Dikkat! Dönüş yoluna bir ağaç daha devrilmiş. Birlikte açmanız gerekecek.',
+  worse: 'Hastalardan biri kötüleşti. Hemen dursun. En yakın arkadaşı yanına gidip yardım etsin.',
+  walk: 'Hastalardan biri beklemeye dayanamamış, köyden yürüyerek çıkmış. Yol kenarlarına iyi bakın.',
+  walkAt: 'Yürüyen hastayı gören olmuş. Yerini haritada işaretledim.'
+};
+
+/** The storm that comes behind a load */
+export const STORM_LINES = {
+  warn: { kar: 'Dikkat, tipi yaklaşıyor. Yükü tipiden önce ulaştırırsanız fazladan ödeme var.', yagmur: 'Dikkat, fırtına yaklaşıyor. Yükü fırtınadan önce ulaştırırsanız fazladan ödeme var.' },
+  over: 'Fırtına dindi. Herkes iyi mi? Yola devam.'
 };

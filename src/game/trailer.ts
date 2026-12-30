@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Obstacle } from '../physics/tireContactTypes';
 import type { RemoteVehicleCollider, VehiclePhysics } from '../physics/vehiclePhysics';
 import type { GameWorld } from '../world/worldTypes';
+import type { WinchAnchor } from '../world/testBenchTerrain';
 import { cargoKind, isHeavy, trailerMesh, type CargoId } from './cargo';
 
 /** Position of the ball on the truck [x, y, z], yaw, pitch, roll, goods */
@@ -10,6 +11,10 @@ export type TrailerNetState = [number, number, number, number, number, number, s
 const LONG = 3.35, BALL = 0.5, HALF = 0.92, TARE = 320;
 /** Height of the middle of goods and trailer over the ground, for tipping */
 const HIGH = 1.05;
+/** Where a friend's rope is tied: behind the axles, over the ground */
+const TAIL = 1.7, HOOK = 0.55;
+/** Heat the brakes of the truck take before they fade (J), and how fast it leaves them (1/s) */
+const HOT = 0.95e6, COOL = 1 / 55;
 /** Hitch as a stiff spring */
 const K = 260000, C = 21000, MOST = 70000;
 const ROLL: Record<string, number> = { asphalt: 0.014, rock: 0.025, packed_dirt: 0.03, gravel: 0.035, forest_soil: 0.05, grass: 0.05, snow: 0.04, sand: 0.06, mud: 0.055, soupy_bog: 0.08 };
@@ -46,6 +51,12 @@ export class Trailer {
   fallen = false;
   /** Hardest knock against something since the last look (m/s) */
   hit = 0;
+  /** Ropes of friends on the tail */
+  ropes: Array<{ from: THREE.Vector3; v: THREE.Vector3; rest: number }> = [];
+  /** Pull of those ropes (N) */
+  held = 0;
+  /** 0 = cold brakes, from 1 on they fade */
+  heat = 0;
   private over = 0;
   private readonly mass: number;
   private readonly visual: TrailerVisual;
@@ -61,6 +72,10 @@ export class Trailer {
     this.visual = new TrailerVisual(scene, goods);
     this.place();
   }
+
+  get root(): THREE.Object3D { return this.visual.root; }
+  /** Where the rope of a friend is tied */
+  tail(out: THREE.Vector3): THREE.Vector3 { return out.set(this.x - Math.sin(this.yaw) * TAIL, this.y + HOOK, this.z - Math.cos(this.yaw) * TAIL); }
 
   /** Straight behind the truck */
   place(): void {
@@ -108,6 +123,21 @@ export class Trailer {
     this.x += this.vx * dt;
     this.z += this.vz * dt;
     this.yaw += this.w * dt;
+
+    // A friend behind holds it back, or pulls the tail out of the ditch
+    this.held = 0;
+    for (const r of this.ropes) {
+      const tx = this.x - s * TAIL, tz = this.z - c * TAIL, dx = r.from.x - tx, dz = r.from.z - tz, dy = r.from.y - this.y - HOOK, d = Math.hypot(dx, dy, dz);
+      if (d <= r.rest || d > 44) continue;
+      const ux = dx / d, uz = dz / d, away = (r.v.x - this.vx + this.w * TAIL * c) * ux + (r.v.z - this.vz - this.w * TAIL * s) * uz, n = Math.max(0, Math.min(30000, (d - r.rest) * 26000 + away * 3600));
+      this.vx += (ux * n / m) * dt;
+      this.vz += (uz * n / m) * dt;
+      this.w += ((-TAIL * (c * ux - s * uz) * n) / I) * dt;
+      this.held += n;
+    }
+    // The truck brakes for both: on a long slope that is more than its brakes can take
+    this.heat = Math.max(0, this.heat + (p.brakeHeatW / HOT - this.heat * COOL) * dt);
+    p.brakeFade = 1 - 0.62 * Math.max(0, Math.min(1, (this.heat - 0.85) / 0.45));
 
     // Folded up behind the truck: the drawbar lies against the bumper
     const fw = this.f.set(0, 0, 1).applyQuaternion(p.quaternion), bend = Math.atan2(Math.sin(this.yaw - Math.atan2(fw.x, fw.z)), Math.cos(this.yaw - Math.atan2(fw.x, fw.z)));
@@ -170,7 +200,7 @@ export class Trailer {
     return [r(b.x), r(b.y), r(b.z), r(this.yaw), r(this.pitch), r(this.roll), this.goods];
   }
 
-  dispose(): void { this.visual.dispose(); }
+  dispose(): void { this.truck.brakeFade = 1; this.visual.dispose(); }
 }
 
 /** The trailer of a friend: seen and bumped into */
@@ -185,7 +215,13 @@ export class RemoteTrailer {
     return Array.isArray(t) && t.length === 7 && t.slice(0, 6).every((v) => Number.isFinite(v)) && isHeavy(cargoKind(t[6])?.id) ? t as TrailerNetState : null;
   }
 
-  constructor(scene: THREE.Scene, id: string, readonly goods: CargoId) {
+  get root(): THREE.Object3D { return this.visual.root; }
+  /** Everybody can hold it back with a rope, only its owner's game moves it */
+  readonly tail: WinchAnchor;
+
+  constructor(scene: THREE.Scene, id: string, readonly goods: CargoId, private readonly world: GameWorld | null = null) {
+    this.tail = { id: `trail@${id}`, position: new THREE.Vector3(0, -100, 0), kind: 'post' };
+    world?.winchAnchors.push(this.tail);
     this.visual = new TrailerVisual(scene, goods);
     this.collider = { id: `trailer:${id}`, position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), velocity: new THREE.Vector3(), halfLength: 1.9, halfWidth: 1 };
   }
@@ -203,7 +239,8 @@ export class RemoteTrailer {
     c.position.set(x, ball.y + 0.3, z);
     c.quaternion.setFromAxisAngle(Y, yaw);
     this.was.copy(ball);
+    this.tail.position.set(x - Math.sin(yaw) * TAIL, ball.y - BALL + LONG * Math.sin(pitch) + HOOK, z - Math.cos(yaw) * TAIL);
   }
 
-  dispose(): void { this.visual.dispose(); }
+  dispose(): void { this.visual.dispose(); const l = this.world?.winchAnchors, i = l?.indexOf(this.tail) ?? -1; if (i >= 0) l!.splice(i, 1); }
 }

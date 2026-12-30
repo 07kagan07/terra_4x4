@@ -129,6 +129,7 @@ export class Jobs {
   /** Nobody in the room is at work */
   get idle(): boolean { return !this.active && !this.work?.jobs.length; }
   private readonly chip = document.createElement('div');
+  private readonly hand = document.createElement('button');
   private readonly parts: HTMLElement[];
   private readonly up = new THREE.Vector3();
 
@@ -137,6 +138,11 @@ export class Jobs {
     this.chip.innerHTML = '<div class="jc-way"><em></em><small></small></div><div class="jc-text"><b></b><span></span></div><i></i>';
     this.parts = ['.jc-way', 'b', 'span', 'i'].map((q) => this.chip.querySelector<HTMLElement>(q)!);
     host.appendChild(this.chip);
+    this.hand.type = 'button';
+    this.hand.className = 'dt-btn hand-over';
+    this.hand.hidden = true;
+    this.hand.addEventListener('click', () => { this.hand.blur(); if (this.heir && !this.handAt) { this.handAt = 0.01; this.d.sound('load'); } });
+    host.appendChild(this.hand);
     this.guide = new JobGuide(host.parentElement!);
     const glow = new THREE.MeshBasicMaterial({ color: 0xffb02e, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, fog: false });
     const beam = new THREE.MeshBasicMaterial({ color: 0xffb02e, transparent: true, opacity: 0.13, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false });
@@ -163,6 +169,8 @@ export class Jobs {
   get target(): Spot | null {
     if (!this.active || !this.world) return null;
     if (this.solo && this.phase === 'help' && this.mine?.carry[0]) return this.d.where(this.mine.carry[0]) ?? this.world.spawns[this.active.to];
+    const late = this.straggler;
+    if (late) return this.d.where(late);
     if (this.phase === 'lost' && this.dropped) return this.dropped.position;
     if (this.phase === 'go' && this.wreck) return this.wreck.physics.position;
     if (this.active.kind === 'rescue' && !this.wreck && this.seen) return { x: this.seen[1], z: this.seen[3] };
@@ -170,6 +178,25 @@ export class Jobs {
   }
   /** Metres around the ring: several trucks do not stand on one spot, least of all on a narrow track */
   private get reach(): number { return REACH + 3 * Math.min(3, (this.mine?.need ?? 1) - 1); }
+  /** Metres still to go along the ways */
+  get wayLeft(): number { const t = this.target, p = this.truck?.position; return t && p ? this.guide.distance(p, t) : 0; }
+  /** Nobody else of the crew has something on board already */
+  get firstCarrier(): boolean { return (this.mine?.carry.length ?? 1) <= 1; }
+  get goesToSnow(): boolean { return this.active !== null && this.snowy(this.active.from, this.active.to); }
+  /** Whom to go back for: the carrier who is furthest behind, once one's own load is delivered */
+  private get straggler(): string | null {
+    const W = this.mine;
+    if (this.phase !== 'help' || this.solo || !W?.done || !W.carry.length || !this.world || !this.active) return null;
+    const g = this.world.spawns[this.active.to], far = (id: string): number => { const o = this.d.where(id); return o ? Math.hypot(o.x - g.x, o.z - g.z) : -1; };
+    const who = W.carry.reduce((a, b) => (far(b) > far(a) ? b : a));
+    return far(who) > 120 ? who : null;
+  }
+  /** A friend of the crew without a load who stands right behind, and could take this one over */
+  private heir: string | null = null;
+  private handAt = 0;
+  private met = 0;
+  /** While something else is shown, nothing of this may stand in the picture */
+  show(on: boolean): void { for (const o of [this.pile, this.dropped]) if (o) o.visible = on; if (this.trailer) this.trailer.root.visible = on; if (this.wreck) this.wreck.root.visible = on; if (!on) this.marker.visible = false; else if (this.active) this.place(); }
   /** What lies in the bed right now */
   get cargoOnBoard(): CargoKind | null { return this.active?.cargo && !this.trailer && (this.phase === 'haul' || this.phase === 'unload') ? this.active.cargo : null; }
 
@@ -558,6 +585,7 @@ export class Jobs {
   private unhitch(): void { this.trailer?.dispose(); this.trailer = null; }
 
   private clear(): void {
+    this.hand.hidden = true;
     this.marker.visible = false;
     for (const m of [this.pile, this.dropped]) if (m) this.scene.remove(m);
     this.pile = this.dropped = null;
@@ -618,6 +646,7 @@ export class Jobs {
     if (!j || !w) return;
     if (this.wreck) this.wreck.need = this.heavy ? Math.min(2, this.mine?.members.length ?? 1) : 1;
     if (this.solo) this.marker.visible = this.phase !== 'help';
+    this.together(dt, p);
     if (this.winchBusy) {
       this.hauled += dt;
       if (this.mine!.members.some((q) => { const o = q === this.team?.id ? null : this.d.where(q); return o && Math.hypot(o.x - p.position.x, o.z - p.position.z) < 90; })) this.escorted += dt;
@@ -690,6 +719,35 @@ export class Jobs {
     line.style.width = `${Math.min(1, bar) * 100}%`;
   }
 
+  /** Whoever is done goes back for the last one; whoever gets stuck hands the load over */
+  private together(dt: number, p: VehiclePhysics): void {
+    const late = this.straggler, o = late ? this.d.where(late) : null, x = p.position.x, z = p.position.z;
+    this.met = late && o && !this.mine!.met?.includes(late) && Math.hypot(o.x - x, o.z - z) < 60 ? this.met + dt : 0;
+    if (this.met > 8 && this.every(1500)) this.d.send({ a: 'meet', to: late });
+    // The marker stands at the goal, not on the friend
+    if (this.phase === 'help' && !this.solo && this.marker.visible !== !late) { if (late) this.marker.visible = false; else this.place(); }
+    const W = this.mine, T = this.team;
+    this.heir = null;
+    if (T?.connected && W && this.phase === 'haul' && !this.trailer && this.active?.kind === 'haul' && p.velocity.lengthSq() < 0.5) {
+      this.up.set(0, 0, 1).applyQuaternion(p.quaternion);
+      const rx = x - this.up.x * 2.6, rz = z - this.up.z * 2.6;
+      this.heir = W.members.find((q) => { const a = q === T.id || W.carry.includes(q) ? null : this.d.where(q); return a && Math.hypot(a.x - rx, a.z - rz) < 8.5; }) ?? null;
+    }
+    if (!this.heir) this.handAt = 0;
+    else if (this.handAt && (this.handAt += dt) > 3) { this.handAt = 0; this.d.send({ a: 'give', to: this.heir, h: this.health }); }
+    const b = this.hand, text = !this.heir ? '' : this.handAt ? 'Yük aktarılıyor, kıpırdamayın…' : `Yükü ${this.d.nameOf(this.heir)} aracına ver`;
+    b.hidden = !this.heir;
+    if (this.heir && b.textContent !== text) b.textContent = text;
+  }
+
+  /** A load has changed trucks */
+  given(from: string, to: string, health: number, p: VehiclePhysics): void {
+    const T = this.team;
+    if (!T) return;
+    if (to === T.id) { this.health = health; this.asked = true; this.d.alert(`📦 ${this.d.nameOf(from)} yükü sana verdi: teslim et`, 'success', 4000); }
+    else if (from === T.id) { this.grace = 0; this.d.sound('drop'); this.d.alert(`📦 Yük artık ${this.d.nameOf(to)} aracında`, 'success', 3500); p.setLoad(0); }
+  }
+
   /** Whom the others wait for */
   private waiting(): string {
     const W = this.mine;
@@ -718,6 +776,8 @@ export class Jobs {
       const who = W?.carry[0], lack = this.lacks(j).join(' ve ').toLocaleLowerCase('tr');
       return [[who ? `${icon} ${this.d.nameOf(who)} yükü taşıyor` : `${icon} ${name}`, who ? 'Yanında git, takılırsa vinçle (V) çek: herkes kazanır' : lack ? `Sende ${lack} yok: yükü arkadaşın alacak, sen yardım et` : 'Yükü arkadaşın alacak, sen yardım et'], who ? 'Yük' : 'Buraya gidiyor'];
     }
+    const late = this.straggler;
+    if (late) return [[`${icon} ${this.d.nameOf(late)} geride kaldı: karşıla`, d < 60 ? (W?.met?.includes(late) ? 'Birlikte dönün: ekip %10 fazla kazanır' : 'Yanında kal, birlikte dönün') : `Teslim edilen ${W?.done}/${W?.need} • Birlikte varırsanız %10 fazla kazanırsınız`], 'Arkadaşın'];
     if (this.phase === 'help') return [[`${icon} Teslim edilen ${W?.done ?? 0}/${W?.need ?? 1}`, this.waiting()], 'Yükler buraya geliyor'];
     if (this.wreck) {
       if (this.wreck.held && this.wreck.ropes) return [[`${icon} Halat ${this.wreck.ropes}/${this.wreck.need}`, 'Bir araç daha bağlansın, sonra birlikte çekin'], 'Batağa gömülü araç'];
@@ -816,17 +876,18 @@ export class Jobs {
   }
 
   /** `q`: share of the full pay, `n`: how many worked on it. Everybody gets the same. */
-  paid(p: VehiclePhysics, id: string, q: number, n: number): void {
+  paid(p: VehiclePhysics, id: string, q: number, n: number, extra = 0, how: string[] = []): void {
     const j = this.active;
     if (j?.id !== id) return;
     // Jobs for a crew are priced for it already
-    const sum = Math.round(j.pay * q * (n > 1 && !j.crew ? 1.25 : 1) * (this.region?.bonus ?? 1));
+    const sum = Math.round(j.pay * q * (n > 1 && !j.crew ? 1.25 : 1) * (this.region?.bonus ?? 1) * (1 + extra));
+    const more = how.map((k) => ({ beat: 'fırtınadan önce', braved: 'fırtınaya rağmen', together: 'kimse geride kalmadı' })[k]).filter(Boolean), plus = more.length ? ` • ${more.join(', ')}: +%${Math.round(extra * 100)}` : '';
     const aimed = this.region?.plan ? this.projectOf(j) : null, why = aimed ? ` • ${aimed.icon} ${aimed.name} ilerledi` : '';
     this.end(p);
     this.finished++;
     this.career.earn(sum, true);
     this.d.sound('paid');
-    this.d.alert(`💰 ${j.kind === 'rescue' ? 'Kurtardın' : 'Teslim edildi'}: +${sum.toLocaleString('tr')} ₺${j.crew > 1 ? ` • ${j.crew} kişilik iş tamam` : n > 1 ? ` • ${n} kişi, birlikte çalışma bonusu` : ''}${why}`, 'success', 5500);
+    this.d.alert(`💰 ${j.kind === 'rescue' ? 'Kurtardın' : 'Teslim edildi'}: +${sum.toLocaleString('tr')} ₺${j.crew > 1 ? ` • ${j.crew} kişilik iş tamam` : n > 1 ? ` • ${n} kişi, birlikte çalışma bonusu` : ''}${plus}${why}`, 'success', plus ? 7000 : 5500);
   }
 }
 export { cargoKind };

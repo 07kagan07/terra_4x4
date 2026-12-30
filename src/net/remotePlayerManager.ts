@@ -13,6 +13,8 @@ import { TrackHistory } from './trackHistory';
 import { WinchAnchor } from '../world/testBenchTerrain';
 import { cargoKind, partSet, TruckExtras, type CargoId } from '../game/cargo';
 import { RemoteTrailer } from '../game/trailer';
+import { Duck } from '../game/duck';
+import type { Actor } from '../game/replay';
 import type { GameWorld } from '../world/worldTypes';
 import { RemoteWreck, type WreckNetState } from './remoteWreck';
 import { SOIL_PATCH_BOUNDS } from '../world/deformableSoil';
@@ -79,6 +81,7 @@ interface RemotePeerEntry {
   collider: RemoteVehicleCollider;
   axles: number;
   extras: TruckExtras;
+  duck?: Duck;
   wreck?: RemoteWreck;
   trailer?: RemoteTrailer;
   heli?: { model: Helicopter; pose: HeliPose; ring: THREE.Vector3; corners: THREE.Vector3[] };
@@ -252,6 +255,7 @@ export class RemotePlayerManager {
         const newSpec = VEHICLE_SPECS[profile.vehicleId];
         existing.visual = createVehicleVisual(newSpec, profile.color, { disableSpotLights: true, isRemote: true });
         this.scene.add(existing.visual.root);
+        existing.duck = undefined;
         existing.extras = new TruckExtras(existing.visual.bodyGroup, profile.vehicleId, existing.visual);
         existing.collider.halfLength = newSpec.length * 0.5;
         existing.collider.halfWidth = newSpec.width * 0.5;
@@ -474,9 +478,43 @@ export class RemotePlayerManager {
     return w !== undefined;
   }
 
+  /** The trailer of a friend: where its rope is tied, and how fast it goes */
+  getTrailer(peerId: string): { tail: THREE.Vector3; v: THREE.Vector3 } | null { const t = this.peers.get(peerId)?.trailer; return t ? { tail: t.tail.position, v: t.collider.velocity } : null; }
+
+  /** Whoever carries the duck of shame */
+  duckOn: string | null = null;
+
+  /** During a replay the trucks that really stand there are out of the picture */
+  show(on: boolean): void {
+    for (const e of this.peers.values()) {
+      e.visual.root.visible = e.nameplate.visible = on && e.hasPose;
+      if (e.trailer) e.trailer.root.visible = on;
+      if (e.wreck) e.wreck.root.visible = on;
+      if (e.heli) e.heli.model.root.visible = on;
+    }
+  }
+
+  /** All trucks as they are drawn right now, for the replay */
+  actors(): Actor[] {
+    const out: Actor[] = [], three = (v: THREE.Vector3): number[] => [v.x, v.y, v.z];
+    for (const { profile: o, pose: p, hasPose, snapshots, wreck } of this.peers.values()) {
+      if (!hasPose) continue;
+      const s = snapshots[snapshots.length - 1].state;
+      out.push({ id: o.id, name: o.name, v: o.vehicleId, color: o.color, p: three(p.position), q: p.quaternion.toArray(), h: [...p.hubLocalY], sp: [...p.spinAngle], mc: [...p.mudCoat], st: p.steerAngle, psi: p.tirePsi, brake: p.braking, rev: p.inReverse, lights: p.lightsOn, axles: p.brokenAxles ?? 0, cargo: s.cg ?? null, parts: Number(s.up) || 0, trailer: s.tl ? [...s.tl] : null });
+      if (wreck) out.push(wreck.actor(o.id));
+    }
+    return out;
+  }
+
   getPeerName(peerId: string): string | null {
     const entry = this.peers.get(peerId);
     return entry ? entry.profile.name : null;
+  }
+
+  /** On its side or roof */
+  isLying(id: string): boolean {
+    const e = this.peers.get(id);
+    return !!e?.hasPose && this._fwd.set(0, 1, 0).applyQuaternion(e.pose.quaternion).y < 0.72;
   }
 
   getPeerPosition(id: string): { x: number; y: number; z: number; headingRad: number } | null {
@@ -524,7 +562,7 @@ export class RemotePlayerManager {
     const t = RemoteTrailer.valid(entry.snapshots[entry.snapshots.length - 1].state.tl);
     if (entry.trailer && entry.trailer.goods !== t?.[6]) { entry.trailer.dispose(); entry.trailer = undefined; }
     if (!t) return;
-    entry.trailer ??= new RemoteTrailer(this.scene, entry.profile.id, t[6] as CargoId);
+    entry.trailer ??= new RemoteTrailer(this.scene, entry.profile.id, t[6] as CargoId, this.world);
     entry.trailer.update(dt, t, entry.rearAnchor.position);
     this.colliders.push(entry.trailer.collider);
   }
@@ -671,6 +709,8 @@ export class RemotePlayerManager {
         }
       }
       entry.extras.set(cargoKind(b.cg)?.id ?? null, partSet(Number(b.up) || 0));
+      if (this.duckOn === entry.profile.id) (entry.duck ??= new Duck(entry.visual.bodyGroup, entry.profile.vehicleId)).update(dt, 0);
+      else if (entry.duck) { entry.duck.dispose(); entry.duck = undefined; }
       const axles = Number.isInteger(b.ax) ? b.ax! & 15 : 0;
       if (axles !== entry.axles) {
         const added = axles & ~entry.axles, whole = axles === 0;

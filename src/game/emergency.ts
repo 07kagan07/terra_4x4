@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { onSos, OPEN, type SosRoom, type SosState, type SosTree } from '../../server/sos.mjs';
+import { onSos, OPEN, type SosRoom, type SosState, type SosTree, type SosTwist } from '../../server/sos.mjs';
 import type { VehiclePhysics } from '../physics/vehiclePhysics';
 import type { Shot } from '../ui/sosFilm';
 import type { TrailCourse } from '../world/trailCourse';
@@ -25,6 +25,7 @@ export interface SosDeps {
   leads: () => boolean;
   send: (msg: Record<string, unknown>) => void;
   nameOf: (id: string) => string;
+  where: (id: string) => Spot | null;
   /** Trucks of the others */
   others: () => ReadonlyArray<{ position: { x: number; z: number }; quaternion: THREE.Quaternion }>;
   /** A line on the card; `now` = only if nobody is speaking */
@@ -39,6 +40,8 @@ export interface SosDeps {
 }
 /** Seconds of free driving until the first call, and until the next one */
 const FIRST = 240, AGAIN = 900;
+/** After so long somebody has seen the patient who walks (s) */
+const HINT = 180;
 const CAMP = 'kamp', CAMP_R = 48;
 /** What a patient feels: push in m/s² that does no harm yet, what the rest takes away, and a real knock */
 const SOFT = 4.7, HURT = 0.0085, KNOCK = 0.02;
@@ -131,12 +134,20 @@ export class Emergency {
   private sentAt = 0;
   private unsent = 0;
   private pulled = 0;
-  private told = { snow: false, film: false, free: false, late: false, near: false, calm: 0, ouch: 0, n: 0, all: false };
+  private told = { snow: false, film: false, free: false, late: false, near: false, calm: 0, ouch: 0, n: 0, all: false, seen: false };
   private hintAt = 0;
   /** The patients who still wait, each with a neighbour */
   private people: Array<{ bed: THREE.Mesh; by: Person; head: THREE.Vector3; eye: THREE.Vector3 }> = [];
   /** Doctor and crew of the film */
   private council: Council | null = null;
+  /** The patient who set out on foot, at the roadside */
+  private walker: { by: Person; eye: THREE.Vector3; since: number } | null = null;
+  /** A tree lies between this truck with its patient and the hospital */
+  private blocked = false;
+  private lookAt = 0;
+  /** How long the patient who got worse has had company, and since when */
+  private rest = 0;
+  private worseAt = 0;
   private nextAt = 0;
   /** The rules for one player alone */
   private readonly solo: SosRoom = { hostId: 'ben', peers: new Map([['ben', { id: 'ben', driving: true }]]), sos: null };
@@ -175,16 +186,30 @@ export class Emergency {
   get target(): Spot | null {
     const S = this.state, m = this.mine, w = this.world;
     if (!S || !m || !w) return null;
-    if (S.phase === 'call' || m.got) return w.spawns[CAMP];
+    const T = S.tw;
+    if (T?.k === 'worse' && !T.ok && T.id !== m.id && this.helps(T.id!)) return this.d.where(T.id!);
+    if (m.gave && !this.cleared) return this.trees.find((q) => Math.abs(S.ang[q.i]) < OPEN)?.at ?? w.spawns[CAMP];
+    if (S.phase === 'call' || (m.got && !this.blocked)) return w.spawns[CAMP];
+    if (!m.got && this.cleared && this.walker && this.age - this.walker.since > HINT) return this.walker.by.root.position;
     const t = this.trees.find((q) => Math.abs(S.ang[q.i]) < OPEN);
     return t ? t.at : w.spawns[S.to];
   }
+
+  /** The nearest of the crew looks after the friend whose patient got worse */
+  private helps(id: string): boolean {
+    const o = this.d.where(id), p = this.jobs.truck?.position;
+    if (!o || !p) return false;
+    const mine = Math.hypot(o.x - p.x, o.z - p.z);
+    return mine < 2500 && this.state!.crew.every((q) => { const a = q.id === id || q.id === this.mine?.id || q.away ? null : this.d.where(q.id); return !a || Math.hypot(a.x - o.x, a.z - o.z) >= mine; });
+  }
+  /** Patients still in the village */
+  private get lying(): number { const S = this.state!; return S.crew.filter((q) => !q.got).length - (S.tw?.k === 'walk' && !S.tw.ok ? 1 : 0); }
 
   /** For the large map */
   stops(): Array<{ x: number; z: number; text: string; now: boolean }> {
     const S = this.state, t = this.target, w = this.world;
     if (!S || !t || !w) return [];
-    const m = this.mine!, out = [{ x: t.x, z: t.z, text: S.phase === 'call' ? 'Kampa gel' : m.got ? 'Hastane: Dörtyol' : this.cleared ? 'Hastalar burada' : 'Devrilen ağaç', now: true }];
+    const m = this.mine!, out = [{ x: t.x, z: t.z, text: S.phase === 'call' ? 'Kampa gel' : S.tw?.k === 'worse' && !S.tw.ok && t !== w.spawns[CAMP] && m.id !== S.tw.id ? 'Hasta kötüleşti: yanına git' : this.walker && t === (this.walker.by.root.position as Spot) ? 'Yürüyen hasta' : m.got && !this.blocked ? 'Hastane: Dörtyol' : this.cleared ? 'Hastalar burada' : 'Devrilen ağaç', now: true }];
     if (S.phase === 'road' && !m.got && !this.cleared) out.push({ x: w.spawns[S.to].x, z: w.spawns[S.to].z, text: `Sonra buraya: ${VILLAGES[S.to].name}`, now: false });
     return out;
   }
@@ -214,8 +239,20 @@ export class Emergency {
     const crowd = this.d.me() === null ? 1 : this.d.others().length + 1, trees = this.spots(w.spawns[CAMP], w.spawns[to], crowd > 2 ? [0.36, 0.68] : [0.5]);
     if (!trees.length) return false;
     this.last = to;
-    this.send({ a: 'call', to, trees });
+    this.send({ a: 'call', to, trees, twist: this.plot(w.spawns[CAMP], w.spawns[to], trees) });
     return true;
+  }
+
+  /** What nobody knows yet: a second tree on the way home, a patient who gets worse, one who walks; now and then nothing */
+  private plot(camp: Spot, village: Spot, trees: SosTree[]): Record<string, unknown> | undefined {
+    const r = Math.random(), far = (t: SosTree, m: number): boolean => trees.every((o) => Math.hypot(o[0] - t[0], o[1] - t[1]) > m);
+    if (r > 0.86) return undefined;
+    if (r < 0.3) { const t = this.spots(village, camp, [0.45, 0.3, 0.62]).find((o) => far(o, 220)); if (t) return { k: 'tree', t }; }
+    else if (r < 0.6) {
+      const t = this.spots(camp, village, [0.84, 0.72, 0.6]).find((o) => far(o, 120));
+      if (t) { const out = t[4] * (t[3] + 1.5), v = (n: number): number => Math.round(n * 100) / 100; return { k: 'walk', x: v(t[0] + Math.cos(t[2]) * out), z: v(t[1] - Math.sin(t[2]) * out) }; }
+    }
+    return { k: 'worse' };
   }
 
   /** Level, straight pieces of the way there, clear of everything that was built */
@@ -263,21 +300,83 @@ export class Emergency {
       this.wait = AGAIN;
       this.free = 0;
       this.ride = null;
-      this.told = { snow: false, film: joined && s.phase === 'road', free: false, late: false, near: false, calm: 0, ouch: 0, n: 0, all: false };
+      this.told = { snow: false, film: joined && s.phase === 'road', free: false, late: false, near: false, calm: 0, ouch: 0, n: 0, all: false, seen: false };
       this.trees = s.trees.map((t, i) => new FallenTree(this.scene, w, t, i));
       this.solid.push(...this.trees.flatMap((t) => t.solid));
       if (this.d.leads() && s.phase === 'call') this.d.weather('gather');
       if (!joined || s.phase === 'call') this.d.say(NERMIN, LINES.alarm(s.to, s.n), `sos-alarm-${s.to}-${s.n}`, false);
       if (this.mine) this.d.alert(`🚨 Acil çağrı: ${VILLAGES[s.to].at} ${s.n} hasta var. Kampa (Dörtyol) gelin`, 'danger', 7000);
     }
+    for (let i = this.trees.length; i < s.trees.length; i++) { const t = new FallenTree(this.scene, w, s.trees[i], i); this.trees.push(t); this.solid.push(...t.solid); }
+    this.twist(s, old?.id === s.id ? old.tw ?? null : null, joined);
     s.ang.forEach((a, i) => { if (this.trees[i] && Math.abs(a - this.trees[i].angle) > 0.02) this.trees[i].angle = a; });
     if (s.phase === 'road' && !this.told.snow) { this.told.snow = true; if (this.d.leads()) this.d.weather('snow'); }
     if (s.phase === 'road' && !this.told.film && this.mine) this.tell();
-    if (this.cleared && !this.told.free && s.phase === 'road') { this.told.free = true; if (this.mine && !this.mine.got) this.d.say(NERMIN, LINES.free, 'sos-free', false); }
+    if (this.cleared && !this.told.free && s.phase === 'road') { this.told.free = true; if (this.mine && !this.mine.got && s.tw?.k !== 'walk') this.d.say(NERMIN, LINES.free, 'sos-free', false); }
     if (this.mine?.got && !this.ride) this.start();
     if (s.crew.length > 1 && !this.told.all && s.crew.every((m) => m.got)) { this.told.all = true; this.d.say(DOCTOR, LINES.loaded, 'sos-loaded', false); }
     this.crowd();
     this.d.changed();
+  }
+
+  /** The turn of events is told the moment it happens */
+  private twist(s: SosState, was: SosTwist | null, joined: boolean): void {
+    const T = s.tw, w = this.world!;
+    if (!T) return;
+    if (T.k === 'walk' && !T.ok && !this.walker) {
+      const by = new Person({ ...anyLook((s.id % 997) + 41), coat: 0xc2412d }, (s.id % 53) + 5);
+      by.root.position.set(T.x!, w.sampleGround(T.x!, T.z!).height - 0.012, T.z!);
+      by.mood = 'idle';
+      this.scene.add(by.root);
+      this.walker = { by, eye: new THREE.Vector3(T.x!, 0, T.z!), since: this.age };
+    } else if (T.k === 'walk' && T.ok && this.walker) { this.walker.by.dispose(); this.walker = null; }
+    if (was || joined || !this.mine) return;
+    if (T.k === 'tree') this.d.say(NERMIN, LINES.tree, 'sos-tree', false);
+    else if (T.k === 'walk') this.d.say(NERMIN, LINES.walk, 'sos-walk', false);
+    else { this.worseAt = this.age; this.rest = 0; this.d.say(DOCTOR, LINES.worse, 'sos-worse', false); }
+  }
+
+  /** The patient on foot waves and looks at whoever comes; how far away this truck is */
+  private stroll(dt: number, p: THREE.Vector3): number {
+    const W = this.walker;
+    if (!W) return Infinity;
+    const b = W.by.root.position, d = Math.hypot(b.x - p.x, b.z - p.z);
+    if (d < 160) {
+      W.eye.set(p.x, p.y + 0.6, p.z);
+      W.by.lookAt = W.eye;
+      const to = Math.atan2(p.x - b.x, p.z - b.z), e = Math.atan2(Math.sin(to - W.by.root.rotation.y), Math.cos(to - W.by.root.rotation.y));
+      W.by.root.rotation.y += e * Math.min(1, dt * 1.5);
+      W.by.mood = d < 45 ? 'talk' : 'idle';
+      W.by.update(dt);
+    }
+    if (this.age - W.since > HINT && this.mine && !this.mine.got && !this.told.seen) { this.told.seen = true; this.d.say(NERMIN, LINES.walkAt, 'sos-walkat', false); }
+    return d;
+  }
+
+  /** Whether the way home is free, looked at once a second */
+  private watchWay(p: Spot): void {
+    if (this.age < this.lookAt) return;
+    this.lookAt = this.age + 1;
+    const S = this.state!, t = this.trees.find((q) => Math.abs(S.ang[q.i]) < OPEN);
+    this.blocked = false;
+    if (!t || !this.mine?.got || this.mine.gave) return;
+    const P = this.jobs.guide.path(p, this.world!.spawns[CAMP]);
+    for (let i = 2; i < P.length && !this.blocked; i += 2) {
+      const ax = P[i - 2], az = P[i - 1], dx = P[i] - ax, dz = P[i + 1] - az, k = Math.max(0, Math.min(1, ((t.at.x - ax) * dx + (t.at.z - az) * dz) / (dx * dx + dz * dz || 1)));
+      this.blocked = Math.hypot(ax + dx * k - t.at.x, az + dz * k - t.at.z) < 9;
+    }
+  }
+
+  /** Stands beside a friend until the patient has calmed down; alone it takes longer. 0..1 */
+  private soothe(dt: number, still: boolean, p: Spot): number {
+    const S = this.state!, m = this.mine!, T = S.tw;
+    if (T?.k !== 'worse' || T.ok || T.id !== m.id || m.gave) return 0;
+    if (this.ride) this.ride.well = Math.max(0.15, this.ride.well - 0.0028 * dt);
+    const near = S.crew.some((q) => { const o = q.id === m.id ? null : this.d.where(q.id); return o !== null && Math.hypot(o.x - p.x, o.z - p.z) < 14; }), alone = S.crew.length < 2 || this.age - this.worseAt > 75;
+    this.rest = still && (near || alone) ? this.rest + dt : Math.max(0, this.rest - 2 * dt);
+    const k = this.rest / (near ? 8 : S.crew.length < 2 ? 9 : 16);
+    if (k >= 1 && this.every(1500)) { this.send({ a: 'soothe' }); this.d.say(this.asPatient(), this.patient.calm, `sos-${this.patient.key}-calm`, true, true); }
+    return k;
   }
 
   turned(i: number, a: number): void {
@@ -316,7 +415,7 @@ export class Emergency {
   }
 
   private crowd(): void {
-    const S = this.state!, left = S.crew.filter((m) => !m.got).length;
+    const S = this.state!, left = Math.max(0, this.lying);
     while (this.people.length > left) this.home(this.people.pop()!);
     while (this.people.length < left) {
       const k = this.people.length, p = this.place(k), w = this.world!, bed = new THREE.Mesh(stretcher(k + S.id), PEOPLE_MATERIAL), h = w.spawns[S.to].headingRad + Math.PI / 2, side = k % 2 ? 1 : -1, by = new Person(anyLook((S.id % 997) + 300 + k * 7), (S.id % 71) + k * 3 + 1);
@@ -371,6 +470,10 @@ export class Emergency {
     this.solid.length = 0;
     for (const m of this.people) this.home(m);
     this.people = [];
+    this.walker?.by.dispose();
+    this.walker = null;
+    this.blocked = false;
+    this.rest = 0;
     this.part();
     this.state = null;
     this.ride = null;
@@ -401,6 +504,8 @@ export class Emergency {
     if (S.phase === 'call' && !this.told.film) { if (this.age > this.nextAt) { this.nextAt = this.age + 0.4; if (Math.hypot(w.spawns[CAMP].x - p.position.x, w.spawns[CAMP].z - p.position.z) < 400) this.gather().prepare(S.n); } }
     else if (this.council) this.part();
     this.live(dt, p.position);
+    this.watchWay(p.position);
+    const walk = this.stroll(dt, p.position);
     const pos = p.position, t = this.target!, dist = Math.hypot(t.x - pos.x, t.z - pos.z), still = p.velocity.lengthSq() < 0.25;
     let bar = 0;
     // The call is heard to its end before the camp counts
@@ -409,12 +514,13 @@ export class Emergency {
     if (tree) this.pull(tree, dt, p);
     // The last bit is sent even when the rope is off already
     if (this.unsent !== 0 && this.every(180)) { const d = Math.max(-0.2, Math.min(0.2, this.unsent)); this.unsent = 0; this.send({ a: 'pull', i: this.pulled, d }); }
-    const stop = S.phase === 'road' && this.cleared && !m.gave, reach = 9 + 3 * Math.min(3, S.n - 1);
+    const calm = this.soothe(dt, still, pos), found = !m.got && this.cleared && walk < 9, ill = S.tw?.k === 'worse' && !S.tw.ok;
+    const stop = S.phase === 'road' && !m.gave && (found || (!ill || (S.tw!.id === m.id && dist < 60)) && (m.got ? !this.blocked : this.cleared && this.lying > 0)), reach = 9 + 3 * Math.min(3, S.n - 1);
     if (stop) {
-      this.timer = dist < reach && still ? this.timer + dt : Math.max(0, this.timer - 2 * dt);
+      this.timer = (dist < reach || found) && still ? this.timer + dt : Math.max(0, this.timer - 2 * dt);
       bar = this.timer / 3.5;
       if (bar >= 1 && this.every(1500)) {
-        if (!m.got) this.send({ a: 'got' });
+        if (!m.got) this.send(found ? { a: 'got', walk: true } : { a: 'got' });
         else {
           const P = this.patient;
           this.d.say(this.asPatient(), P.bye, `sos-${P.key}-bye`, true);
@@ -426,20 +532,21 @@ export class Emergency {
       }
     }
     if (m.got && !m.gave && this.ride) this.feel(dt, p, impact, dist);
-    this.marker.visible = stop;
+    this.marker.visible = stop && !found;
     if (stop) this.marker.position.set(t.x, w.sampleGround(t.x, t.z).height + 0.12, t.z);
     if ((this.uiAt += dt) < 0.12 || !this.state) return;
     this.uiAt = 0;
-    const [title, note, sign] = this.explain(dist, reach, still), G = this.jobs.guide;
-    if (m.gave) G.hide(); else G.update(pos, heading, t, sign);
+    bar = Math.max(bar, calm);
+    const [title, note, sign] = this.explain(dist, reach, still, found), G = this.jobs.guide;
+    if (m.gave && this.cleared && !ill) G.hide(); else G.update(pos, heading, t, sign);
     this.chip.classList.remove('hidden');
-    const [arrow, b, span, line] = this.parts, ring = m.gave || (stop && dist < reach) || (S.phase === 'call' && m.here);
+    const [arrow, b, span, line] = this.parts, ring = (m.gave && this.cleared && !ill) || found || (stop && dist < reach) || (S.phase === 'call' && m.here);
     arrow.firstElementChild!.textContent = ring ? '◎' : '↑';
     (arrow.firstElementChild as HTMLElement).style.transform = ring ? '' : `rotate(${(-G.turn).toFixed(2)}rad)`;
     arrow.lastElementChild!.textContent = ring ? '' : farText(G.left);
     b.textContent = title;
     span.textContent = note;
-    line.style.width = `${Math.min(1, m.got && !m.gave && bar < 0.05 ? this.ride?.well ?? 1 : bar) * 100}%`;
+    line.style.width = `${Math.min(1, m.got && !m.gave && bar < 0.05 && !ill ? this.ride?.well ?? 1 : bar) * 100}%`;
   }
 
   /** The rope turns the tree here at once; the room adds up what everybody has pulled */
@@ -471,12 +578,22 @@ export class Emergency {
 
   private every(ms: number): boolean { const n = performance.now(); if (n - this.sentAt < ms) return false; this.sentAt = n; return true; }
 
-  private explain(d: number, reach: number, still: boolean): [string, string, string] {
-    const S = this.state!, m = this.mine!, there = S.crew.filter((q) => q.here).length, names = (l: SosState['crew']): string => l.map((q) => this.d.nameOf(q.id)).join(', ');
+  private explain(d: number, reach: number, still: boolean, found: boolean): [string, string, string] {
+    const S = this.state!, m = this.mine!, T = S.tw, fallen = (): string => { const a = Math.min(1, Math.max(...this.trees.filter((q) => Math.abs(S.ang[q.i]) < OPEN).map((q) => Math.abs(S.ang[q.i])), 0) / OPEN); return a > 0.02 ? `%${Math.round(a * 100)} çekildi` : 'yolu aç'; }, there = S.crew.filter((q) => q.here).length, names = (l: SosState['crew']): string => l.map((q) => this.d.nameOf(q.id)).join(', ');
     if (S.phase === 'call') {
       if (!m.here) return ['🚨 Acil çağrı: kampa gel', S.n > 1 ? `Dörtyol'da buluşuyoruz (${there}/${S.n} geldi)` : 'Dörtyol\'da bekliyorlar', 'Kamp'];
       return [`🚨 Ekip toplanıyor ${there}/${S.n}`, `Beklenen: ${names(S.crew.filter((q) => !q.here && !q.away)) || 'kimse'}`, 'Kamp'];
     }
+    if (T?.k === 'worse' && !T.ok) {
+      if (T.id === m.id) {
+        const near = S.crew.some((q) => { const o = q.id === m.id ? null : this.d.where(q.id), p = this.jobs.truck!.position; return o !== null && Math.hypot(o.x - p.x, o.z - p.z) < 14; });
+        return [`🤒 ${this.patient.name} kötüleşti: dur`, !still ? 'Kenara çek ve dur' : S.crew.length < 2 || near ? 'Sakinleşiyor, bekle…' : 'Arkadaşın yanına gelsin, birlikte sakinleştirin', 'Hastane'];
+      }
+      if (this.helps(T.id!)) return [`🤒 ${this.d.nameOf(T.id!)}: hastası kötüleşti`, d < 14 ? 'Yanında dur, birlikte sakinleştirin' : 'Yanına git ve dur', 'Kötüleşen hasta'];
+    }
+    if (found) return [`🚶 ${this.patient.name} burada!`, still ? 'Araca biniyor, bekle…' : 'Şimdi dur', 'Yürüyen hasta'];
+    if (m.got && !m.gave && this.blocked) return [`🌲 Dönüş yolunda ağaç: ${fallen()}`, d < 40 ? '15 metre geride dur, vinci ağaca bağla (V), birlikte çekin' : 'Hastayı sarsma, ağaca kadar yavaş git', 'Devrilen ağaç'];
+    if (m.gave && !this.cleared) return [`🌲 Arkadaşlarının yolunda ağaç: ${fallen()}`, 'İstersen dön, vinçle yardım et', 'Devrilen ağaç'];
     if (m.got && !m.gave) {
       const R = this.ride!, left = Math.round(R.par - R.time), hurt = R.shaken > 0.45;
       if (d < reach) return [`🩺 ${this.patient.name} hastanede`, still ? 'Hasta indiriliyor, bekle…' : 'Yavaşça dur', 'Hastane'];
@@ -487,6 +604,7 @@ export class Emergency {
       const i = this.trees.findIndex((q) => Math.abs(S.ang[q.i]) < OPEN), a = Math.min(1, Math.abs(S.ang[i] ?? 0) / OPEN), k = S.trees.length > 1 ? ` ${i + 1}/${S.trees.length}` : '';
       return [`🌲 Devrilen ağaç${k}: ${a > 0.02 ? `%${Math.round(a * 100)} çekildi` : 'yolu aç'}`, d < 40 ? `15 metre geride dur, vinci ağaca bağla (V)${S.n > 1 ? ', birlikte çekin' : ' ve çek'}` : `${VILLAGES[S.to].name} yolunda. Haritada sarı yolu izle`, 'Devrilen ağaç'];
     }
+    if (this.walker && this.lying <= 0) return ['🚶 Köyde hasta kalmadı', this.age - this.walker.since > HINT ? 'Yürüyen hasta haritada işaretli: yanında dur' : 'Biri yürüyerek yola çıkmış: yol kenarına bak', 'Yürüyen hasta'];
     return [`🏘️ ${VILLAGES[S.to].name}: hastanı al`, d < reach ? (still ? 'Hasta araca alınıyor, bekle…' : 'Şimdi dur') : 'Haritada sarı yolu izle, köyde dur', 'Hastalar'];
   }
 }

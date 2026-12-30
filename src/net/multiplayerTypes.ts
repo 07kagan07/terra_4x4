@@ -87,6 +87,8 @@ export interface RoomJob {
   members: string[];
   /** Members who have brought theirs */
   gave: string[];
+  /** Carriers whom somebody went back for */
+  met?: string[];
   /** Places left */
   open: number;
   /** The repair its goods are for */

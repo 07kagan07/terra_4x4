@@ -2427,3 +2427,30 @@ body.in-shop :is(#hud, #touch-controls, .radio-set, .cinematic-vignette) { visib
   .shop-info { min-height: 152px; align-content: end; }
 }
 @media (max-height: 700px) and (orientation: landscape), (orientation: portrait) { .shop-list b { white-space: normal; line-height: 1.1; } }
+
+/* What friends make of an evening: replay, storm, dares, handing a load over */
+.replay-chip { cursor: pointer; pointer-events: auto; font: 600 13px/1.3 var(--font); color: #fff; max-width: min(430px, 92vw); text-align: left; }
+.replay-chip span { opacity: 0.85; }
+.replay-chip b { margin-left: 8px; color: #ffb02e; white-space: nowrap; }
+.replay-chip kbd, .fun-card kbd { margin-left: 7px; padding: 1px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.16); font: 700 11px/1.4 var(--font); }
+@media (pointer: coarse) { .replay-chip kbd, .fun-card kbd { display: none; } }
+.fun-card { display: grid; gap: 3px; width: max-content; max-width: min(430px, 92vw); padding: 8px 13px 9px; border: 1px solid rgba(255, 176, 46, 0.55); border-radius: 12px; background: rgba(15, 23, 42, 0.88); color: #fff; font: 500 13px/1.4 var(--font); pointer-events: auto; }
+.fun-card.hidden, .hand-over[hidden] { display: none; }
+.fun-card b { font-size: 14px; }
+.fun-card span { color: #ffe3b0; font-variant-numeric: tabular-nums; }
+.fun-card div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+.fun-card .dt-btn, .hand-over { min-height: 32px; padding: 0 12px; pointer-events: auto; }
+.hand-over { width: max-content; border-color: rgba(255, 176, 46, 0.6); }
+.storm-chip { border-color: rgba(125, 180, 255, 0.55); }
+.replay .rp-mark { position: absolute; left: 18px; top: calc(5.5vh - 11px); z-index: 1; padding: 2px 9px; border-radius: 5px; background: #d8322a; color: #fff; font: 700 13px/1.5 var(--font); letter-spacing: 0.06em; }
+.replay.dark .rp-mark { opacity: 0; }
+.rp-go { position: absolute; right: 16px; bottom: calc(5.5vh - 17px); z-index: 1; display: flex; gap: 8px; }
+.sos-film .rp-go button { position: static; }
+.rp-go [hidden] { display: none; }
+/* A phone on its side has little height: the question goes first, and the menu lies in two columns */
+@media (max-height: 520px) {
+  #status-stack:has(.fun-card:not(.hidden)) :is(.replay-chip, .storm-chip) { display: none; }
+  .fun-card { padding: 6px 12px; }
+  .more-menu:not(.hidden) { display: grid; grid-template-columns: 1fr 1fr; min-width: min(400px, 90vw); }
+  .more-menu .menu-go { grid-column: 1 / -1; }
+}

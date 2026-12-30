@@ -100,6 +100,9 @@ export class Weather {
   low = false;
   /** The picture shows the inside of the workshop: light as on a mild noon, nothing falls */
   indoor = false;
+  /** A storm rages right here: one hardly sees the next bend */
+  murk = false;
+  private thick = 0;
   /** Snow is on its way: the winter programs of the ground are made ready quietly */
   expected = false;
   /** Depth of snow that an event asks for; `hidden` = the picture is black or cut, so it may change at once */
@@ -286,7 +289,7 @@ export class Weather {
     S.uWarm.value.set(k.warm[0], k.warm[1], k.warm[2]);
     S.uGlow.value.set(k.warm[0], k.warm[1] * 1.033, k.warm[2] * 1.081).multiplyScalar((1 - g) * (e > -4 ? 1 : 0));
     S.uSkyP.value.set(k.haze * (1 - g * 0.85), k.disc * (1 - g), k.stars * (1 - g * 0.9), smooth(-3, -8, e) * (1 - g * 0.92));
-    S.uCloudP.value.set(look.cover, look.opacity, look.haze);
+    S.uCloudP.value.set(look.cover, look.opacity, Math.max(look.haze, 0.95 * this.thick));
     S.uSun.value.copy(this.sunPos);
     S.uMoon.value.copy(this.moonPos);
     // Clouds take the light of the sky around them; at low sun their lit side burns orange.
@@ -300,7 +303,8 @@ export class Weather {
     fog.color.setRGB(hor.x, hor.y, hor.z, THREE.SRGBColorSpace);
     // The game sets the clear-day density of each map; the weather only adds to it.
     if (fog.density !== this.setFog) this.baseFog = fog.density;
-    fog.density = this.setFog = this.baseFog + look.fog;
+    this.thick += ((this.murk && !this.indoor ? 1 : 0) - this.thick) * (1 - Math.exp(-dt / 6));
+    fog.density = this.setFog = this.baseFog + look.fog + 0.012 * this.thick;
 
     // Thin air by day; early and late the light has to come a longer way through it.
     const hz = HAZE.uHaze.value, hc = HAZE.uHazeC.value, hs = HAZE.uHazeS.value, hd = HAZE.uHazeD.value, lowSun = smooth(26, 4, e) * smooth(-7, 0, e);
@@ -335,7 +339,7 @@ export class Weather {
       WATER_LIGHT.uSkyZ.value[c] = z[c];
       WATER_LIGHT.uSunC.value[c] = k.sun[c] / KEYS[5].sun[c] * (L.sun.intensity / 3.7);
     }
-    WATER_LIGHT.uFogA.value[0] = look.fog;
+    WATER_LIGHT.uFogA.value[0] = look.fog + 0.012 * this.thick;
     WATER_LIGHT.uFogA.value[1] = clamp01(look.haze * 1.4);
 
     this.precipitation.update(this.clock, dt, this.indoor ? 0 : rain, this.indoor ? 0 : snowfall, u, L.scene);

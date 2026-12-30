@@ -56,7 +56,11 @@ export interface MultiplayerClientEvents {
   onSessionEnd: (rows: StatRow[]) => void;
   /** `joined`: told on arrival */
   onWork: (work: RoomWork, joined: boolean) => void;
-  onWorkPaid: (id: string, quality: number, players: number) => void;
+  onWorkPaid: (id: string, quality: number, players: number, extra: number, why: string[]) => void;
+  /** A load went from one truck to another; `health` = how whole it still is */
+  onWorkGive: (from: string, to: string, health: number) => void;
+  /** Storm, duck, dares and moments worth seeing again */
+  onFun: (msg: Record<string, unknown>, joined: boolean) => void;
   /** Emergency call: where it stands, a tree that moves, the end */
   onSos: (msg: Record<string, unknown>, joined: boolean) => void;
   /** The founder has started the room, or a player is ready */
@@ -285,6 +289,7 @@ export class MultiplayerClient {
 
   sendSos(msg: Record<string, unknown>): void { this.sendRaw({ t: 'sos', ...msg }); }
   sendWork(msg: Record<string, unknown>): void { this.sendRaw({ t: 'work', ...msg }); }
+  sendFun(msg: Record<string, unknown>): void { this.sendRaw({ t: 'fun', ...msg }); }
 
   sendStats(n: number[]): void { if (this.isConnected()) this.sendRaw({ t: 'stats', n }); }
 
@@ -527,6 +532,8 @@ export class MultiplayerClient {
         this.events.onStatsJoin(room, Array.isArray(msg.stats) ? (msg.stats as StatRow[]) : [], Number(msg.statId) || 0);
         if (msg.work) this.events.onWork(msg.work as RoomWork, true);
         this.events.onSos({ t: 'sos', s: msg.sos ?? null }, true);
+        const fun = (msg.fun ?? {}) as Record<string, unknown>;
+        for (const [t, k] of [['storm', 's'], ['duck', 'd'], ['dare', 'd']]) this.events.onFun({ t, [k]: fun[t] ?? null }, true);
         this.sendRaw({ t: 'ping', ct: performance.now() });
         break;
       }
@@ -549,7 +556,18 @@ export class MultiplayerClient {
         break;
       }
       case 'work_paid': {
-        this.events.onWorkPaid(String(msg.id), Number(msg.q) || 0, Number(msg.n) || 1);
+        this.events.onWorkPaid(String(msg.id), Number(msg.q) || 0, Number(msg.n) || 1, Math.min(0.5, Number(msg.b) || 0), Array.isArray(msg.why) ? msg.why.map(String) : []);
+        break;
+      }
+      case 'work_give': {
+        this.events.onWorkGive(String(msg.from), String(msg.to), Number(msg.h) || 0.8);
+        break;
+      }
+      case 'storm':
+      case 'duck':
+      case 'dare':
+      case 'moment': {
+        this.events.onFun(msg, false);
         break;
       }
       case 'started': {

@@ -252,6 +252,10 @@ export class VehiclePhysics {
   };
   incomingWinchTensionN = 0;
   incomingWinchCount = 0;
+  /** What is left of the brakes: a heavy trailer downhill makes them hot (1 = all of it) */
+  brakeFade = 1;
+  /** What the pedal brakes turn into heat right now (W) */
+  brakeHeatW = 0;
 
   // Wheels: 0 FL, 1 FR, 2 RL, 3 RR
   readonly wheels: WheelState[] = [];
@@ -968,6 +972,7 @@ export class VehiclePhysics {
     // 2. Tyre and soil forces at the present wheel speeds
     let sumEffR = 0;
     let absAny = false;
+    this.brakeHeatW = 0;
     let steerPull = 0;
     let steerDrag = 0;
     for (let i = 0; i < 4; i++) {
@@ -1055,7 +1060,8 @@ export class VehiclePhysics {
       this.updateAbs(dt, w, effectiveBrake, absSpeed);
       if (w.absActive) absAny = true;
       const bias = w.isFront ? spec.brakeBiasFront : 1 - spec.brakeBiasFront;
-      let brakeT = spec.maxBrakeTorqueNm * bias * Math.max(effectiveBrake * w.brakePressure, this.autoHold * 0.8);
+      let brakeT = spec.maxBrakeTorqueNm * bias * Math.max(effectiveBrake * w.brakePressure * this.brakeFade, this.autoHold * 0.8);
+      this.brakeHeatW += w.absActive ? 0 : Math.min(brakeT, w.normalForce * 0.9 * effRadius) * Math.abs(w.omega);
       if (input.handbrake && !w.isFront) brakeT += spec.maxBrakeTorqueNm * 0.6;
 
       om[i] = w.omega;

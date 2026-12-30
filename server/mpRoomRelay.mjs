@@ -3,6 +3,7 @@ import { HTTPS_OFFSET } from './httpsTwin.mjs';
 import { codeFits, isLocked } from './mapLock.mjs';
 import { lanAddresses } from './selfSignedCert.mjs';
 import { onSos, sosJoined, sosLeft, sosView } from './sos.mjs';
+import { calm, funJoined, funLeft, funStats, funView, newFun, onFun } from './fun.mjs';
 import { newWork, onWork, workBack, workJoined, workLeft, workView } from './work.mjs';
 
 const MAX_ROOM_PLAYERS = 8;
@@ -274,6 +275,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
     }
     workLeft(room, client, (m) => broadcastRoom(room, m));
     sosLeft(room, client, (m) => broadcastRoom(room, m));
+    funLeft(room, client, (m) => broadcastRoom(room, m));
     if (room.hostId === client.id) {
       // The one who has been here longest takes over
       setHost(room, room.peers.values().next().value);
@@ -432,7 +434,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           const founder = room && key !== null && key === room.founderKey;
           const fresh = !room;
           if (!room) {
-            room = { code: targetCode, started: false, work: newWork(), stats: new Map(), statSeq: 0, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null, laps: new Map(), listed: targetCode === 'GENEL' || msg.listed === true };
+            room = { code: targetCode, started: false, work: newWork(), fun: newFun(), stats: new Map(), statSeq: 0, peers: new Map(), winchLinks: new Map(), map: sanitizeMap(msg.map), founderKey: key, hostId: client.id, wx: null, slow: 1, dmg: null, laps: new Map(), listed: targetCode === 'GENEL' || msg.listed === true };
             rooms.set(targetCode, room);
           }
 
@@ -450,6 +452,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           client.driving = room.started && msg.driving === true;
           client.key = key;
           const back = workBack(room, client);
+          funJoined(room, client);
 
           sendJson(ws, {
             t: 'welcome',
@@ -466,6 +469,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             started: room.started,
             work: workView(room),
             sos: sosView(room),
+            fun: funView(room),
             stats: [...room.stats.values()],
             statId: room.stats.get(key)?.id ?? 0,
             now: Date.now(),
@@ -497,6 +501,8 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
             room.sos = null;
             broadcastRoom(room, { t: 'sos', s: null });
             room.work.built = {};
+            calm(room, (m) => broadcastRoom(room, m));
+            if (room.fun.dare) { room.fun.dare = null; broadcastRoom(room, { t: 'dare', d: null }); }
             // Whoever does not know the code cannot come along
             if (isLocked(map)) for (const p of [...room.peers.values()]) if (!p.mayAll) { removeClientFromRoom(p); refuseMap(p); }
             broadcastRoom(room, { t: 'room_map', map });
@@ -517,6 +523,12 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           break;
         }
 
+        case 'fun': {
+          const room = client.roomCode && rooms.get(client.roomCode);
+          if (room?.started) onFun(room, client, msg, (m) => broadcastRoom(room, m));
+          break;
+        }
+
         case 'work': {
           const room = client.roomCode && rooms.get(client.roomCode);
           if (room) onWork(room, client, msg, (m) => broadcastRoom(room, m));
@@ -532,6 +544,7 @@ export function attachMultiplayerRelay(httpServer, path = '/mp', { isPublic = fa
           const row = { id: old?.id ?? ++room.statSeq, name: client.name, color: client.color, n: msg.n.map((v) => Math.min(9999999, Math.round(v))) };
           room.stats.set(key, row);
           for (const p of room.peers.values()) sendJson(p.ws, { t: 'stats', row, mine: p === client });
+          funStats(room, client, old?.n, row.n, (m) => broadcastRoom(room, m));
           break;
         }
 
