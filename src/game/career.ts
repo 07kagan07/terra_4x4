@@ -1,5 +1,7 @@
 import type { VehicleId } from '../vehicles/specs';
-import { inSlot, SELL_BACK, SLOTS, swapCost, TRAILER, UPGRADES, withPart, type Slot, type UpgradeId } from './upgrades';
+import { inSlot, SELL_BACK, SLOTS, swapCost, UPGRADES, withPart, type Slot, type UpgradeId } from './upgrades';
+
+import { trailerKind, TRAILERS, type TrailerId } from './vans';
 
 const KEY = 'terra_career_v1';
 
@@ -8,8 +10,9 @@ export class Career {
   money = 0;
   jobs = 0;
   earned = 0;
-  /** One for all trucks */
-  trailer = false;
+  /** All that were bought, and the one on the hook; the others stand in the depot of the shop. They fit every truck. */
+  readonly vans = new Set<TrailerId>();
+  hitched: TrailerId | null = null;
   private parts: Partial<Record<VehicleId, UpgradeId[]>> = {};
   onChange: (() => void) | null = null;
 
@@ -19,7 +22,11 @@ export class Career {
       this.money = n(r.money);
       this.jobs = n(r.jobs);
       this.earned = n(r.earned);
-      this.trailer = r.trailer === true;
+      if (Array.isArray(r.vans)) {
+        for (const t of TRAILERS) if (r.vans.includes(t.id)) this.vans.add(t.id);
+        const on = trailerKind(r.hitched)?.id;
+        this.hitched = on && this.vans.has(on) ? on : null;
+      } else if (r.trailer === true) this.vans.add(this.hitched = 'twin'); // there was only this one
       if (r.parts && typeof r.parts === 'object') for (const [v, l] of Object.entries(r.parts as object)) if (Array.isArray(l)) {
         // Whoever bought a part before there were weaker ones has their marks as well
         const own = new Set(UPGRADES.map((u) => u.id).filter((id) => l.includes(id)));
@@ -56,19 +63,37 @@ export class Career {
   }
 
   /** Whether this truck can do what asks for a part or the trailer */
-  owns(v: VehicleId, part: string): boolean { return part === 'trailer' ? this.trailer : (this.parts[v] ?? []).includes(part as UpgradeId); }
+  owns(v: VehicleId, part: string): boolean { return part === 'trailer' ? this.hitched !== null : (this.parts[v] ?? []).includes(part as UpgradeId); }
 
-  /** Buys the trailer, or gives it back */
-  trade(buy: boolean): boolean {
-    if (buy === this.trailer || (buy && this.money < TRAILER.price)) return false;
-    this.trailer = buy;
-    this.money += buy ? -TRAILER.price : Math.round(TRAILER.price * SELL_BACK);
+  /** A new trailer goes straight onto the hook, the old one into the depot */
+  buyVan(id: TrailerId): boolean {
+    const price = trailerKind(id)!.price;
+    if (this.vans.has(id) || this.money < price) return false;
+    this.money -= price;
+    this.vans.add(id);
+    this.hitched = id;
     this.save();
     return true;
   }
 
+  sellVan(id: TrailerId): number {
+    if (!this.vans.delete(id)) return 0;
+    const back = Math.round(trailerKind(id)!.price * SELL_BACK);
+    this.money += back;
+    if (this.hitched === id) this.hitched = null;
+    this.save();
+    return back;
+  }
+
+  /** Null = off the hook, into the depot */
+  hitch(id: TrailerId | null): void {
+    if (id && !this.vans.has(id)) return;
+    this.hitched = id;
+    this.save();
+  }
+
   private save(): void {
-    try { localStorage.setItem(KEY, JSON.stringify({ money: this.money, jobs: this.jobs, earned: this.earned, trailer: this.trailer, parts: this.parts })); } catch { /* private window */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ money: this.money, jobs: this.jobs, earned: this.earned, vans: [...this.vans], hitched: this.hitched, parts: this.parts })); } catch { /* private window */ }
     this.onChange?.();
   }
 }

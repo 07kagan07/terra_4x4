@@ -3,9 +3,10 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 import { truckShape } from '../vehicles/truckShape';
 import { TruckParts } from '../vehicles/truckParts';
+import type { TrailerKind } from './vans';
 import { hasBit, packUpgrades, UPGRADES, type UpgradeId } from './upgrades';
 
-export type CargoId = 'logs' | 'barrels' | 'crates' | 'sand' | 'generator' | 'hay' | 'medic' | 'pipes' | 'tank' | 'beams' | 'digger' | 'stone' | 'cabin';
+export type CargoId = 'logs' | 'barrels' | 'crates' | 'sand' | 'generator' | 'hay' | 'medic' | 'pipes' | 'tank' | 'beams' | 'digger' | 'stone' | 'cabin' | 'boat' | 'tractor' | 'trafo';
 export interface CargoKind { id: CargoId; icon: string; name: string; kg: number; /** how much a knock hurts it */ fragile: number }
 export const CARGO: CargoKind[] = [
   { id: 'logs', icon: '🪵', name: 'Tomruk', kg: 560, fragile: 0.3 },
@@ -26,8 +27,15 @@ export const HEAVY: CargoKind[] = [
   { id: 'stone', icon: '🪨', name: 'Taş bloklar', kg: 1950, fragile: 0.2 },
   { id: 'cabin', icon: '🏠', name: 'Hazır kabin', kg: 1500, fragile: 1 }
 ];
-export const isHeavy = (id: unknown): boolean => HEAVY.some((c) => c.id === id);
-export const cargoKind = (id: unknown): CargoKind | null => (id === 'medic' ? MEDIC : CARGO.find((c) => c.id === id) ?? HEAVY.find((c) => c.id === id) ?? null);
+/** Only the low loader takes these */
+export const HUGE: CargoKind[] = [
+  { id: 'boat', icon: '⛵', name: 'Balıkçı teknesi', kg: 2200, fragile: 0.9 },
+  { id: 'tractor', icon: '🚜', name: 'Traktör', kg: 2500, fragile: 0.6 },
+  { id: 'trafo', icon: '⚡', name: 'Trafo', kg: 2800, fragile: 1.2 }
+];
+export const isHuge = (id: unknown): boolean => HUGE.some((c) => c.id === id);
+export const isHeavy = (id: unknown): boolean => HEAVY.some((c) => c.id === id) || isHuge(id);
+export const cargoKind = (id: unknown): CargoKind | null => (id === 'medic' ? MEDIC : CARGO.find((c) => c.id === id) ?? HEAVY.find((c) => c.id === id) ?? HUGE.find((c) => c.id === id) ?? null);
 
 const cache = new Map<string, THREE.BufferGeometry>();
 let material: THREE.MeshStandardMaterial | null = null;
@@ -123,6 +131,49 @@ function build(id: CargoId): THREE.BufferGeometry {
     for (const e of [-1, 1]) { box(0.02, 0.5, 0.7, e * 0.805, 0.65, 0.65, 0x2c3a44); box(0.03, 0.06, 0.8, e * 0.81, 0.6, 0.65, 0xffffff); }
     box(0.02, 1.05, 0.62, 0.805, 0.15, -0.6, 0x7a5c40); box(0.7, 0.45, 0.02, 0, 0.7, -1.43, 0x2c3a44);
     strap(0.1, 1.56, 1.7);
+  } else if (id === 'boat') {
+    // On a deck of 1.7 x 4 m from here on. Bow to the front, cut into rings that get narrower
+    const ring = [[-1.8, 0.62, 0.72], [-0.9, 0.74, 0.7], [0, 0.76, 0.72], [0.9, 0.62, 0.8], [1.5, 0.32, 0.92], [1.85, 0.03, 1.02]];
+    const pos: number[] = [], quad = (a: number[], b: number[], c: number[], d: number[]) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+    for (let i = 0; i < ring.length - 1; i++) for (const e of [-1, 1]) {
+      const [z0, w0, h0] = ring[i], [z1, w1, h1] = ring[i + 1];
+      quad([0, 0.16 + i * 0.03, z0], [0, 0.19 + i * 0.03, z1], [e * w1 * 0.72, 0.4 + i * 0.04, z1], [e * w0 * 0.72, 0.36 + i * 0.04, z0]);
+      quad([e * w0 * 0.72, 0.36 + i * 0.04, z0], [e * w1 * 0.72, 0.4 + i * 0.04, z1], [e * w1, h1, z1], [e * w0, h0, z0]);
+    }
+    const hull = new THREE.BufferGeometry();
+    hull.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    hull.computeVertexNormals();
+    parts.push(tint(hull, 0x2a6f9e));
+    box(1.3, 0.5, 0.05, 0, 0.22, -1.79, 0xe9edf0); box(1.2, 0.03, 2.6, 0, 0.44, -0.45, 0x9b7a4e);
+    for (const z of [-1.1, 0.1]) box(1.36, 0.05, 0.24, 0, 0.6, z, 0xb8935f);
+    box(0.78, 0.62, 0.8, 0, 0.46, 0.55, 0xf1efe6); box(0.9, 0.05, 0.94, 0, 1.08, 0.55, 0xb3432f); box(0.6, 0.26, 0.02, 0, 0.74, 0.96, 0x26323b);
+    for (const e of [-1, 1]) { box(0.02, 0.24, 0.5, e * 0.395, 0.74, 0.55, 0x26323b); box(0.1, 0.3, 0.14, e * 0.4, 0, -0.95, 0x7a6046); box(0.1, 0.32, 0.14, e * 0.34, 0, 0.75, 0x7a6046); }
+    for (const z of [-0.95, 0.75]) box(1.3, 0.12, 0.16, 0, 0, z, 0x7a6046);
+    box(0.24, 0.5, 0.2, 0, 0.5, -1.92, 0x2b2d30);
+    strap(-0.6, 0.76, 1.54);
+  } else if (id === 'tractor') {
+    const tyre = (x: number, z: number, r: number, w: number) => {
+      parts.push(tint(new THREE.CylinderGeometry(r, r, w, 20).rotateZ(Math.PI / 2).translate(x, r, z), 0x1b1c1e), tint(new THREE.CylinderGeometry(r * 0.55, r * 0.55, w + 0.02, 16).rotateZ(Math.PI / 2).translate(x, r, z), 0xe3b53a));
+      for (let i = 0; i < 14; i++) parts.push(tint(new THREE.BoxGeometry(w * 1.02, 0.05, 0.09).translate(0, r, 0).rotateX((i / 14) * Math.PI * 2).translate(x, r, z), 0x26282a));
+    };
+    for (const e of [-1, 1]) { tyre(e * 0.62, -0.85, 0.6, 0.34); tyre(e * 0.6, 1.05, 0.36, 0.24); box(0.4, 0.05, 0.8, e * 0.62, 1.24, -0.85, 0xb3261e); box(0.05, 0.75, 0.05, e * 0.42, 1.1, -1.15, 0x2b2d30); box(0.05, 0.75, 0.05, e * 0.42, 1.1, -0.3, 0x2b2d30); }
+    box(0.5, 0.34, 2.2, 0, 0.42, 0.15, 0x2b2d30); box(0.56, 0.44, 1.35, 0, 0.72, 0.75, 0xb3261e); box(0.5, 0.36, 0.03, 0, 0.75, 1.44, 0x202326); box(0.86, 0.3, 0.8, 0, 0.72, -0.75, 0xb3261e);
+    box(0.44, 0.1, 0.42, 0, 1.02, -0.85, 0x1c1e20); box(0.44, 0.4, 0.08, 0, 1.08, -1.08, 0x1c1e20); box(0.98, 0.06, 1.1, 0, 1.84, -0.72, 0xe9edf0);
+    parts.push(tint(new THREE.TorusGeometry(0.17, 0.02, 6, 16).rotateX(-1.1).translate(0, 1.26, -0.32), 0x1c1e20), tint(new THREE.CylinderGeometry(0.03, 0.03, 0.6, 8).translate(0.18, 1.42, 0.9), 0x4a4d50));
+    for (const e of [-1, 1]) parts.push(tint(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 10).rotateX(Math.PI / 2).translate(e * 0.18, 1.02, 1.45), 0xf6f1d6));
+    strap(0.35, 1.18, 0.62);
+  } else if (id === 'trafo') {
+    box(1.3, 0.14, 2.4, 0, 0, 0, 0x33383c); box(1.0, 1.0, 1.7, 0, 0.14, 0, 0x7d8a86); box(1.08, 0.06, 1.8, 0, 1.14, 0, 0x5f6b67);
+    for (const e of [-1, 1]) for (let i = 0; i < 9; i++) box(0.2, 0.78, 0.05, e * 0.6, 0.24, -0.72 + i * 0.18, 0x6c7874);
+    for (let i = 0; i < 3; i++) {
+      const z = -0.5 + i * 0.5;
+      parts.push(tint(new THREE.CylinderGeometry(0.05, 0.07, 0.42, 12).translate(-0.18, 1.41, z), 0x7a3b22), tint(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 8).translate(-0.18, 1.66, z), 0xcfd3d6));
+      for (const h of [1.28, 1.38, 1.48, 1.58]) parts.push(tint(new THREE.CylinderGeometry(0.095, 0.095, 0.025, 14).translate(-0.18, h, z), 0x8c4629));
+    }
+    parts.push(tint(new THREE.CylinderGeometry(0.17, 0.17, 1.2, 18).rotateX(Math.PI / 2).translate(0.32, 1.44, 0), 0x7d8a86));
+    for (const z of [-0.4, 0.4]) box(0.08, 0.14, 0.08, 0.32, 1.2, z, 0x5f6b67);
+    box(0.4, 0.34, 0.02, 0, 0.5, 0.86, 0xe8c21d); box(0.05, 0.2, 0.025, 0, 0.57, 0.865, 0x1c1e20);
+    strap(0.62, 1.2, 1.44); strap(-0.62, 1.2, 1.44);
   } else {
     for (let i = 0; i < 4; i++) {
       box(0.5, 0.36, 0.98, i & 1 ? 0.26 : -0.26, (i >> 1) * 0.37, 0, 0xc7a04b, 0.9 + (i % 3) * 0.07);
@@ -144,35 +195,43 @@ export function cargoMesh(id: CargoId): THREE.Mesh {
   return m;
 }
 
-/** The trailer with its goods. Origin: the ball on the truck, `long` metres before the middle of the axles, `ball` over the ground. */
-export function trailerMesh(id: CargoId, long: number, ball: number): { body: THREE.Object3D; wheels: THREE.Object3D[] } {
-  const body = new THREE.Group(), y0 = 0.6 - ball, goods = cargoMesh(id);
-  let frame = cache.get('trailer'), wheel = cache.get('trailer-wheel');
+/** The trailer, with goods or empty. Origin: the ball on the truck, `ball` over the ground; the middle of the axles is `kind.long` behind it. */
+export function trailerMesh(kind: TrailerKind, id: CargoId | null, ball: number): { body: THREE.Object3D; wheels: THREE.Object3D[] } {
+  const body = new THREE.Group(), { long, deck, half, wheel: R, axles, length: L } = kind, goods = cargoMesh(id ?? 'crates'), low = kind.id === 'lowbed', rough = kind.id === 'trail';
+  let frame = cache.get(`trailer-${kind.id}`), wheel = cache.get(`trailer-wheel-${kind.id}`);
   if (!frame || !wheel) {
     const parts: THREE.BufferGeometry[] = [], box = (w: number, h: number, l: number, x: number, y: number, z: number, hex: number, yaw = 0) => parts.push(tint(new THREE.BoxGeometry(w, h, l).rotateY(yaw).translate(x, y - ball, z - long), hex));
-    box(1.72, 0.05, 3.3, 0, 0.575, 0, 0x6b573f);
+    const steel = rough ? 0x3f4a34 : low ? 0xc98a16 : 0x26292c, wall = L / 2 - 0.03, y0 = deck - 0.025, W = half + 0.07, tw = rough ? 0.27 : 0.2, reach = Math.max(...axles) + R + 0.06, fender = Math.max(deck + 0.04, 2 * R + 0.06);
+    box(1.72, 0.05, L, 0, y0, 0, low ? 0x4a4d50 : 0x6b573f);
+    if (!low) for (let i = -3; i <= 3; i++) box(0.012, 0.004, L - 0.06, i * 0.24, deck + 0.002, 0, 0x3f3324);
     for (const e of [-1, 1]) {
-      box(0.07, 0.13, 3.3, e * 0.84, 0.51, 0, 0x26292c); box(0.05, 0.05, 3.3, e * 0.86, 0.86, 0, 0x26292c);
-      for (const z of [-1.62, -0.55, 0.55, 1.62]) box(0.05, 0.3, 0.05, e * 0.86, 0.72, z, 0x26292c);
+      box(0.07, 0.13, L, e * 0.84, y0 - 0.065, 0, steel);
+      if (low) for (const z of [-1.7, -0.9, 0.9, 1.7]) box(0.05, 0.07, 0.1, e * 0.88, deck, z, 0x8d9296);
+      else { box(0.05, 0.05, L, e * 0.86, y0 + 0.285, 0, steel); for (const z of [-wall, -L / 6, L / 6, wall]) box(0.05, 0.3, 0.05, e * 0.86, y0 + 0.145, z, steel); }
       // Mudguards, drawbar, lamps, reflectors
-      box(0.27, 0.04, 1.62, e * 0.99, 0.76, 0, 0x3a3e42); for (const z of [-0.8, 0.8]) box(0.27, 0.2, 0.04, e * 0.99, 0.66, z, 0x3a3e42);
-      box(0.07, 0.09, 1.78, e * 0.36, 0.5, 2.42, 0x26292c, -e * 0.4); box(0.2, 0.1, 0.05, e * 0.7, 0.5, -1.68, 0xb3261e); box(0.02, 0.06, 0.12, e * 0.885, 0.52, 1.3, 0xe08a1c);
+      box(tw + 0.07, 0.04, reach * 2, e * W, fender, 0, rough ? steel : 0x3a3e42); for (const z of [-reach + 0.02, reach - 0.02]) box(tw + 0.07, 0.2, 0.04, e * W, fender - 0.1, z, rough ? steel : 0x3a3e42);
+      box(0.07, 0.09, long - L / 2 + 0.12, e * 0.36, 0.5, (long + L / 2) / 2 - 0.06, steel, -e * 0.4); box(0.2, 0.1, 0.05, e * 0.7, y0 - 0.075, -L / 2 - 0.03, 0xb3261e); box(0.02, 0.06, 0.12, e * 0.885, y0 - 0.055, L / 2 - 0.35, 0xe08a1c);
+      // Ramps folded up at the tail of the low loader
+      if (low) { box(0.42, 0.85, 0.06, e * 0.55, deck + 0.4, -L / 2 + 0.02, 0x8d9296); for (let i = 0; i < 5; i++) box(0.42, 0.03, 0.09, e * 0.55, deck + 0.08 + i * 0.17, -L / 2 - 0.01, 0x5c6165); }
     }
-    for (const z of [-1.62, 1.62]) box(1.72, 0.05, 0.05, 0, 0.86, z, 0x26292c);
-    box(0.1, 0.1, 0.4, 0, 0.5, 3.2, 0x3a3e42); box(0.09, 0.4, 0.09, 0.14, 0.42, 2.75, 0x8d9296); box(0.42, 0.12, 0.02, 0, 0.5, -1.69, 0xe9edf0);
-    for (const z of [-0.42, 0.42]) box(1.8, 0.07, 0.07, 0, 0.33, z, 0x26292c);
+    if (low) box(1.72, 0.32, 0.06, 0, deck + 0.16, L / 2 - 0.03, steel);
+    else for (const z of [-wall, wall]) box(1.72, 0.05, 0.05, 0, y0 + 0.285, z, steel);
+    if (rough) { box(0.62, 0.24, 0.42, 0, 0.66, long - 0.95, 0x2b2f33); box(0.05, 0.05, 1.1, 0, y0 + 0.62, L / 2 - 0.02, steel, Math.PI / 2); for (const e of [-1, 1]) box(0.05, 0.36, 0.05, e * 0.53, y0 + 0.46, L / 2 - 0.02, steel); }
+    box(0.1, 0.1, 0.4, 0, 0.5, long - 0.15, 0x3a3e42); box(0.09, 0.4, 0.09, 0.14, 0.42, long - 0.6, 0x8d9296); box(0.42, 0.12, 0.02, 0, y0 - 0.075, -L / 2 - 0.04, 0xe9edf0);
+    for (const z of axles) box(W * 2 - 0.1, 0.07, 0.07, 0, R - 0.03, z, 0x26292c);
     frame = mergeGeometries(parts, false)!;
-    const w: THREE.BufferGeometry[] = [tint(new THREE.CylinderGeometry(0.36, 0.36, 0.2, 22).rotateZ(Math.PI / 2), 0x17181a), tint(new THREE.CylinderGeometry(0.2, 0.2, 0.215, 16).rotateZ(Math.PI / 2), 0x9aa0a5)];
-    for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; w.push(tint(new THREE.BoxGeometry(0.225, 0.06, 0.06).translate(0, Math.cos(a) * 0.11, Math.sin(a) * 0.11), 0x4a4e52)); }
+    const w: THREE.BufferGeometry[] = [tint(new THREE.CylinderGeometry(R, R, tw, 22).rotateZ(Math.PI / 2), 0x17181a), tint(new THREE.CylinderGeometry(R * 0.56, R * 0.56, tw + 0.015, 16).rotateZ(Math.PI / 2), rough ? 0x2f3437 : 0x9aa0a5)];
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; w.push(tint(new THREE.BoxGeometry(tw + 0.025, 0.06, 0.06).translate(0, Math.cos(a) * R * 0.3, Math.sin(a) * R * 0.3), rough ? 0x9aa0a5 : 0x4a4e52)); }
+    if (rough) for (let i = 0; i < 18; i++) w.push(tint(new THREE.BoxGeometry(tw * 0.5, 0.035, 0.075).translate(i & 1 ? tw * 0.27 : -tw * 0.27, R, 0).rotateX((i / 18) * Math.PI * 2), 0x232527));
     wheel = mergeGeometries(w, false)!;
     frame.userData.shared = wheel.userData.shared = true;
-    cache.set('trailer', frame); cache.set('trailer-wheel', wheel);
+    cache.set(`trailer-${kind.id}`, frame); cache.set(`trailer-wheel-${kind.id}`, wheel);
   }
   const f = new THREE.Mesh(frame, material!);
   f.castShadow = f.receiveShadow = true;
-  goods.position.set(0, y0, -long);
-  body.add(f, goods);
-  const wheels = [[-1, 0.42], [1, 0.42], [-1, -0.42], [1, -0.42]].map(([e, z]) => { const m = new THREE.Mesh(wheel!, material!); m.position.set(e * 0.99, 0.36 - ball, z - long); m.castShadow = true; return m; });
+  body.add(f);
+  if (id) { goods.position.set(0, deck - ball, -long); body.add(goods); }
+  const wheels = axles.flatMap((z) => [-1, 1].map((e) => { const m = new THREE.Mesh(wheel!, material!); m.position.set(e * (half + 0.07), R - ball, z - long); m.castShadow = true; return m; }));
   return { body, wheels };
 }
 

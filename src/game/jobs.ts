@@ -3,10 +3,11 @@ import type { VehiclePhysics } from '../physics/vehiclePhysics';
 import type { VehicleId } from '../vehicles/specs';
 import type { TrailCourse } from '../world/trailCourse';
 import type { GameWorld } from '../world/worldTypes';
-import { CARGO, HEAVY, MEDIC, ROOF_KG, isHeavy, onRoof, bedOf, cargoKind, cargoMesh, type CargoKind } from './cargo';
+import { CARGO, HEAVY, HUGE, MEDIC, ROOF_KG, isHeavy, isHuge, onRoof, bedOf, cargoKind, cargoMesh, type CargoKind } from './cargo';
 import type { Career } from './career';
 import { JobGuide } from './jobGuide';
 import { Trailer } from './trailer';
+import { trailerKind, TRAILERS, type TrailerId } from './vans';
 import { partName } from './upgrades';
 import { Wreck } from './wreck';
 import { projectDone, type Built, type Need, type Project, type RegionNet } from '../world/regionNet';
@@ -86,7 +87,12 @@ export class Jobs {
   /** The stranded truck of a rescue job */
   wreck: Wreck | null = null;
   /** Behind the truck while a heavy load is under way */
+  /** Hangs on the truck, with goods or empty */
   trailer: Trailer | null = null;
+  /** The goods ride on the trailer */
+  hauling = false;
+  /** A truck that is only lent has no hook */
+  lent = false;
   /** Gates this player has been warned of on the way there */
   private readonly warned = new Set<number>();
   private gateAt = 0;
@@ -198,12 +204,13 @@ export class Jobs {
   /** While something else is shown, nothing of this may stand in the picture */
   show(on: boolean): void { for (const o of [this.pile, this.dropped]) if (o) o.visible = on; if (this.trailer) this.trailer.root.visible = on; if (this.wreck) this.wreck.root.visible = on; if (!on) this.marker.visible = false; else if (this.active) this.place(); }
   /** What lies in the bed right now */
-  get cargoOnBoard(): CargoKind | null { return this.active?.cargo && !this.trailer && (this.phase === 'haul' || this.phase === 'unload') ? this.active.cargo : null; }
+  get cargoOnBoard(): CargoKind | null { return this.active?.cargo && !this.hauling && (this.phase === 'haul' || this.phase === 'unload') ? this.active.cargo : null; }
 
   setWorld(world: GameWorld, course: TrailCourse | null, p: VehiclePhysics): void {
     this.truck = p;
     if (this.world === world) return;
     if (this.active) this.end(p);
+    this.unhitch();
     this.world = world;
     this.course = course;
     this.region = course?.net ?? null;
@@ -227,7 +234,7 @@ export class Jobs {
     // One pulls and one carries: these cannot be done without each other
     if (crowd > 1 && this.region) slots.push('t0', 'k0');
     // Heavy goods for whoever has a trailer, and the summit for whoever gets up there
-    if (!this.course || this.region) slots.push('g0', 'g1');
+    if (!this.course || this.region) slots.push('g0', 'g1', 'g2');
     if (this.region) slots.push('z0');
     for (const o of this.work?.jobs ?? []) { const s = slotOf(o.id); if (!slots.includes(s) && s[0] !== 'b') slots.push(s); }
     // A repair changes ways and needs, so a region throws its jobs anew; only the one at hand stays
@@ -327,11 +334,26 @@ export class Jobs {
   /** A trip through deep snow */
   private snowy(from: string, to: string): boolean { return this.world?.mapId === 'buzul_bolgesi' || (this.region?.plan !== undefined && (from.startsWith('b_') || to.startsWith('b_'))); }
   /** On snow the same lot would never get up the hills */
-  private lot(c: CargoKind, from: string, to: string): number { return Math.round((c.kg * (this.snowy(from, to) ? 0.6 : 1)) / 10) * 10; }
+  private lot(c: CargoKind, from: string, to: string): number { return Math.round((c.kg * (this.snowy(from, to) ? (isHuge(c.id) ? 0.32 : 0.6) : 1)) / 10) * 10; }
+
+  /** The trailer on the hook. The one-way courses are too narrow for it, there it stays in the depot */
+  get towing(): TrailerId | null { return this.lent || !this.world || (this.course && !this.region) ? null : this.career.hitched; }
+
+  /** Once per frame: the right trailer behind the truck, and an empty one back on its wheels */
+  tend(p: VehiclePhysics): void {
+    const want = this.towing;
+    if (want !== (this.trailer?.kind.id ?? null)) {
+      if (this.hauling) return;
+      this.unhitch();
+      if (want) this.trailer = new Trailer(this.scene, p, this.world!, trailerKind(want)!);
+    }
+    const t = this.trailer;
+    if (t?.fallen && !this.hauling) { t.place(); this.d.alert('🚛 Boş römork devrildi, yeniden düzeltildi', 'warn', 2600); }
+  }
 
   /** What does not fit into a bed: a trailer full, over roads that a trailer can take */
   private haulHeavy(slot: string, id: string, r: () => number, spots: Array<GameWorld['spawns'][string]>, pay: number): Job | null {
-    const big = slot[1] === '1', cargo = HEAVY[(big ? 3 : 0) + genOf(id) % 3];
+    const big = slot[1] !== '0', cargo = slot[1] === '2' ? HUGE[genOf(id) % 3] : HEAVY[(big ? 3 : 0) + genOf(id) % 3];
     let best: { from: (typeof spots)[number]; to: (typeof spots)[number]; km: number; level: number } | null = null;
     for (let n = 0; n < 14; n++) {
       const a = Math.floor(r() * spots.length), b = (a + 1 + Math.floor(r() * (spots.length - 1))) % spots.length, way = this.guide.plain(spots[a], spots[b]), km = way.m / 1000;
@@ -346,7 +368,16 @@ export class Jobs {
   }
 
   /** Names of what the truck at hand lacks for a job */
-  lacks(j: Job): string[] { return j.needs.filter((q) => !this.guide.own(q)).map(partName); }
+  lacks(j: Job): string[] {
+    return j.needs.flatMap((q) => {
+      if (q !== 'trailer') return this.guide.own(q) ? [] : [partName(q)];
+      // The large machines need the low deck, whatever they weigh
+      const big = isHuge(j.cargo?.id), fits = (id: TrailerId | null): boolean => id !== null && (big ? id === 'lowbed' : trailerKind(id)!.kg >= j.kg);
+      if (fits(this.towing)) return [];
+      const mine = this.lent ? undefined : TRAILERS.find((t) => this.career.vans.has(t.id) && fits(t.id));
+      return [mine ? `${mine.name} (depoda, dükkânda tak)` : big ? 'Alçak yatak römork' : `${j.kg.toLocaleString('tr')} kg taşıyan römork`];
+    });
+  }
   /** One load only, the others come along and help */
   private get solo(): boolean { return 'kgz'.includes(this.active?.id[0] ?? '-'); }
 
@@ -566,7 +597,7 @@ export class Jobs {
   /** The goods are off the truck, but the job goes on */
   private empty(p: VehiclePhysics): void {
     p.setLoad(0);
-    this.unhitch();
+    this.unload();
     if (this.dropped) this.scene.remove(this.dropped);
     this.dropped = null;
     this.phase = 'go';
@@ -580,12 +611,14 @@ export class Jobs {
     this.active = null;
     this.asked = false;
     p.setLoad(0);
-    this.unhitch();
+    this.unload();
     this.clear();
     this.d.changed();
   }
 
-  private unhitch(): void { this.trailer?.dispose(); this.trailer = null; }
+  private unhitch(): void { this.trailer?.dispose(); this.trailer = null; this.hauling = false; }
+  /** The trailer stays on the hook */
+  private unload(): void { if (this.hauling) this.trailer?.fill(null); this.hauling = false; }
 
   private clear(): void {
     this.hand.hidden = true;
@@ -618,13 +651,14 @@ export class Jobs {
 
   private tellLoaded(): void {
     const j = this.active!;
-    this.d.alert(`${j.cargo!.icon} ${j.cargo!.name} yüklendi (${this.kg} kg${this.kg < j.kg ? ', bu aracın taşıyabildiği kadarı' : ''}). ${this.trailer ? 'Virajda yavaşla, römork devrilmesin. ' : ''}Hedef: ${j.toName}`, 'success', this.trailer ? 5200 : 3800);
+    this.d.alert(`${j.cargo!.icon} ${j.cargo!.name} yüklendi (${this.kg} kg${this.kg < j.kg ? ', bu aracın taşıyabildiği kadarı' : ''}). ${this.hauling ? 'Virajda yavaşla, römork devrilmesin. ' : ''}Hedef: ${j.toName}`, 'success', this.hauling ? 5200 : 3800);
   }
 
   private load(p: VehiclePhysics): void {
     const vehicle = p.spec.id as VehicleId, b = bedOf(vehicle), c = this.active!.cargo!;
-    this.unhitch();
-    if (isHeavy(c.id)) { p.setLoad(0); this.trailer = new Trailer(this.scene, p, this.world!, c.id, this.kg = Math.min(towCap(vehicle, this.snowy(this.active!.from, this.active!.to)), this.active!.kg)); }
+    this.unload();
+    this.tend(p);
+    if (isHeavy(c.id) && this.trailer) { p.setLoad(0); this.hauling = true; this.trailer.fill(c.id, this.kg = Math.min(towCap(vehicle, this.snowy(this.active!.from, this.active!.to)), this.trailer.kind.kg, this.active!.kg)); }
     else p.setLoad(this.kg = onRoof(vehicle) ? Math.min(ROOF_KG, this.active!.kg) : this.active!.kg, b.y + 0.3, b.z);
     this.phase = 'haul';
     this.asked = false;
@@ -638,7 +672,8 @@ export class Jobs {
 
   /** Called when the truck is swapped or set down somewhere else: the goods stay in the bed. */
   reseat(p: VehiclePhysics, vehicle: VehicleId): void {
-    if (this.trailer) { const lost = this.lacks(this.active!); if (lost.length) { this.moved(p, true); this.d.alert(`📦 Yük bırakıldı: ${lost.join(' ve ')} yok`, 'warn', 3500); return; } this.trailer.place(); }
+    if (this.hauling) { const lost = this.lacks(this.active!); if (lost.length) { this.moved(p, true); this.d.alert(`📦 Yük bırakıldı: ${lost.join(' ve ')} yok`, 'warn', 3500); } }
+    this.trailer?.place();
     const c = this.cargoOnBoard, b = bedOf(vehicle);
     if (c) p.setLoad(this.kg = onRoof(vehicle) ? Math.min(ROOF_KG, this.active!.kg) : this.active!.kg, b.y + 0.3, b.z);
     else p.setLoad(0);
@@ -731,7 +766,7 @@ export class Jobs {
     if (this.phase === 'help' && !this.solo && this.marker.visible !== !late) { if (late) this.marker.visible = false; else this.place(); }
     const W = this.mine, T = this.team;
     this.heir = null;
-    if (T?.connected && W && this.phase === 'haul' && !this.trailer && this.active?.kind === 'haul' && p.velocity.lengthSq() < 0.5) {
+    if (T?.connected && W && this.phase === 'haul' && !this.hauling && this.active?.kind === 'haul' && p.velocity.lengthSq() < 0.5) {
       this.up.set(0, 0, 1).applyQuaternion(p.quaternion);
       const rx = x - this.up.x * 2.6, rz = z - this.up.z * 2.6;
       this.heir = W.members.find((q) => { const a = q === T.id || W.carry.includes(q) ? null : this.d.where(q); return a && Math.hypot(a.x - rx, a.z - rz) < 8.5; }) ?? null;
@@ -791,10 +826,10 @@ export class Jobs {
     const all = !W || W.need < 2 ? '' : ` (${W.done}/${W.need})`, stop = d < this.reach ? 'Şimdi dur' : 'Sarı halkanın içinde dur';
     if (this.phase === 'haul') {
       const hurt = this.health < 0.995 ? ` • yük %${Math.round(this.health * 100)} sağlam` : '';
-      return [[`2/2 ${icon} Yükü ${j.toName} noktasına götür${all}`, near ? 'İndiriliyor, bekle…' : (this.trailer?.tip ?? 0) > 0.75 ? '⚠️ Römork yatıyor, yavaşla!' : d < 45 ? `${stop}, yük insin` : this.winchBusy ? `Vincin kapalı: batarsan arkadaşın çeker${hurt}` : `${where}, devrilme${hurt}`], 'Yükü buraya bırak'];
+      return [[`2/2 ${icon} Yükü ${j.toName} noktasına götür${all}`, near ? 'İndiriliyor, bekle…' : this.hauling && this.trailer!.tip > 0.75 ? '⚠️ Römork yatıyor, yavaşla!' : d < 45 ? `${stop}, yük insin` : this.winchBusy ? `Vincin kapalı: batarsan arkadaşın çeker${hurt}` : `${where}, devrilme${hurt}`], 'Yükü buraya bırak'];
     }
     if (this.phase === 'lost') return [[`${icon} Yük düştü`, near ? 'Yükleniyor, bekle…' : `Yanına dön ve dur, yeniden yüklenir`], 'Düşen yük'];
-    return [[`1/2 ${icon} Önce yükü al: ${name}${all}`, near ? 'Yükleniyor, bekle…' : d < 45 ? `${stop}, yük ${isHeavy(j.cargo?.id) ? 'römorkla bağlanır' : 'kasaya konur'}` : this.guide.left > 1500 ? `${where} ya da İşler (J) menüsünden yanına git` : `${where}: ${j.fromName}`], 'Yükü buradan al'];
+    return [[`1/2 ${icon} Önce yükü al: ${name}${all}`, near ? 'Yükleniyor, bekle…' : d < 45 ? `${stop}, yük ${isHeavy(j.cargo?.id) ? 'römorka yüklenir' : 'kasaya konur'}` : this.guide.left > 1500 ? `${where} ya da İşler (J) menüsünden yanına git` : `${where}: ${j.fromName}`], 'Yükü buradan al'];
   }
 
   /** Places of the current job for the large map */
@@ -830,15 +865,16 @@ export class Jobs {
     this.health = Math.max(0.2, this.health - 0.15 - 0.12 * c.fragile);
     p.setLoad(0);
     // It lands behind the truck, on the way
-    const from = this.trailer ?? p.position, x = from.x + (this.trailer ? 0 : this.up.x * 1.6), z = from.z + (this.trailer ? 0 : this.up.z * 1.6), tipped = this.trailer !== null;
-    this.unhitch();
+    const tipped = this.hauling && this.trailer !== null, from = tipped ? this.trailer! : p.position, x = from.x + (tipped ? 0 : this.up.x * 1.6), z = from.z + (tipped ? 0 : this.up.z * 1.6);
+    if (tipped) this.trailer!.place();
+    this.unload();
     this.dropped = cargoMesh(c.id);
     this.dropped.position.set(x, w.sampleGround(x, z).height - 0.02, z);
     this.dropped.rotation.set(0.12, x, 0.1);
     this.scene.add(this.dropped);
     this.place();
     this.d.sound('drop');
-    this.d.alert(tipped ? '📦 Römork devrildi! Yükün yanında dur, yeniden bağlanır. Virajları daha yavaş al.' : '📦 Yük kasadan düştü! Aracı düzelt, yanında dur, yeniden yüklenir.', 'danger', 5000);
+    this.d.alert(tipped ? '📦 Römork devrildi! Yükün yanında dur, yeniden yüklenir. Virajları daha yavaş al.' : '📦 Yük kasadan düştü! Aracı düzelt, yanında dur, yeniden yüklenir.', 'danger', 5000);
     this.d.changed();
   }
 

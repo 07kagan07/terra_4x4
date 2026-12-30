@@ -94,6 +94,8 @@ const LOCKED: Record<string, string> = {
 };
 /** When little is left to build the caravans begin, and they never end */
 const TRADE: Load[] = [['crates', 990, 'v_koy'], ['stone', 990, 'o_ocak'], ['barrels', 990, 'k_depo'], ['logs', 990, 'b_koy']];
+/** Machines for the low loader: what, how many, and where to */
+const BIG: Load[] = [['tractor', 2, 'v_yayla'], ['trafo', 2, 'k_istasyon'], ['boat', 2, 'b_balikci']];
 
 export interface Plan { projects: Project[]; /** How far a place has grown */ stage: (place: string, b: Built) => number; bonus: (b: Built) => number; /** Goods from a finished place are worth more */ worth: (from: string, b: Built) => number }
 
@@ -123,8 +125,10 @@ export function makePlan(repairs: Array<{ key: string; p: Project }>): Plan {
   monument.open = (b) => before(b) && projectDone(hut, b);
   monument.after = 'önce Buzul Zirvesi\'ne kurtarma kulübesi kurulmalı';
   const trade: Project = { id: 'gelisim', icon: '🐪', name: 'Dörtyol kervanı', gain: 'Diyar canlı kalır, kasabanın ambarı dolar', done: 'Kervan tamam!', place: 'ticaret', stage: 1, needs: TRADE.map(([cargo, count, from]) => ({ slot: `c${n++}`, cargo, count, from, to: 'kamp' })), open: (b) => grow.filter((p) => !projectDone(p, b)).length <= 8 };
+  // For whoever has the low loader. Its counters come last, so saved games keep theirs
+  const works: Project = { id: 'gelisim', icon: '🏭', name: 'Büyük makineler', gain: 'Tarlalar, tren hattı ve tekneler çalışır: bütün işler yüzde 3 fazla kazandırır', done: 'Büyük makineler yerinde! Bütün işler yüzde 3 fazla kazandırır.', place: 'ticaret', stage: 1, needs: BIG.map(([cargo, count, to]) => ({ slot: `c${n++}`, cargo, count, from: 'kamp', to })), open: (b) => projectDone(all.get('kamp:2')!, b) };
   for (const p of [...repairs.map((r) => r.p), ...grow]) for (const need of p.needs) need.ready = (b) => has(need, b);
   const stage = (place: string, b: Built): number => { let k = 0; for (const p of grow) if (p.place === place && projectDone(p, b)) k = p.stage!; return k; };
   const quiet = GROWTH.filter(([place, , , ...l]) => l.some((q) => q[1] === TOP) && !gives.has(place)).map((q) => q[0]);
-  return { projects: [...repairs.map((r) => r.p), ...grow, trade], stage, bonus: (b) => 1 + 0.05 * repairs.filter((r) => r.p.id === 'kule' && projectDone(r.p, b)).length + 0.03 * stage('kamp', b) + 0.02 * quiet.filter((q) => stage(q, b) >= 3).length, worth: (from, b) => (from !== 'kamp' && stage(from, b) >= 3 ? 1.15 : 1) };
+  return { projects: [...repairs.map((r) => r.p), ...grow, trade, works], stage, bonus: (b) => 1 + (projectDone(works, b) ? 0.03 : 0) + 0.05 * repairs.filter((r) => r.p.id === 'kule' && projectDone(r.p, b)).length + 0.03 * stage('kamp', b) + 0.02 * quiet.filter((q) => stage(q, b) >= 3).length, worth: (from, b) => (from !== 'kamp' && stage(from, b) >= 3 ? 1.15 : 1) };
 }

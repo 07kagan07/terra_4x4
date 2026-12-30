@@ -8,9 +8,11 @@ import { inShop, SHOP_SITES, shopPoint, type ShopSite } from '../world/shopSites
 import type { GameWorld } from '../world/worldTypes';
 import type { Obstacle } from '../physics/tireContactTypes';
 import type { Career } from './career';
+import { TrailerVisual } from './trailer';
+import { trailerKind, TRAILERS, type TrailerId } from './vans';
 import type { TruckCondition } from './condition';
 import { Person } from './people';
-import { inSlot, partName, SELL_BACK, SLOTS, swapCost, TRAILER, withPart, type Slot, type UpgradeId, type UpgradeSet } from './upgrades';
+import { inSlot, partName, SELL_BACK, SLOTS, swapCost, withPart, type Slot, type UpgradeId, type UpgradeSet } from './upgrades';
 
 export const SHOP_NAME = 'Ahmet Bayık Oto';
 /** What the shop takes for a broken half shaft */
@@ -36,6 +38,10 @@ interface Deps {
   refuse: () => string | null;
   /** A trailer hangs on it: it is left exactly where it stands */
   hitched: () => boolean;
+  /** ... and it is loaded */
+  hauling: () => boolean;
+  /** The truck drives out of the picture while trailers are shown */
+  truckShown: (on: boolean) => void;
   /** Puts the truck down */
   place: (x: number, z: number, heading: number) => void;
   others: () => ReadonlyArray<{ position: THREE.Vector3 }>;
@@ -76,6 +82,11 @@ export class Workshop {
   private pick: string | null = null;
   /** What is looked at there, null = as from the factory */
   private look: UpgradeId | null = null;
+  /** The trailer that is looked at, and how it stands in the hall */
+  private van: TrailerId = 'single';
+  private shown: TrailerVisual | null = null;
+  /** A trailer hung on the truck when it came in */
+  private came = false;
   /** The part goes on when the camera has arrived: the change must be seen */
   private due = false;
   private work = 0;
@@ -105,7 +116,7 @@ export class Workshop {
     this.prompt.addEventListener('click', () => { this.prompt.blur(); this.enter(); });
     host.append(this.prompt);
     this.menu = new ShopMenu({
-      pick: (id) => this.show(id), look: (id) => this.lookAt(id), act: () => this.act(), leave: () => this.leave(),
+      pick: (id) => this.show(id), look: (id) => { if (this.pick === 'trailer') this.lookVan(id as TrailerId); else this.lookAt(id as UpgradeId | null); }, sell: () => this.sell(), act: () => this.act(), leave: () => this.leave(),
       drag: (dx, dy) => { this.yaw -= dx * 0.006; this.lift = Math.min(0.62, Math.max(0.02, this.lift + dy * 0.004)); this.idle = 5; if (this.pick && Math.abs(dx) + Math.abs(dy) > 1) this.near = 0; }
     });
     document.getElementById('app')!.append(this.dark);
@@ -216,6 +227,7 @@ export class Workshop {
       this.d.scenery(true);
       this.stage = 'in';
       this.pick = this.look = null;
+      this.came = this.d.hitched();
       this.due = false;
       this.yaw = Math.PI - 0.8;
       this.lift = 0.28;
@@ -245,7 +257,10 @@ export class Workshop {
 
   private out(): void {
     this.trying = null;
+    this.exhibit(null);
     this.d.fit(true);
+    // Room between the door and the trailer that hangs on the hook now
+    if (!this.came && this.d.career.hitched) { this.back.x += Math.sin(this.back.heading) * 5; this.back.z += Math.cos(this.back.heading) * 5; }
     this.d.place(this.back.x, this.back.z, this.back.heading);
     this.d.scenery(false);
     this.building.indoor(false);
@@ -307,7 +322,7 @@ export class Workshop {
 
   private fill(): void {
     const { career } = this.d, v = this.d.vehicle();
-    this.menu.fill({ vehicle: v, money: career.money, own: career.has(v), trailer: career.trailer, damage: this.damage(), pick: this.pick, look: this.look });
+    this.menu.fill({ vehicle: v, money: career.money, own: career.has(v), vans: career.vans, hitched: career.hitched, van: this.van, loaded: this.d.hauling(), damage: this.damage(), pick: this.pick, look: this.look });
   }
 
   private get slot(): Slot | undefined { return SLOTS.find((q) => q.id === this.pick); }
@@ -315,6 +330,18 @@ export class Workshop {
   /** A place on the truck: the camera goes there and shows what is on it now */
   private show(id: string | null): void {
     if (this.stage !== 'in' || this.work > 0) return;
+    // Trailers and the truck take turns in the hall, while the picture is black
+    if ((id === 'trailer') !== (this.pick === 'trailer')) {
+      this.stage = 'going';
+      this.d.sound('door');
+      if (id === 'trailer') this.van = this.d.career.hitched ?? TRAILERS.find((t) => !this.d.career.vans.has(t.id))?.id ?? 'single';
+      this.fade(() => { this.stage = 'in'; this.exhibit(id === 'trailer' ? this.van : null); this.cut = true; this.yaw = id === 'trailer' ? 0.9 : Math.PI - 0.8; this.lift = 0.28; this.turnTo(id); });
+      return;
+    }
+    this.turnTo(id);
+  }
+
+  private turnTo(id: string | null): void {
     this.pick = id;
     this.due = false;
     this.look = this.slot ? inSlot(this.d.career.has(this.d.vehicle()), this.slot) : null;
@@ -332,6 +359,39 @@ export class Workshop {
     this.near = 1;
     this.idle = 0;
     this.due = true;
+    this.fill();
+  }
+
+  private lookVan(id: TrailerId): void {
+    if (this.stage !== 'in' || this.work > 0 || id === this.van) return;
+    this.van = id;
+    this.exhibit(id);
+    this.d.sound('click');
+    this.fill();
+  }
+
+  /** A trailer in the middle of the hall in place of the truck, or the truck again */
+  private exhibit(id: TrailerId | null): void {
+    const s = this.site, B = this.building;
+    this.shown?.dispose();
+    this.shown = null;
+    this.d.truckShown(id === null);
+    // He would stand between the camera and the trailer
+    this.man.root.visible = id === null;
+    if (!id || !s) return;
+    const at = shopPoint(s, B.bay.x, B.bay.z - 0.7);
+    this.shown = new TrailerVisual(this.d.scene, trailerKind(id)!, null);
+    this.shown.stand(at.x, B.root.position.y + 0.02, at.z, s.yaw + Math.PI);
+  }
+
+  private sell(): void {
+    if (this.stage !== 'in' || this.pick !== 'trailer') return;
+    const { career } = this.d, t = trailerKind(this.van)!;
+    if (career.hitched === t.id && this.d.hauling()) { this.d.alert('Römork yüklü, önce yükü teslim et', 'warn', 2600); return; }
+    const back = career.sellVan(t.id);
+    if (!back) return;
+    this.d.alert(`${t.name} satıldı (+${back.toLocaleString('tr')} ₺)`, 'success', 2600);
+    this.d.sound('repair');
     this.fill();
   }
 
@@ -354,10 +414,16 @@ export class Workshop {
     if (this.stage !== 'in' || this.work > 0 || !id) return;
     if (id === 'repair') { if (this.damage().length) { this.work = REPAIR_S; this.menu.busy(); } return; }
     if (id === 'trailer') {
-      const buy = !career.trailer;
-      if (!buy && this.d.hitched()) { this.d.alert('Römork yüklüyken satılmaz, önce teslim et', 'warn', 2600); return; }
-      if (!career.trade(buy)) return;
-      this.d.alert(buy ? '🚛 Römork senin! Ağır yük işleri açıldı, yük noktasında kendiliğinden bağlanır.' : `Römork satıldı (+${Math.round(TRAILER.price * SELL_BACK).toLocaleString('tr')} ₺)`, 'success', 4200);
+      const t = trailerKind(this.van)!, on = career.hitched === t.id;
+      // Whatever hangs on the hook with goods on it cannot be changed
+      if (this.d.hauling()) { this.d.alert('Römork yüklü, önce yükü teslim et', 'warn', 2600); return; }
+      if (!career.vans.has(t.id)) {
+        if (!career.buyVan(t.id)) return;
+        this.d.alert(`🚛 ${t.name} senin! Araca takıldı, ${t.kg.toLocaleString('tr')} kiloya kadar yük işleri açıldı.`, 'success', 4200);
+      } else {
+        career.hitch(on ? null : t.id);
+        this.d.alert(on ? `${t.name} çıkarıldı, depoya kondu` : `🚛 ${t.name} araca takıldı`, 'success', 2600);
+      }
     } else {
       const slot = this.slot!, id = this.look, was = inSlot(career.has(v), slot), cost = swapCost(was, id);
       if (!career.fit(v, slot, id)) return;
@@ -376,7 +442,7 @@ export class Workshop {
   camera(cam: THREE.PerspectiveCamera, dt: number, truck: THREE.Vector3): void {
     const s = this.site!, B = this.building, y0 = B.root.position.y;
     if (this.idle > 0) this.idle -= dt;
-    else if (!this.pick) this.yaw += dt * 0.16;
+    else if (!this.pick || this.shown) this.yaw += dt * 0.16;
     const o = VEHICLE_SPECS[this.d.vehicle()], v = this.pick ? VIEWS[this.pick]?.(o.wheelbase * (1 - o.frontWeightBias) + o.frontOverhang, -o.wheelbase * o.frontWeightBias - o.rearOverhang) : undefined, close = v && this.near > 0;
     // In the frame of the building; the truck looks to its back wall
     let a: number, b: number, h: number;

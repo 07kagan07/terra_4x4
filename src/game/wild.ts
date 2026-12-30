@@ -347,7 +347,7 @@ export class Wild {
       if (near < 1600 || left > 0) say = left > 0 ? ['🌊', farText(near), `Dere ${clock(left)} sonra yükselecek`, 'Geçitten önce geç: herkes bu yakada kalmasın', 0] : F.deep ? ['🌊', farText(near), `Geçit su altında: ${clock(calm)}`, 'Bekle, başka yoldan git ya da karşıdan halat al', F.share] : calm > 60 ? ['🌊', farText(near), 'Dere yükseliyor!', 'Hemen geç ya da kıyıda kal', F.share] : null;
     } else if (this.ice) {
       const I = this.ice;
-      if (dt > 0 && driving) I.press(dt, p, this.jobs.trailer ? 900 : 0, others.map((o) => o.position), (m) => this.send(m));
+      if (dt > 0 && driving) I.press(dt, p, this.jobs.hauling ? 900 : 0, others.map((o) => o.position), (m) => this.send(m));
       const u = I.under;
       if (u > 0.68 && now > this.hintAt) { this.hintAt = now + 5000; this.d.sound('crack'); this.d.alert('🧊 Buz çatlıyor! Durma, çatlaktan uzaklaş', 'danger', 2600); }
       if (near < 420) say = ['🧊', '', u > 0.68 ? 'BUZ KIRILIYOR!' : 'İnce buz', u > 0.35 ? 'Durma! Çatlak izlerinin dışından git' : 'Hızını koru, araçlar arasında aralık bırak', u];

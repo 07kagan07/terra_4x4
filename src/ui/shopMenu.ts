@@ -1,11 +1,13 @@
-import { blowOf, inSlot, lampReach, partName, priceOf, SELL_BACK, SLOTS, swapCost, tankOf, TRAILER, tuned, tyreGrip, UPGRADES, withPart, type UpgradeId, type UpgradeSet } from '../game/upgrades';
+import { blowOf, inSlot, lampReach, partName, priceOf, SELL_BACK, SLOTS, swapCost, tankOf, tuned, tyreGrip, UPGRADES, withPart, type UpgradeId, type UpgradeSet } from '../game/upgrades';
+import { steady, trailerKind, TRAILERS, type TrailerId, type TrailerKind } from '../game/vans';
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 
 export interface Damage { icon: string; text: string; cost: number }
-export interface ShopView { vehicle: VehicleId; money: number; own: UpgradeSet; trailer: boolean; damage: Damage[]; pick: string | null; look: UpgradeId | null }
+export interface ShopView { vehicle: VehicleId; money: number; own: UpgradeSet; vans: ReadonlySet<TrailerId>; hitched: TrailerId | null; /** the one in the hall */ van: TrailerId; loaded: boolean; damage: Damage[]; pick: string | null; look: UpgradeId | null }
 interface Deps {
   pick: (id: string | null) => void;
-  look: (part: UpgradeId | null) => void;
+  look: (part: string | null) => void;
+  sell: () => void;
   act: () => void;
   leave: () => void;
   drag: (dx: number, dy: number) => void;
@@ -24,6 +26,14 @@ const STATS: Array<[string, (v: VehicleId, s: UpgradeSet) => number, number, (n:
   ['Yakıt deposu', (_, s) => 70 * tankOf(s), 150, (n) => `${Math.round(n)} L`],
   ['Karter dayanımı', (_, s) => 100 - blowOf(s) * 50, 100, (n) => `%${Math.round(n)}`],
   ['Far menzili', (_, s) => lampReach(s), 290, (n) => `${Math.round(n)} m`]
+];
+
+/** The same for trailers */
+const HAULS: Array<[string, (t: TrailerKind) => number, number, (n: number) => string]> = [
+  ['Taşıma', (t) => t.kg, 3200, (n) => `${n.toLocaleString('tr')} kg`],
+  ['Çamurda gidiş', (t) => 60 / t.soft, 120, (n) => (n > 90 ? 'Çok iyi' : n > 56 ? 'Orta' : 'Zor')],
+  ['Devrilmezlik', (t) => 60 * steady(t), 90, (n) => (n > 70 ? 'Çok iyi' : n > 65 ? 'İyi' : 'Orta')],
+  ['Kendi freni', (t) => (t.brakes ? 1 : 0), 1, (n) => (n ? 'Var' : 'Yok')]
 ];
 
 /** Names that would not fit beside the name of the place */
@@ -59,7 +69,8 @@ export class ShopMenu {
       if (b.hasAttribute('data-leave')) this.d.leave();
       else if (b.hasAttribute('data-act')) this.d.act();
       else if (b.hasAttribute('data-none')) this.d.pick(null);
-      else if (b.dataset.part !== undefined) this.d.look((b.dataset.part || null) as UpgradeId | null);
+      else if (b.dataset.part !== undefined) this.d.look(b.dataset.part || null);
+      else if (b.hasAttribute('data-sell')) this.d.sell();
       else if (b.dataset.id) this.d.pick(b.dataset.id);
     });
     let last: { id: number; x: number; y: number } | null = null;
@@ -77,13 +88,13 @@ export class ShopMenu {
     for (const k of ['pointerup', 'pointercancel'] as const) this.root.addEventListener(k, (e) => { if (last?.id === e.pointerId) last = null; });
     window.addEventListener('keydown', (e) => {
       if (!this.open || !this.view) return;
-      const { pick, look } = this.view, all = [...this.list.querySelectorAll<HTMLButtonElement>('button')], at = pick ? all.findIndex((b) => b.dataset.part === (look ?? '')) : this.cursor;
+      const { pick } = this.view, look = pick === 'trailer' ? this.view.van : this.view.look, all = [...this.list.querySelectorAll<HTMLButtonElement>('button')], at = pick ? all.findIndex((b) => b.dataset.part === (look ?? '')) : this.cursor;
       const cols = getComputedStyle(this.list).gridTemplateColumns.split(' ').length;
       const step = ({ ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols } as Record<string, number>)[e.code];
       if (step) {
         const to = at < 0 ? 0 : Math.min(all.length - 1, Math.max(0, at + step));
         if (!pick) { this.cursor = to; all.forEach((b, i) => b.classList.toggle('sel', i === to)); }
-        else if (all[to] && to !== at) this.d.look((all[to].dataset.part || null) as UpgradeId | null);
+        else if (all[to] && to !== at) this.d.look(all[to].dataset.part || null);
       } else if (e.code === 'Enter' && !e.repeat) {
         if (!pick) { if (all[at]) this.d.pick(all[at].dataset.id!); }
         else { const b = this.info.querySelector<HTMLButtonElement>('[data-act]'); if (b && !b.disabled) this.d.act(); }
@@ -118,11 +129,12 @@ export class ShopMenu {
     this.money.textContent = lira(money);
     const slot = SLOTS.find((q) => q.id === pick), button = (label: string, can: boolean): string => `<div class="shop-act"><button type="button" class="dt-btn" data-none>‹ Geri</button><button type="button" class="go" data-act${can ? '' : ' disabled'}>${label}</button></div>`;
     this.card.classList.toggle('one', !!pick);
+    this.card.classList.toggle('vans', pick === 'trailer');
     if (!pick) {
       const row = (id: string, icon: string, name: string, side: string, cls: string): string => `<button type="button" data-id="${id}" class="${cls}"><span>${icon}</span><b>${name}</b><em>${side}</em></button>`;
       this.list.innerHTML = row('repair', '🔧', 'Tamir ve bakım', v.damage.length ? (bill ? lira(bill) : 'Ücretsiz') : 'Sağlam', v.damage.length ? 'mend' : 'own') +
         SLOTS.map((q) => { const on = inSlot(own, q); return row(q.id, q.icon, q.name, on ? SHORT[on] ?? partName(on) : 'Standart', on ? 'own' : ''); }).join('') +
-        row('trailer', TRAILER.icon, TRAILER.name, v.trailer ? 'Senin' : lira(TRAILER.price), v.trailer ? 'own' : TRAILER.price > money ? 'dear' : '');
+        row('trailer', '🚛', 'Römorklar', v.hitched ? `Takılı: ${trailerKind(v.hitched)!.kg.toLocaleString('tr')} kg` : v.vans.size ? `${v.vans.size} depoda` : 'Yok', v.hitched ? 'own' : '');
       this.info.innerHTML = `<p class="hint">${VEHICLE_SPECS[v.vehicle].displayName}. Bir bölüm seç: önce araçta takılı olanı gör, sonra parçaları tek tek dene. Aracı döndürmek için sürükle.</p>`;
       this.cursor = -1;
       return;
@@ -135,9 +147,10 @@ export class ShopMenu {
       return;
     }
     if (!slot) {
-      this.info.innerHTML = `<h3>${TRAILER.name}${v.trailer ? ' <small>senin</small>' : ''}</h3><p>${TRAILER.text}</p>${v.trailer
-        ? button(`Geri sat • +${lira(TRAILER.price * SELL_BACK)}`, true)
-        : button(money >= TRAILER.price ? `Satın al • ${lira(TRAILER.price)}` : `${lira(TRAILER.price - money)} eksik`, money >= TRAILER.price)}`;
+      const t = trailerKind(v.van)!, on = v.hitched === t.id, mine = v.vans.has(t.id), w = (n: number, full: number): number => Math.min(100, Math.round((n / full) * 100));
+      this.list.innerHTML = `<h3>🚛 Römorklar</h3>` + TRAILERS.map((q) => `<button type="button" data-part="${q.id}" class="${v.vans.has(q.id) ? 'own' : ''}${q.id === t.id ? ' sel' : ''}"><b>${q.name}</b><em>${v.hitched === q.id ? 'Takılı' : v.vans.has(q.id) ? 'Depoda' : lira(q.price)}</em></button>`).join('');
+      const main = on ? button('Çıkar, depoya koy', !v.loaded) : mine ? button('Araca tak', !v.loaded) : button(v.loaded ? 'Önce yükü teslim et' : money >= t.price ? `Satın al • ${lira(t.price)}` : `${lira(t.price - money)} eksik`, !v.loaded && money >= t.price);
+      this.info.innerHTML = `<p>${t.text}</p>${HAULS.map(([name, f, full, text]) => `<div class="bar"><span>${name}</span><i style="--a:${w(f(t), full)}%;--b:${w(f(t), full)}%"></i><b>${text(f(t))}</b></div>`).join('')}${mine ? main.replace('</div>', `<button type="button" class="dt-btn" data-sell${on && v.loaded ? ' disabled' : ''}>Sat +${lira(t.price * SELL_BACK)}</button></div>`) : main}`;
       return;
     }
     // One place on the truck: everything that fits there, first the factory part

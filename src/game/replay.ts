@@ -244,9 +244,9 @@ export class Replay {
       P.extras.set(cargoKind(a.cargo)?.id ?? null, partSet(a.parts));
       P.rig.syncFromRemotePose(s);
       const t = RemoteTrailer.valid(a.trailer);
-      if (!t || (P.trailer && P.trailer.goods !== t[6])) { P.trailer?.dispose(); P.trailer = null; }
+      if (!t || (P.trailer && P.trailer.look !== RemoteTrailer.look(t))) { P.trailer?.dispose(); P.trailer = null; }
       if (t) {
-        P.trailer ??= new RemoteTrailer(this.d.scene, `replay-${a.id}`, t[6] as CargoId);
+        P.trailer ??= new RemoteTrailer(this.d.scene, `replay-${a.id}`, t);
         const rear = -spec.wheelbase * spec.frontWeightBias - spec.rearOverhang;
         P.trailer.update(dt, t, new THREE.Vector3(0, -spec.cgHeight + spec.groundClearance + 0.25, rear).applyQuaternion(s.quaternion).add(s.position));
       }

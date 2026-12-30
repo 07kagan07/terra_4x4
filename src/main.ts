@@ -602,6 +602,8 @@ class OffroadProvingGroundApp {
       physics: () => this.physics, vehicle: () => this.activeVehicleId,
       refuse: () => (this.lift.busy ? 'Helikopter işini bitirsin, sonra gel' : this.physics.winch.active || this._externalWinchConstraints.length || this.wreckRopes.length ? 'Önce vinç halatını çöz' : null),
       hitched: () => Boolean(this.jobs.trailer),
+      hauling: () => this.jobs.hauling,
+      truckShown: (on) => { this.visual.root.visible = on; },
       place: (x, z, heading) => {
         this.physics.resetAt(x, z, heading, this.world);
         this.syncInterpToCurrent();
@@ -1657,7 +1659,7 @@ class OffroadProvingGroundApp {
     if (team && moving > 1.5 && this.elapsed > this.slopeAt) {
       this.slopeAt = this.elapsed + 1.5;
       const x = p.position.x, z = p.position.z, k = 38 / moving, y = this.world.sampleGround(x, z).height, a = this.world.sampleGround(x + p.velocity.x * k, z + p.velocity.z * k).height;
-      if (y - a > 5.2 && t.held < 200) { this.slopeAt = this.elapsed + 240; this.hud.showAlert('⛰️ Dik iniş: arkadaşın römorkun arkasına halat bağlayıp seni tutabilir', 'warn', 5500); }
+      if (this.jobs.hauling && y - a > 5.2 && t.held < 200) { this.slopeAt = this.elapsed + 240; this.hud.showAlert('⛰️ Dik iniş: arkadaşın römorkun arkasına halat bağlayıp seni tutabilir', 'warn', 5500); }
     }
   }
 
@@ -1711,7 +1713,7 @@ class OffroadProvingGroundApp {
     if (this.lift.phase !== 'off') return say(this.lift.busy ? 'Helikopter zaten iş başında' : 'Helikopter daha yeni ayrılıyor, biraz bekle');
     if (!t) return say('Helikopter oraya inemez, arabayla gitmelisin');
     if (!t.can) return say(`${t.name}: ${t.text}`);
-    if (this.jobs.cargoOnBoard || this.jobs.trailer) return say('Yük varken helikopter aracı kaldıramaz, önce teslim et');
+    if (this.jobs.cargoOnBoard || this.jobs.hauling) return say('Yük varken helikopter aracı kaldıramaz, önce teslim et');
     if (p.winch.active || this._externalWinchConstraints.length) return say('Önce vinç halatını çöz');
     if (p.velocity.length() > 1.2) return say('Helikopter için önce dur');
     const s = this.world.spawns[id];
@@ -1724,7 +1726,7 @@ class OffroadProvingGroundApp {
   /** The hook is in: now it is paid for */
   private payFlight(): boolean {
     const p = this.physics;
-    if (this.jobs.cargoOnBoard || this.jobs.trailer || p.winch.active || this._externalWinchConstraints.length) { this.hud.showAlert('Araç serbest değil, helikopter geri döndü', 'warn', 3600); return false; }
+    if (this.jobs.cargoOnBoard || this.jobs.hauling || p.winch.active || this._externalWinchConstraints.length) { this.hud.showAlert('Araç serbest değil, helikopter geri döndü', 'warn', 3600); return false; }
     this.career.pay(this.liftPrice);
     this.audio.playWinchClank(true);
     p.velocity.set(0, 0, 0);
@@ -1777,6 +1779,7 @@ class OffroadProvingGroundApp {
       p.forwardSpeedMs = 0;
       p.speedKmh = l.velocity.length() * 3.6;
       this.hangWheels(dt);
+      this.jobs.trailer?.hang(dt);
     }
     if (!this.heli) return;
     if (l.busy) {
@@ -2195,7 +2198,7 @@ class OffroadProvingGroundApp {
         break;
       }
     }
-    if (!occupied || this.queueOnTrail(8 * Math.max(1, slot))) return;
+    if (!occupied || this.queueOnTrail((this.inRegion ? 13 : 8) * Math.max(1, slot))) return;
     this._fwd.set(0, 0, 1).applyQuaternion(this.physics.quaternion);
     const heading = Math.atan2(this._fwd.x, this._fwd.z);
     const rightX = Math.cos(heading);
@@ -3275,6 +3278,8 @@ class OffroadProvingGroundApp {
     this.condition.level = !this.mp.mayControlRoom() && this.roomDamage !== null ? this.roomDamage : this.input.settings.damage;
     this.condition.update(busy || onRope ? 0 : simDt, this.physics, busy ? 0 : this.physics.impactSpeed);
     this.care.update(simDt, this.physics, at.heading, this.repairs, !busy);
+    this.jobs.lent = this.loan !== null;
+    if (this.driving && !busy && !onRope && !this.isLoadingMap) this.jobs.tend(this.physics);
     if (!busy && !onRope) this.jobs.update(simDt, this.physics, this.activeVehicleId, this.physics.impactSpeed, at.heading);
     this.story.update(rawDt);
     if (this.driving && !busy && !onRope && !this.stage) this.sos.update(simDt, this.physics, at.heading, this.physics.impactSpeed);

@@ -577,9 +577,9 @@ export class RemotePlayerManager {
   /** Goods too heavy for the bed of a friend's truck */
   private updateTrailer(entry: RemotePeerEntry, dt: number): void {
     const t = RemoteTrailer.valid(entry.snapshots[entry.snapshots.length - 1].state.tl);
-    if (entry.trailer && entry.trailer.goods !== t?.[6]) { entry.trailer.dispose(); entry.trailer = undefined; }
+    if (entry.trailer && (!t || entry.trailer.look !== RemoteTrailer.look(t))) { entry.trailer.dispose(); entry.trailer = undefined; }
     if (!t) return;
-    entry.trailer ??= new RemoteTrailer(this.scene, entry.profile.id, t[6] as CargoId, this.world);
+    entry.trailer ??= new RemoteTrailer(this.scene, entry.profile.id, t, this.world);
     entry.trailer.update(dt, t, entry.rearAnchor.position);
     this.colliders.push(entry.trailer.collider);
   }

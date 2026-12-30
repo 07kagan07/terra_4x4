@@ -1,6 +1,6 @@
 import type { RoomJob } from '../net/multiplayerTypes';
 import { projectDone, type Built, type Need, type Project, type RegionNet } from '../world/regionNet';
-import { isHeavy } from './cargo';
+import { isHeavy, isHuge } from './cargo';
 
 /**
  * Work on the large map is never made up: every job is one load that some place is waiting for. This hands the open
@@ -34,10 +34,10 @@ export function shareOut(R: RegionNet, b: Built, day: string, slots: string[], c
     const begun = p.place === 'ticaret' ? -9 : p.needs.some((n) => (b[n.slot] ?? 0) > 0) ? 0.4 : 0;
     return p.needs.filter((n) => (n.ready?.(b) ?? true) && rest(n) > 0).map((n) => ({ n, v: 0.6 * hash(`${day}${n.slot}`) + cost(n) - begun }));
   }).sort((p, q) => p.v - q.v).map((o) => o.n);
-  const give = (kind: string, fits: (n: Need) => boolean, again = false): void => {
+  const give = (kind: string, fits: (n: Need, slot: string) => boolean, again = false): void => {
     for (const s of slots) {
       if (s[0] !== kind || busy.has(s)) continue;
-      const free = list.filter((n) => fits(n) && (again || rest(n) > 0)), ends = Object.values(out).map((v) => list.find((n) => n.slot === v)?.to);
+      const free = list.filter((n) => fits(n, s) && (again || rest(n) > 0)), ends = Object.values(out).map((v) => list.find((n) => n.slot === v)?.to);
       const n = free.find((o) => !ends.includes(o.to)) ?? free[0];
       if (!n) continue;
       out[s] = n.slot;
@@ -47,7 +47,8 @@ export function shareOut(R: RegionNet, b: Built, day: string, slots: string[], c
   const light = (n: Need): boolean => !isHeavy(n.cargo) && !summit(n) && n.cargo !== 'medic', most = Math.max(0, ...list.filter(light).map(rest));
   give('k', (n) => n.cargo === 'medic');
   give('z', summit);
-  give('g', (n) => isHeavy(n.cargo) && !summit(n));
+  // The last of these slots is for the low loader
+  give('g', (n, s) => isHeavy(n.cargo) && isHuge(n.cargo) === (s === 'g2') && !summit(n));
   // Everybody in the crew brings one
   give('d', (n) => light(n) && rest(n) >= Math.min(crowd, most));
   give('h', (n) => light(n) || (n.cargo === 'medic' && crowd < 2));

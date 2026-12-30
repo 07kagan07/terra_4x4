@@ -57,11 +57,9 @@ export const priceOf = (id: UpgradeId | null): number => UPGRADES.find((u) => u.
 /** What a change costs; the old part is taken back for half its price. Below zero = money back */
 export const swapCost = (from: UpgradeId | null, to: UpgradeId | null): number => (from === to ? 0 : priceOf(to) - Math.round(priceOf(from) * SELL_BACK));
 
-/** Bought once, for every truck */
-export const TRAILER = { icon: '🚛', name: 'Römork', text: 'Kasaya sığmayan ağır yükleri taşır, çok daha iyi kazandıran işleri açar. Bir kere alınır, bütün araçlarında kullanılır.', price: 9000 };
 /** Share of the price that comes back */
 export const SELL_BACK = 0.5;
-export const partName = (id: string): string => (id === 'trailer' ? TRAILER.name : UPGRADES.find((u) => u.id === id)?.name ?? id);
+export const partName = (id: string): string => (id === 'trailer' ? 'Römork' : UPGRADES.find((u) => u.id === id)?.name ?? id);
 
 export type UpgradeSet = ReadonlySet<UpgradeId>;
 export const packUpgrades = (s: UpgradeSet): number => UPGRADES.reduce((m, u, i) => m | (s.has(u.id) ? 1 << i : 0), 0);

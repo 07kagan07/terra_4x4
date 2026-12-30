@@ -17,7 +17,7 @@ export function regionPage(jobs: Jobs): HTMLElement {
 
 /** The large map: every land with its repairs and its places, each place with the stage it is working on */
 function growPage(jobs: Jobs, box: HTMLElement): HTMLElement {
-  const all = jobs.projects.filter((o) => o.p.place !== 'ticaret'), trade = jobs.projects.find((o) => o.p.place === 'ticaret');
+  const all = jobs.projects.filter((o) => o.p.place !== 'ticaret'), [trade, works] = jobs.projects.filter((o) => o.p.place === 'ticaret');
   // Repairs carry the number of their part in the counter, places its letter
   const land = (o: Row): string => (o.p.place ? (o.p.place === 'kamp' ? 'm' : o.p.place[0]) : 'bvok'[Math.floor(Number(o.p.needs[0].slot.slice(1)) / 6)]);
   const shut = (o: Row): string => (!o.done && o.p.after && !jobs.opened(o.p) ? ` • ${o.p.after}` : '');
@@ -31,6 +31,6 @@ function growPage(jobs: Jobs, box: HTMLElement): HTMLElement {
     return `<h4 class="rg-land">${title} <span>${mine.filter((o) => o.done).length}/${mine.length}</span></h4><div class="work-list region-list">${rows.sort((a, b) => a.v - b.v).map((r) => r.html).join('')}</div>`;
   }).join('');
   const done = all.filter((o) => o.done).length;
-  box.innerHTML = `<p class="work-note">Diyarın tamamı: <b>%${Math.floor((done / all.length) * 100)}</b> (${done}/${all.length}). Taşıdığınız her yük bir yeri onarır ya da büyütür. İlerleme kaydedilir, yarın kaldığınız yerden devam edersiniz.</p>${trade && !jobs.waits(trade.p) ? card(trade.p.icon, trade.p.name, trade.p.gain, '') : ''}${html}`;
+  box.innerHTML = `<p class="work-note">Diyarın tamamı: <b>%${Math.floor((done / all.length) * 100)}</b> (${done}/${all.length}). Taşıdığınız her yük bir yeri onarır ya da büyütür. İlerleme kaydedilir, yarın kaldığınız yerden devam edersiniz.</p>${trade && !jobs.waits(trade.p) ? card(trade.p.icon, trade.p.name, trade.p.gain, '') : ''}${works && jobs.opened(works.p) ? card(works.done ? '✅' : works.p.icon, works.p.name, `${works.p.gain}${works.done ? '' : ' • 3.000 kg taşıyan römork ister'}`, works.done ? '' : bars(works.needs), works.done ? ' own' : '') : ''}${html}`;
   return box;
 }
