@@ -95,6 +95,8 @@ export class Trailer {
   /** 0 = cold brakes, from 1 on they fade */
   heat = 0;
   private over = 0;
+  /** Yaw, pitch and roll one step ago: drawn between the steps like the truck */
+  private readonly was = [0, 0, 0];
   mass: number;
   goods: CargoId | null = null;
   /** Weight of the goods */
@@ -155,6 +157,7 @@ export class Trailer {
     this.over = this.tip = 0;
     this.fallen = false;
     this.settle(1);
+    this.was[0] = this.yaw; this.was[1] = this.pitch; this.was[2] = this.roll;
   }
 
   /** Under the helicopter: it swings in behind the truck and hangs down from the hook */
@@ -166,6 +169,7 @@ export class Trailer {
     this.roll -= this.roll * k;
     this.x = b.x - Math.sin(this.yaw) * L; this.z = b.z - Math.cos(this.yaw) * L; this.y = b.y - BALL + Math.sin(this.pitch) * L;
     this.vx = this.vz = this.w = 0;
+    this.was[0] = this.yaw; this.was[1] = this.pitch; this.was[2] = this.roll;
   }
 
   /** Height and lean from the ground under the wheels */
@@ -178,6 +182,7 @@ export class Trailer {
   }
 
   step(dt: number): void {
+    this.was[0] = this.yaw; this.was[1] = this.pitch; this.was[2] = this.roll;
     const LONG = this.kind.long, TAIL = tailOf(this.kind), p = this.truck, W = this.world, m = this.mass, ball = p.getRearHookWorldPos(this.ball);
     if (Math.hypot(ball.x - this.x, ball.z - this.z) > LONG + 1.6 || Math.abs(ball.y - BALL - this.y) > 2.6) this.place();
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw), I = m * 1.9;
@@ -185,7 +190,13 @@ export class Trailer {
     const cx = this.x + s * LONG, cz = this.z + c * LONG;
     this.arm.copy(ball).sub(p.position);
     const bv = this.back.crossVectors(p.angularVelocity, this.arm).add(p.velocity);
-    let fx = (ball.x - cx) * K + (bv.x - this.vx - this.w * LONG * c) * C, fz = (ball.z - cz) * K + (bv.z - this.vz + this.w * LONG * s) * C;
+    const J = (p as unknown as { invInertiaBody: THREE.Vector3 }).invInertiaBody, D = C + K * dt;
+    const ex = (ball.x - cx) * K + (bv.x - this.vx - this.w * LONG * c) * D, ez = (ball.z - cz) * K + (bv.z - this.vz + this.w * LONG * s) * D;
+    // The force as it is at the end of the step. Taken from its beginning, a spring this stiff throws a light trailer to
+    // and fro with every step: it trembled. (A00, A01, A11) = how far both ends give way to a force in the plane
+    const give = 1 / m + 1 / (p.spec.massKg + p.loadKg) + this.arm.y * this.arm.y * J.x, tw = (LONG * LONG) / I, ax = this.arm.x, az = this.arm.z, e = D * dt;
+    const A00 = 1 + e * (give + tw * c * c + J.y * az * az), A11 = 1 + e * (give + tw * s * s + J.y * ax * ax), A01 = -e * (tw * c * s + J.y * ax * az), det = A00 * A11 - A01 * A01;
+    let fx = (A11 * ex - A01 * ez) / det, fz = (A00 * ez - A01 * ex) / det;
     const all = Math.hypot(fx, fz);
     if (all > MOST) { fx *= MOST / all; fz *= MOST / all; }
 
@@ -231,7 +242,7 @@ export class Trailer {
     this.settle(Math.min(1, dt * 14));
 
     // The same force back on the truck, and a tenth of the weight on the ball
-    const up = fx * s + fz * c, F = this.f.set(-fx, -up * Math.tan(-this.pitch) - m * 0.08 * 9.81, -fz), q = p.quaternion, J = (p as unknown as { invInertiaBody: THREE.Vector3 }).invInertiaBody;
+    const up = fx * s + fz * c, F = this.f.set(-fx, -up * Math.tan(-this.pitch) - m * 0.08 * 9.81, -fz), q = p.quaternion;
     p.velocity.addScaledVector(F, dt / (p.spec.massKg + p.loadKg));
     this.turn.crossVectors(this.arm, F);
     this.turn.y += lock;
@@ -269,9 +280,10 @@ export class Trailer {
   }
 
   /** Hung on the truck as it is drawn */
-  draw(pos: THREE.Vector3, quat: THREE.Quaternion, dt: number): void {
+  draw(pos: THREE.Vector3, quat: THREE.Quaternion, dt: number, part = 1): void {
     const p = this.truck, b = this.back.copy(p.getRearHookWorldPos(this.back)).sub(p.position).applyQuaternion(this.inv.copy(p.quaternion).invert()).applyQuaternion(quat).add(pos);
-    this.visual.set(b.x, b.y, b.z, this.yaw, this.pitch, this.roll, (this.vx * Math.sin(this.yaw) + this.vz * Math.cos(this.yaw)) * dt);
+    const [y, i, r] = this.was;
+    this.visual.set(b.x, b.y, b.z, y + (this.yaw - y) * part, i + (this.pitch - i) * part, r + (this.roll - r) * part, (this.vx * Math.sin(this.yaw) + this.vz * Math.cos(this.yaw)) * dt);
     this.visual.brake(p.brakeHeatW > 800);
   }
 

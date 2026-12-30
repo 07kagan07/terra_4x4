@@ -2190,7 +2190,9 @@ class OffroadProvingGroundApp {
     this.interpPose.driveshaftAngle = ds;
   }
 
+  private interpPart = 1;
   private computeInterpolatedPose(alpha: number): void {
+    this.interpPart = alpha;
     this.interpPos.lerpVectors(this.prevPos, this.physics.position, alpha);
     this.interpQuat.slerpQuaternions(this.prevQuat, this.physics.quaternion, alpha);
     for (let i = 0; i < 4; i++) {
@@ -3821,7 +3823,7 @@ class OffroadProvingGroundApp {
     }
 
     this.jobs.guide.frame(this.camera, this.interpPos, this.photo.open || busy || this.stage !== null);
-    this.jobs.trailer?.draw(this.shop.outside?.p ?? this.interpPos, this.shop.outside?.q ?? this.interpQuat, rawDt);
+    this.jobs.trailer?.draw(this.shop.outside?.p ?? this.interpPos, this.shop.outside?.q ?? this.interpQuat, rawDt, this.interpPart);
     if (this.mp.isConnected() && !this.replay.on) this.remotePlayers.seat(this.mp.localId, this.jobs.trailer);
     this.renderer.render(this.scene, this.camera);
   };
