@@ -17,6 +17,10 @@ export class Righting {
   helped = 0;
   private wasLying = false;
   private catch = 0;
+  /** Seconds the last pull still holds while the rope hangs slack for a moment, and how that pull was */
+  private hold = 0;
+  private lastSide = 0;
+  private lastSign = 1;
   private readonly at = new THREE.Vector3();
   private readonly rot = new THREE.Quaternion();
   private readonly up = new THREE.Vector3();
@@ -25,6 +29,8 @@ export class Righting {
   private readonly hook = new THREE.Vector3();
   private readonly turn = new THREE.Vector3();
   private readonly inv = new THREE.Quaternion();
+  private readonly arm = new THREE.Vector3();
+  private readonly line = new THREE.Vector3();
 
   /** `ropes`: ends of the ropes on this truck, with the pull on each (N) */
   step(dt: number, p: VehiclePhysics, ropes: ReadonlyArray<{ end: THREE.Vector3; hook: 'front' | 'rear'; n: number }>): void {
@@ -42,25 +48,42 @@ export class Righting {
       p.angularVelocity.addScaledVector(f, p.angularVelocity.dot(f) * (Math.exp(-5 * dt) - 1));
     }
     this.catch = Math.max(0, this.catch - dt);
-    if (up.y > 0.7 || !ropes.length || !this.wasLying) { this.helped = Math.max(0, this.helped - dt * 0.4); return; }
+    if (up.y > (this.helped > 0 ? 0.88 : 0.7) || !ropes.length || !this.wasLying) { this.helped = Math.max(0, this.helped - dt * 0.4); return; }
     const f = this.fwd.set(0, 0, 1).applyQuaternion(p.quaternion), J = (p as unknown as { invInertiaBody: THREE.Vector3 }).invInertiaBody;
+    // Several ropes work together: they agree on one way round, and are not stronger than one good winch
+    let pull = 0, side = 0, over = 0, own = 0;
     for (const r of ropes) {
       if (r.n < 600) continue;
       const d = this.to.copy(r.end).sub(p.getHookWorldPos(r.hook, this.hook));
+      this.line.copy(d).normalize();
       d.y = 0;
       const far = d.length();
       if (far < 0.5) continue;
       d.divideScalar(far);
-      const flat = Math.hypot(f.x, f.z) || 1, side = Math.abs(d.x * f.z - d.z * f.x) / flat;
-      if (side < 0.45) { this.along = true; continue; }
+      const flat = Math.hypot(f.x, f.z) || 1, across = (d.x * f.z - d.z * f.x) / flat;
+      if (Math.abs(across) < 0.45) { this.along = true; continue; }
+      pull += r.n;
+      side = Math.min(1, side + Math.abs(across));
+      over += across * r.n;
+      own += this.arm.copy(this.hook).sub(p.position).cross(this.line).dot(f) * r.n;
+    }
+    const slack = pull <= 0 && this.hold > 0;
+    this.hold = pull > 0 ? 1.5 : Math.max(0, this.hold - dt);
+    if (pull > 0 || slack) {
       // As if the rope lay round the middle: it may not swing the truck in line with itself
       p.angularVelocity.y *= Math.exp(-25 * dt);
       // Up again the short way; from the roof towards whoever pulls
-      const short = f.x * up.z - f.z * up.x, sign = up.y > -0.8 ? (short < 0 ? 1 : -1) : (d.x * f.z - d.z * f.x > 0 ? -1 : 1);
+      const short = f.x * up.z - f.z * up.x, turning = p.angularVelocity.dot(f);
+      const sign = slack ? this.lastSign : up.y > -0.8 ? (short < 0 ? 1 : -1) : Math.abs(turning) > 0.15 ? Math.sign(turning) : over > 0 ? -1 : 1;
+      if (slack) side = this.lastSide;
+      this.lastSide = side;
+      this.lastSign = sign;
       this.helped = Math.min(3, this.helped + dt);
-      const speed = p.angularVelocity.dot(f) * sign;
-      if (speed > QUICK) continue;
-      this.turn.copy(f).multiplyScalar(sign * Math.max(Math.min(38000, r.n) * ARM, p.spec.massKg * 15) * side * (1 - Math.max(0, speed) / QUICK));
+      const speed = turning * sign;
+      if (speed > QUICK) return;
+      // The rope lies over the body: what it does at the bumper must not hold the truck down
+      const against = Math.min(60000, Math.max(0, -own * sign));
+      this.turn.copy(f).multiplyScalar(sign * (Math.max(Math.min(38000, pull) * ARM, p.spec.massKg * 15) * side + against) * (1 - Math.max(0, speed) / QUICK));
       this.turn.applyQuaternion(this.inv.copy(p.quaternion).invert()).multiply(J).applyQuaternion(p.quaternion);
       p.angularVelocity.addScaledVector(this.turn, dt);
     }
@@ -76,5 +99,5 @@ export class Righting {
     return by;
   }
 
-  reset(): void { this.wasLying = this.lying = this.along = false; this.helped = this.catch = 0; }
+  reset(): void { this.wasLying = this.lying = this.along = false; this.helped = this.catch = this.hold = 0; }
 }

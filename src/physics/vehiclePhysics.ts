@@ -914,6 +914,12 @@ export class VehiclePhysics {
         ct.up.multiplyScalar(cosT).addScaledVector(this._left, -sinT);
       }
       ct.solve(w, spec, world, this.flats & (1 << i) ? flat : carc);
+      // On the edge of its tread a tyre folds and slides: it takes a fall, but does not throw the truck back up
+      const askew = ct.sumF > 1 ? Math.min(1, Math.max(0, (Math.abs(ct.left.dot(ct.normal)) - 0.47) / 0.25)) : 0;
+      if (askew > 0) {
+        const off = this._v4.copy(ct.hub).sub(this.position), away = this._v5.crossVectors(this.angularVelocity, off).add(this.velocity).dot(ct.normal);
+        if (away > 0) ct.ease(1 - askew * Math.min(0.85, away * 1.7));
+      }
       if (ct.waterDepth > maxWaterDepth) maxWaterDepth = ct.waterDepth;
     }
     this.rearAxleTiltDeg = (tilt * 180) / Math.PI;
@@ -1307,6 +1313,26 @@ export class VehiclePhysics {
         this._forceAcc.add(fPush);
         this._torqueAcc.add(rVec.cross(fPush));
       }
+    }
+
+    // Wheels that lie on their side: the round of the tyre rests on the ground like a body, not on its springs
+    for (let i = 0; i < 4; i++) {
+      const ct = this.contacts[i], lies = 1 - ct.stands;
+      if (lies <= 0) continue;
+      const hub = this.wheels[i].worldHubPos, round = spec.tireWidth * 0.5, n = this._v2;
+      world.sampleGround(hub.x, hub.z, n);
+      // From the hub to the lowest place of the tyre, within the plane of the wheel
+      const low = this._v1.copy(ct.left).multiplyScalar(n.dot(ct.left)).sub(n), l = low.length();
+      low.multiplyScalar((tireR - round) / Math.max(0.2, l)).add(hub);
+      const s = world.sampleGround(low.x, low.z, n), pen = (s.height + round - low.y) * n.y;
+      if (pen <= 0) continue;
+      const r = this._v3.copy(low).sub(this.position).addScaledVector(n, -round), v = this._v4.crossVectors(this.angularVelocity, r).add(this.velocity), vn = v.dot(n);
+      const soft = s.surface === 'mud' || s.surface === 'soupy_bog' || s.surface === 'sand' || s.surface === 'snow';
+      const press = Math.min(60000, Math.max(0, pen * (soft ? 45000 : 90000) - vn * 7000)) * lies;
+      const push = this._v5.copy(n).multiplyScalar(press), slide = v.addScaledVector(n, -vn), speed = slide.length();
+      if (speed > 1e-5) push.addScaledVector(slide, -Math.min(press * 0.6, speed * 12000 * lies) / speed);
+      this._forceAcc.add(push);
+      this._torqueAcc.add(r.cross(push));
     }
 
     // 6. Air and water

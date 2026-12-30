@@ -20,6 +20,9 @@ export const ARC_FREE = -0.06;
 /** Share of a heap's height that carries the wheel; the rest is loose and gives way. */
 const HEAP_FIRM = 0.35;
 
+/** The wheel stands on its tread above this lean (cosine to the ground), and lies on its side below that one */
+const STANDS = 0.62, LIES = 0.3;
+
 /** Tyre data that only depends on pressure; filled in once per step. */
 export interface CarcassParams {
   kBase: number;
@@ -43,6 +46,8 @@ export class WheelContact {
   kTan = 0;
   cTire = 0;
   sumF = 0;
+  /** 1 = carried by the tread .. 0 = lies on its side, where the tyre is held as a plain body instead */
+  stands = 1;
   maxIndent = 0;
   waterDepth = 0;
   /** World height of the water surface over this wheel; far below ground when dry. */
@@ -111,7 +116,14 @@ export class WheelContact {
     let gnY = 0;
     let gnZ = 0;
 
-    if (this.up.y > 0.15) {
+    // A tilted wheel must not meet the ground all at once, deep inside it, when the truck comes back onto its wheels
+    this.stands = 1;
+    if (this.up.y < STANDS) {
+      world.sampleGround(this.hub.x, this.hub.z, this._sampleNormal);
+      const t = Math.max(0, Math.min(1, (Math.max(this.up.y, this.up.dot(this._sampleNormal)) - LIES) / (STANDS - LIES)));
+      this.stands = t * t * (3 - 2 * t);
+    }
+    if (this.up.y > 0.15 && this.stands > 0) {
       // Sample 13 lower-arc perimeter bins (-66°..+66°) + 5 key lateral tread pairs (23 samples/wheel)
       // Soft ground: the tyre squash f and the soil's sinkage z come from the same load. Following Bekker, the
       // squashed contact arc is that of a larger wheel, lift(s) = z / (z + f) * rho(s) above the rut floor: flat
@@ -349,10 +361,11 @@ export class WheelContact {
       if (sFlip.waterDepth > 0) waterY = sFlip.height + sFlip.waterDepth;
     }
 
-    this.fUp = fRadialUp;
-    this.fFwd = fRadialFwd;
-    this.kTan = kTireTangent;
-    this.cTire = cTire;
+    const share = this.stands;
+    this.fUp = fRadialUp * share;
+    this.fFwd = fRadialFwd * share;
+    this.kTan = kTireTangent * share;
+    this.cTire = cTire * share;
     this.sumF = sumF;
     this.maxIndent = rawMaxIndent;
     this.deepest = deepestIdx;
@@ -372,6 +385,9 @@ export class WheelContact {
       this.step = 0;
     }
   }
+
+  /** Takes a share off the push of the carcass */
+  ease(k: number): void { this.fUp *= k; this.fFwd *= k; this.kTan *= k; }
 
   /** After the hub has moved up by `dxHub`: tyre shape telemetry, contact point, normal and surface. */
   finish(w: WheelState, spec: VehicleSpec, dxHub: number, P: CarcassParams): void {
