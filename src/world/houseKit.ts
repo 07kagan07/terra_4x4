@@ -61,7 +61,18 @@ export function door(b: Build, x: number, y: number, w: number, h: number, leaf:
     b.use('plain', IRON, 0.45).box(0.035, 0.16, 0.02, x + w * 0.38, y + h * 0.47, 0.055).rod([x + w * 0.38, y + h * 0.52, 0.05], [x + w * 0.38, y + h * 0.52, 0.1], 0.012, 0.012, 6).rod([x + w * 0.4, y + h * 0.52, 0.1], [x + w * 0.26, y + h * 0.515, 0.1], 0.011, 0.011, 6);
     for (const v of [0.18, 0.88]) b.box(w * 0.42, 0.045, 0.015, x - w * 0.27, y + h * v, 0.06);
   });
-  if (o.step !== false) { const g = o.deep ?? 0.04; b.use('concrete', 0x8f8b83).box(w + 0.5, y - 0.04 + g, 0.42, x, -g, 0.3, { shade: [0.75, 1] }).box(w + 0.7, Math.max(0.1, y * 0.5) + g, 0.36, x, -g, 0.6, { shade: [0.7, 1] }); }
+  if (o.step === false) return;
+  const g = o.deep ?? 0.04;
+  if (g < 0.5) { b.use('concrete', 0x8f8b83).box(w + 0.5, y - 0.04 + g, 0.42, x, -g, 0.3, { shade: [0.75, 1] }).box(w + 0.7, Math.max(0.1, y * 0.5) + g, 0.36, x, -g, 0.6, { shade: [0.7, 1] }); return; }
+  // On a slope: a landing of planks and stairs along the wall, down into the ground
+  const n = Math.ceil((y + g) / 0.2), x1 = x + w / 2 + 0.25;
+  b.use('wood', 0x7a6248).box(w + 0.6, 0.09, 1, x, y - 0.12, 0.52, { grain: 'x' });
+  for (const [px, pz] of [[x - w / 2 - 0.2, 0.95], [x1 - 0.05, 0.95]]) b.box(0.12, y + g + 0.95, 0.12, px, -g, pz);
+  b.box(w + 0.6, 0.07, 0.07, x, y + 0.85, 0.95).box(w + 0.6, 0.06, 0.05, x, y + 0.42, 0.95);
+  for (let i = 1; i < n; i++) b.tone(0.85 + b.rnd(i + 70) * 0.3).box(0.29, 0.05, 0.86, x1 + i * 0.26 - 0.13, y - 0.06 - i * 0.2, 0.52);
+  const run = n * 0.26, fall = n * 0.2, k = Math.hypot(run, fall), a = -Math.atan2(fall, run);
+  b.tone(0.8); for (const z of [0.1, 0.94]) b.box(k, 0.2, 0.06, x1 + run / 2, y - 0.2 - fall / 2, z, { roll: a });
+  b.box(k, 0.07, 0.07, x1 + run / 2, y + 0.85 - fall / 2, 0.95, { roll: a }); for (let i = 3; i < n; i += 4) b.box(0.08, 1, 0.08, x1 + i * 0.26, y - 0.06 - i * 0.2, 0.95);
 }
 
 /** Snow that has slid together along the foot of a wall `len` metres long */
