@@ -60,6 +60,7 @@ import { TerrainParticleSystem } from './effects/particles';
 import { OffroadSoundEngine } from './audio/soundEngine';
 import { loadGameTextures, type GameTextures } from './render/groundLayers';
 import { installLightCulling } from './render/lightCulling';
+import { installFriendLamps } from './render/friendLamps';
 import { installSunShadow } from './render/sunShadow';
 import { ResolutionGovernor } from './render/resolutionGovernor';
 import { InputManager } from './controls/inputManager';
@@ -3771,6 +3772,7 @@ function showStartupError(err: unknown): void {
 
 installLightCulling();
 installSunShadow();
+installFriendLamps();
 void loadGameTextures().then((textures) => {
   const app = new OffroadProvingGroundApp(textures);
   if (new URLSearchParams(window.location.search).has('debug')) {

@@ -12,6 +12,8 @@ import { BELLY, Helicopter, RING, slingPoints, type HeliPose } from '../vehicles
 import { FarTracks } from './farTracks';
 import { TrackHistory } from './trackHistory';
 import { WinchAnchor } from '../world/testBenchTerrain';
+import { FriendLamps } from '../render/friendLamps';
+import { lampReach } from '../game/upgrades';
 import { cargoKind, partSet, TruckExtras, type CargoId } from '../game/cargo';
 import { RemoteTrailer } from '../game/trailer';
 import { rideOf, seatOn, type RideNetState } from '../game/carry';
@@ -209,7 +211,11 @@ export class RemotePlayerManager {
   constructor(
     private readonly scene: THREE.Scene,
     private world: GameWorld
-  ) {}
+  ) {
+    this.lamps = new FriendLamps(scene);
+  }
+
+  private readonly lamps: FriendLamps;
 
   /** All tracks were wiped away */
   clearTracks(): void { this.farTracks.clear(); this.history.clear(); }
@@ -660,6 +666,7 @@ export class RemotePlayerManager {
     this.colliders.length = 0;
     this.winchAnchors.length = 0;
     this.peerHookAnchors.length = 0;
+    this.lamps.begin();
 
     for (const entry of this.peers.values()) {
       const snaps = entry.snapshots;
@@ -766,6 +773,12 @@ export class RemotePlayerManager {
       const camDist = camera.position.distanceTo(entry.nameplate.position);
       pose.skipTireDeform = camDist > 22;
       entry.visual.syncFromRemotePose(pose);
+      if (pose.lightsOn && entry.visual.root.visible) {
+        this.lamps.add({
+          position: pose.position, quaternion: pose.quaternion, x: spec.width * 0.36, y: 0.98 - spec.cgHeight,
+          z: spec.wheelbase * (1 - spec.frontWeightBias) + spec.frontOverhang, reach: lampReach(partSet(Number(b.up) || 0))
+        }, camera);
+      }
 
       const scaleMul = Math.max(0.95, Math.min(2.45, camDist * 0.085 + 0.72));
       const pulse = entry.hornTimer > 0 ? 1.15 : 1.0;
@@ -900,5 +913,6 @@ export class RemotePlayerManager {
         this.colliders.push(entry.collider);
       }
     }
+    this.lamps.end(camera);
   }
 }
