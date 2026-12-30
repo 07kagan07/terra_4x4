@@ -252,7 +252,7 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
   // --- things people left here ---
   // Mountain hut with a smoking chimney
   if (site.hut) {
-    const o = site.hut, high = Math.max(...[[-3, -3.5], [3, -3.5], [3, 3.5], [-3, 3.5], [0, 4.2]].map(([u, v]) => top(o.x + Math.cos(o.yaw) * u + Math.sin(o.yaw) * v, o.z - Math.sin(o.yaw) * u + Math.cos(o.yaw) * v))), y = Math.min(high, top(o.x, o.z) + 0.8) - 0.2, home = house({ w: 6, l: 7, h: 2.85, walls: 'log', wall: 0x7a5c40, roof: 0x5b4a3e, snow: true, seed: 21, deep: 2.2 }), glass: Geo[] = [];
+    const o = site.hut, high = Math.max(...[[-3, -3.5], [3, -3.5], [3, 3.5], [-3, 3.5], [0, 4.2]].map(([u, v]) => top(o.x + Math.cos(o.yaw) * u + Math.sin(o.yaw) * v, o.z - Math.sin(o.yaw) * u + Math.cos(o.yaw) * v))), y = Math.min(high, top(o.x, o.z) + 0.8) - 0.2, home = house({ w: 6, l: 7, h: 2.85, walls: 'log', wall: 0x7a5c40, roof: 0x5b4a3e, snow: true, seed: 21, deep: 2.2, drop: y - top(o.x + Math.sin(o.yaw) * 4.1, o.z + Math.cos(o.yaw) * 4.1) + 0.15 }), glass: Geo[] = [];
     stand([placed(home, o.x, y, o.z, o.yaw)], 'Hut');
     // The light of the room behind the curtains, brighter below
     for (const { m, w, h } of home.panes) {

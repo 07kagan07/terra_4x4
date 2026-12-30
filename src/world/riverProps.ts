@@ -416,7 +416,7 @@ function layPeople(t: RiverTrail, top: Top, add: Add, stand: Stand, solid: Solid
     let lo = 1e9, hi = -1e9;
     for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const y = top(x + (Math.cos(yaw) * u * w + Math.sin(yaw) * v * d) / 2, z + (-Math.sin(yaw) * u * w + Math.cos(yaw) * v * d) / 2); lo = Math.min(lo, y); hi = Math.max(hi, y); }
     const base = hi - lo + 0.9, H = 2.5, seed = Math.round(w * 97 + d * 31) + (roof & 15);
-    built.push(placed(build({ w, l: d, h: H, walls: seed % 3 ? 'log' : 'board', wall: [0x7a5f45, 0x86694b, 0x6b523c][seed % 3], roof, cover: 'sheet', seed, deep: hi - lo + 0.8, trim: seed % 3 ? undefined : 0xc9c3b2 }), x, hi - 0.08, z, yaw));
+    built.push(placed(build({ w, l: d, h: H, walls: seed % 3 ? 'log' : 'board', wall: [0x7a5f45, 0x86694b, 0x6b523c][seed % 3], roof, cover: 'sheet', seed, deep: hi - lo + 0.8, drop: hi - top(x + Math.sin(yaw) * (d / 2 + 0.6), z + Math.cos(yaw) * (d / 2 + 0.6)) + 0.15, trim: seed % 3 ? undefined : 0xc9c3b2 }), x, hi - 0.08, z, yaw));
     solid(x, z, base + H, 0, w / 2, d / 2, yaw);
   };
   /** Post and rail fence between two points */

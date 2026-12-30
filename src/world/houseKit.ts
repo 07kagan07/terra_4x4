@@ -14,6 +14,8 @@ export interface HouseLook {
   seed: number;
   /** How far the foundation reaches into the ground on a slope (m) */
   deep?: number;
+  /** Ground in front of the door, metres below the origin; more than half a metre asks for stairs */
+  drop?: number;
   /** Colour of frames and corner boards */
   trim?: number;
 }
@@ -178,7 +180,7 @@ export function house(o: HouseLook): Build {
     const shut = o.walls === 'plaster' && !split && r(3) > 0.3 ? SHUT[Math.floor(r(4) * 4)] : undefined, win = (px: number, py: number, pw: number, ph: number): void => pane(b, px, py, pw, ph, o.walls === 'plaster' ? 0xe4e0d4 : trim, { shut: pw < 1.1 ? shut : undefined, snow, surf: sheet ? 'plain' : o.walls === 'log' ? 'wood' : 'paint', bars: sheet ? 1 : pw > 1.1 ? 2 : 1 });
     const upper = split ? split + 0.85 : y0 + 3.35;
     if (k === 0) {
-      door(b, 0, y0, 0.98, 2, sheet ? 0x4a565e : [0x5a3c26, 0x4b5a48, 0x6b3a28, 0x3f4f5c][Math.floor(r(2) * 4)], trim, { surf: sheet ? 'paint' : 'boards', pane: r(6) > 0.5 && !sheet, deep: Math.max(0.04, deep - 0.7) });
+      door(b, 0, y0, 0.98, 2, sheet ? 0x4a565e : [0x5a3c26, 0x4b5a48, 0x6b3a28, 0x3f4f5c][Math.floor(r(2) * 4)], trim, { surf: sheet ? 'paint' : 'boards', pane: r(6) > 0.5 && !sheet, deep: Math.max(0.04, o.drop ?? deep - 0.7) });
       if (W > 4) for (const e of [-1, 1]) win(e * W * 0.32, y0 + 0.98, 0.86, 0.95);
       if (two) for (const e of W > 6 ? [-0.32, 0, 0.32] : [-0.27, 0.27]) win(e * W, upper, 0.8, 1.05);
       // Little roof over the door
