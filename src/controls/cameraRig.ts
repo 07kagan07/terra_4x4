@@ -60,6 +60,8 @@ export class CameraRig {
 
   /** A trailer hangs on the truck: 0..1, further back */
   long = 0;
+  /** The higher chase view: longer boom, and the eye rests on the road before the truck */
+  high = false;
   private readonly fwd = new THREE.Vector3();
   private readonly pos = new THREE.Vector3();
   private readonly look = new THREE.Vector3();
@@ -121,14 +123,14 @@ export class CameraRig {
     this.stickPitch += (look.stickY * 0.55 - this.stickPitch) * ease(7, dt);
     const pitch = Math.max(-0.05, Math.min(1.3, look.pitch + 0.2 * this.long + this.stickPitch + 0.10 * fast - this.slope * 0.55));
     const yaw = this.heading + Math.PI + look.yaw + this.stickYaw;
-    const dist = this.chaseDist * (1 + 0.12 * fast) + this.surge + 3.4 * this.long;
+    const dist = this.chaseDist * (1 + 0.12 * fast) * (this.high ? 1.3 : 1) + this.surge + 3.4 * this.long;
 
     // Aim ahead of the truck, further with speed, and never past its nose while looking at it from the front
-    const ahead = (0.55 + 1.9 * fast) * Math.max(0, Math.cos(look.yaw + this.stickYaw));
+    const ahead = ((this.high ? 1.1 : 0.55) + (this.high ? 2.4 : 1.9) * fast) * Math.max(0, Math.cos(look.yaw + this.stickYaw));
     const px = p.x;
     const py = this.anchorY + 0.36;
     const pz = p.z;
-    this.look.set(px + f.x * ahead, py - 0.12 + Math.sin(this.slope) * ahead * 0.8, pz + f.z * ahead);
+    this.look.set(px + f.x * ahead, py - (this.high ? 0.8 : 0.12) + Math.sin(this.slope) * ahead * 0.8, pz + f.z * ahead);
 
     const dx = Math.sin(yaw) * Math.cos(pitch);
     const dy = Math.sin(pitch);

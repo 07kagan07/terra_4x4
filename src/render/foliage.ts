@@ -102,6 +102,8 @@ function bakeImpostor(renderer: THREE.WebGLRenderer, trunk: THREE.BufferGeometry
 
 /** The truck as seen by the player: x, y, z and 1 while the camera is outside of it */
 export const viewTarget = { value: new THREE.Vector4(0, -1e5, 0, 0) };
+/** A tree that stays whole although it is in the way, because somebody has just driven into it: x, z, radius around its foot */
+export const keptTree = { value: new THREE.Vector3(0, 0, 0) };
 
 /** Branches and trunks between the camera and the truck dissolve, so nothing hides it. They still cast their shadow. */
 export function seeThrough<T extends THREE.Material>(mat: T): T {
@@ -109,21 +111,24 @@ export function seeThrough<T extends THREE.Material>(mat: T): T {
   mat.onBeforeCompile = (s, r) => {
     base.call(mat, s, r);
     s.uniforms.uViewTarget = viewTarget;
+    s.uniforms.uKeptTree = keptTree;
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSeeP;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSeeP; varying float vKept; uniform vec3 uKeptTree;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
         vSeeP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+        vKept = step(distance((modelMatrix * instanceMatrix[3]).xz, uKeptTree.xy), uKeptTree.z);
         #else
         vSeeP = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vKept = step(distance(vSeeP.xz, uKeptTree.xy), uKeptTree.z * 3.0);
         #endif`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSeeP; uniform vec4 uViewTarget;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSeeP; varying float vKept; uniform vec4 uViewTarget;')
       .replace('#include <map_fragment>', `{
           vec3 toP = vSeeP - cameraPosition, toT = uViewTarget.xyz - cameraPosition;
           float seen = smoothstep(0.9, 1.5, length(toP));
           float along = dot(toP, toT) / dot(toT, toT);
-          if (uViewTarget.w > 0.5 && along > 0.0 && along < 1.0) {
+          if (uViewTarget.w > 0.5 && vKept < 0.5 && along > 0.0 && along < 1.0) {
             float wide = mix(1.3, 2.7, along);
             seen = min(seen, max(smoothstep(wide * 0.7, wide, length(toP - toT * along)), smoothstep(0.85, 1.0, along)));
           }

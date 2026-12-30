@@ -90,14 +90,18 @@ import {
   WinchMode
 } from './net/multiplayerTypes';
 
-type CameraMode = 'chase' | 'cockpit' | 'hood' | 'front_wheel' | 'rear_axle' | 'orbit';
-const CAMERA_MODES: CameraMode[] = ['chase', 'cockpit', 'hood', 'front_wheel', 'rear_axle', 'orbit'];
+type CameraMode = 'chase' | 'chase_high' | 'cockpit' | 'hood' | 'front_wheel' | 'rear_axle' | 'orbit';
+const CAMERA_MODES: CameraMode[] = ['chase', 'chase_high', 'cockpit', 'hood', 'front_wheel', 'rear_axle', 'orbit'];
 /** Height of the chase boom, rad. */
 const CHASE_PITCH = 0.12;
+/** The same from further up: more of the road ahead, less of the sky */
+const HIGH_PITCH = 0.46;
+const CAMERA_KEY = 'terra_chase_high';
 /** Starting point that means: where the truck stands already */
 const HERE = 'here';
 const CAMERA_LABELS: Record<CameraMode, string> = {
   chase: 'Takip',
+  chase_high: 'Yüksek takip',
   cockpit: 'Kokpit',
   front_wheel: 'Ön Teker',
   rear_axle: 'Arka Aks',
@@ -228,9 +232,12 @@ class OffroadProvingGroundApp {
   private lightsOn = false;
   private xrayOn = false;
   private slowMoIdx = 0;
-  private camModeIdx = 0;
+  /** Who likes the higher of the two chase views starts with it next time */
+  private camModeIdx = ((): number => { try { return localStorage.getItem(CAMERA_KEY) === '1' ? 1 : 0; } catch { return 0; } })();
+  private get chasing(): boolean { return CAMERA_MODES[this.camModeIdx].startsWith('chase'); }
+  private get boomPitch(): number { return CAMERA_MODES[this.camModeIdx] === 'chase_high' ? HIGH_PITCH : CHASE_PITCH; }
   private orbitYaw = 0.28;
-  private orbitPitch = CHASE_PITCH;
+  private orbitPitch = this.boomPitch;
   private orbitDist = 6.2;
   private orbitIdleTimer = 0;
   private chaseHeadingSmooth = 0;
@@ -641,7 +648,7 @@ class OffroadProvingGroundApp {
         this.camera.clearViewOffset();
         this.camRig.lens(this.camera, fitFov(44, this.camera.aspect, 34), 0);
         this.orbitYaw = 0;
-        this.orbitPitch = CHASE_PITCH;
+        this.orbitPitch = this.boomPitch;
         this.hud.syncDrivetrainButtons(this.physics);
         this.workPanel.refresh();
       },
@@ -1230,7 +1237,8 @@ class OffroadProvingGroundApp {
           this.orbitIdleTimer = 1.5;
           return;
         }
-        this.orbitYaw -= dx * 0.0065;
+        // Whole turns are dropped: back behind the truck it goes the short way
+        this.orbitYaw = wrapAnglePi(this.orbitYaw - dx * 0.0065);
         this.orbitPitch = Math.max(-0.04, Math.min(1.25, this.orbitPitch + dy * 0.005));
         this.orbitIdleTimer = 1.5;
       },
@@ -1264,7 +1272,7 @@ class OffroadProvingGroundApp {
           this.settingsPanel.setCockpitFov(this.input.settings.cockpitFov + e.deltaY * 0.02);
           return;
         }
-        if (view === 'chase') {
+        if (this.chasing) {
           this.camRig.chaseDist = Math.max(3.4, Math.min(14, this.camRig.chaseDist + e.deltaY * 0.005));
           return;
         }
@@ -1477,7 +1485,7 @@ class OffroadProvingGroundApp {
       this.bigMap.setNavData(null);
       this.quest.reset();
       this.sos.reset();
-      this.replay.clear();
+      this.replay.forget();
       this.fun.reset(false);
       this.wild.reset();
       this.jobs.setWorld(this.world, null, this.physics);
@@ -1541,7 +1549,7 @@ class OffroadProvingGroundApp {
       this.ghost.load(course && !course.region ? mapId : null);
       this.quest.reset();
       this.sos.reset();
-      this.replay.clear();
+      this.replay.forget();
       this.fun.reset(false);
       this.wild.reset();
       this.jobs.setWorld(this.world, course ? this.trailRun!.trail : null, this.physics);
@@ -1996,7 +2004,7 @@ class OffroadProvingGroundApp {
     this.chaseHeadingSmooth = g.heading;
     this.camVertOffsetSmooth = this.interpPos.y;
     this.orbitYaw = 0;
-    this.orbitPitch = CHASE_PITCH;
+    this.orbitPitch = this.boomPitch;
     this.airBlend = 1;
     this.audio.playMechanicalClunk(140);
     this.hud.syncDrivetrainButtons(p);
@@ -2215,7 +2223,7 @@ class OffroadProvingGroundApp {
     this.chaseHeadingSmooth = heading;
     this.camVertOffsetSmooth = this.interpPos.y;
     this.orbitYaw = 0;
-    this.orbitPitch = CHASE_PITCH;
+    this.orbitPitch = this.boomPitch;
     this.updateCamera(0);
     this.hud.syncDrivetrainButtons(p);
   }
@@ -2239,7 +2247,7 @@ class OffroadProvingGroundApp {
     this.syncVisualWithPose(false, false, gY);
 
     this.orbitYaw = 0;
-    this.orbitPitch = CHASE_PITCH;
+    this.orbitPitch = this.boomPitch;
     this.orbitIdleTimer = 0;
     this.lookYaw = this.lookPitch = 0;
     this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
@@ -2996,9 +3004,10 @@ class OffroadProvingGroundApp {
     this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
     this.camRig.reset(Math.atan2(this._fwd.x, this._fwd.z), this.interpPos.y);
     this.lookYaw = this.lookPitch = 0;
-    if (mode === 'chase') {
+    if (this.chasing) {
+      try { localStorage.setItem(CAMERA_KEY, mode === 'chase_high' ? '1' : '0'); } catch { /* only for now */ }
       this.orbitYaw = 0;
-      this.orbitPitch = CHASE_PITCH;
+      this.orbitPitch = this.boomPitch;
       this.orbitIdleTimer = 0;
       this.camVertOffsetSmooth = this.interpPos.y;
     } else if (mode === 'orbit') {
@@ -3193,7 +3202,7 @@ class OffroadProvingGroundApp {
       this.camRig.cockpit(this.camera, this.visual.cockpit.eye, p, q, this.physics, look, steer, st.headMotion, st.cockpitFov, dt * SLOWMO_STEPS[this.slowMoIdx]);
       return;
     }
-    if (mode !== 'chase') this.camRig.lens(this.camera, fitFov(44, this.camera.aspect, mode === 'hood' ? 50 : 34), 0);
+    if (!this.chasing) this.camRig.lens(this.camera, fitFov(44, this.camera.aspect, mode === 'hood' ? 50 : 34), 0);
 
     // Vehicle-anchored close-up cameras: zero trailing lag even at 70+ km/h!
     if (mode === 'front_wheel') {
@@ -3239,13 +3248,14 @@ class OffroadProvingGroundApp {
       return;
     }
 
-    if (mode === 'chase') {
+    if (this.chasing) {
+      this.camRig.high = mode === 'chase_high';
       if (this.input.isOrbiting) this.orbitIdleTimer = 1.5;
       else if (this.orbitIdleTimer > 0) this.orbitIdleTimer = Math.max(0, this.orbitIdleTimer - dt);
       else if (Math.abs(this.physics.forwardSpeedMs) > 1.4) {
         const back = Math.exp(-dt * 1.6);
         this.orbitYaw *= back;
-        this.orbitPitch = CHASE_PITCH + (this.orbitPitch - CHASE_PITCH) * back;
+        this.orbitPitch = this.boomPitch + (this.orbitPitch - this.boomPitch) * back;
       }
       look.yaw = this.orbitYaw;
       look.pitch = this.orbitPitch;
@@ -3645,7 +3655,7 @@ class OffroadProvingGroundApp {
     // The truck steps back during a call, for the ear and for the open microphone
     const master = st.soundLevel * (this.radio.transmitting || this.radio.receiving ? 0.55 : this.radio.telling ? 0.7 : 1);
     if (Math.abs(this.audio.masterLevel - master) > 1e-6 || this.audio.engineLevel !== st.engineLevel) this.audio.setLevels(master, st.engineLevel);
-    this.audio.setScene(view === 'cockpit' ? 'hood' : view, this.garageOpen || this.shop.on, this.activeMapId, ctrl.throttle, this.camera);
+    this.audio.setScene(view === 'cockpit' ? 'hood' : view === 'chase_high' ? 'chase' : view, this.garageOpen || this.shop.on, this.activeMapId, ctrl.throttle, this.camera);
     this.audio.update(this.physics, timeScale);
     const ear = this.camera.position, lh = this.lift.heli;
     this.audio.setRotor(this.garageOpen ? Infinity : Math.min(this.lift.phase === 'off' ? Infinity : Math.hypot(lh.x - ear.x, lh.y - ear.y, lh.z - ear.z), this.remotePlayers.heliDistance(ear)));
@@ -3668,7 +3678,7 @@ class OffroadProvingGroundApp {
     else this.updateCamera(rawDt);
     const camMode = CAMERA_MODES[this.camModeIdx];
     viewTarget.value.set(this.interpPos.x, this.interpPos.y + 0.35, this.interpPos.z, !this.shop.on && (this.garageOpen || (camMode !== 'cockpit' && camMode !== 'hood')) ? 1 : 0);
-    if (this.replay.on) { const f = this.replay.focus; viewTarget.value.set(f.x, f.y + 0.35, f.z, 1); }
+    if (this.replay.on) { const f = this.replay.focus; viewTarget.value.set(f.x, f.y + 0.35, f.z, this.replay.clear ? 0 : 1); }
     if (view === 'cockpit' && !busy) {
       this.visual.cockpit?.update(this.physics, ctrl, 0.5 * (this.interpSteer[0] + this.interpSteer[1]), this.lightsOn, rawDt);
     }

@@ -196,7 +196,27 @@ export class InputManager {
     });
   }
 
+  /**
+   * A mouse stops at the edge of the screen, and the view with it. During a longer drag the pointer is therefore taken
+   * away (it comes back where it was), and one can turn round and round.
+   */
   private bindCanvasOrbit(): void {
+    let travelled = 0, asked = false;
+    const locked = (): boolean => document.pointerLockElement === this.canvas;
+    const hold = (): void => {
+      asked = true;
+      // Older browsers return nothing; a refusal leaves the ordinary drag
+      try { void (this.canvas.requestPointerLock?.() as unknown as Promise<void> | undefined)?.catch?.(() => { asked = false; }); } catch { asked = false; }
+    };
+    const release = (): void => {
+      this.orbitPointerId = null;
+      if (locked()) document.exitPointerLock();
+    };
+    document.addEventListener('pointerlockchange', () => {
+      // Granted only after the button was let go, or taken away with Esc
+      if (locked() && this.orbitPointerId === null) document.exitPointerLock();
+      else if (!locked()) this.orbitPointerId = null;
+    });
     this.canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       this.cb.onAnyUserInteraction();
@@ -204,6 +224,8 @@ export class InputManager {
       this.orbitPointerId = e.pointerId;
       this.orbitLastX = e.clientX;
       this.orbitLastY = e.clientY;
+      travelled = 0;
+      asked = false;
       try {
         this.canvas.setPointerCapture(e.pointerId);
       } catch {
@@ -214,24 +236,26 @@ export class InputManager {
     window.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.orbitPointerId) return;
       if (e.pointerType === 'mouse' && e.buttons === 0) {
-        this.orbitPointerId = null;
+        release();
         return;
       }
-      const dx = e.clientX - this.orbitLastX;
-      const dy = e.clientY - this.orbitLastY;
+      const dx = locked() ? e.movementX : e.clientX - this.orbitLastX;
+      const dy = locked() ? e.movementY : e.clientY - this.orbitLastY;
+      if (e.pointerType === 'mouse' && !asked && (travelled += Math.abs(dx)) > 200) hold();
       this.orbitLastX = e.clientX;
       this.orbitLastY = e.clientY;
       this.cb.onOrbitDelta(dx, dy);
     });
 
     const endOrbit = (e: PointerEvent) => {
-      if (e.pointerId === this.orbitPointerId) {
-        this.orbitPointerId = null;
-      }
+      if (e.pointerId === this.orbitPointerId) release();
     };
     window.addEventListener('pointerup', endOrbit);
     window.addEventListener('pointercancel', endOrbit);
-    this.canvas.addEventListener('lostpointercapture', endOrbit);
+    this.canvas.addEventListener('lostpointercapture', (e) => {
+      // Taking the pointer away ends the capture, not the drag
+      if (!asked) endOrbit(e);
+    });
   }
 
   private bindTouchControls(): void {

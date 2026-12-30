@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 import { createVehicleVisual, type RemoteVehicleVisualPose, type VehicleVisualRig } from '../vehicles/vehicleModels';
 import type { CableRenderRequest } from '../vehicles/winchCableVisual';
+import type { Obstacle } from '../physics/tireContactTypes';
+import { keptTree } from '../render/foliage';
 import type { GameWorld } from '../world/worldTypes';
 import { cargoKind, partSet, TruckExtras, type CargoId } from './cargo';
 import { RemoteTrailer } from './trailer';
@@ -35,6 +37,13 @@ export function titleOf(c: Moment, me: string | null): string {
     case 'failed': return `${n}: "ben geçerim" ${you ? 'demiştin' : 'demişti'}`;
     default: return `${n}: engel yerinde duruyordu`;
   }
+}
+
+/** Is this inside the crown of a tree? Trees are known by their trunk only; the crown is a cone that grows with it. */
+function leaves(o: Obstacle, x: number, y: number, z: number, room: number): boolean {
+  if (!(o.radius > 0) || o.radius > 0.8 || o.yMax - o.yMin < 5) return false;
+  const size = o.radius / 0.27, h = y - o.yMin - 1;
+  return h > 1.5 * size - room && h < 12.5 * size && Math.hypot(o.x - x, o.z - z) < 2.9 * size * (1 - h / (13 * size)) + room;
 }
 
 interface Deps {
@@ -73,6 +82,10 @@ export class Replay {
   private readonly eye = new THREE.Vector3();
   private readonly look = new THREE.Vector3();
   private fresh = true;
+  /** When it happened, to the frame */
+  private e = 0;
+  /** Nothing hides the truck from where the camera stands */
+  clear = true;
   private readonly qa = new THREE.Quaternion();
   private readonly qb = new THREE.Quaternion();
   private readonly box = document.createElement('div');
@@ -92,7 +105,7 @@ export class Replay {
   }
 
   /** Another map: the ground of the old clips is gone */
-  clear(): void { this.stop(); this.clips = []; this.frames = []; this.waiting = []; }
+  forget(): void { this.stop(); this.clips = []; this.frames = []; this.waiting = []; }
 
   /** Once per frame; `take` is asked only when a picture is due */
   record(now: number, take: () => Omit<Frame, 't'>): void {
@@ -155,11 +168,12 @@ export class Replay {
     const c = this.list[this.i], first = c.frames[0].t, end = c.frames[c.frames.length - 1].t;
     this.d.live(false);
     this.from = this.t = first;
-    this.to = Math.min(end, c.e + AFTER);
+    this.e = this.jolt(c);
+    this.to = Math.min(end, Math.max(c.e, this.e + 1) + AFTER);
     this.words.innerHTML = '<b></b>';
     this.words.firstElementChild!.textContent = this.list.length > 1 ? `${this.i + 1} / ${this.list.length}` : '';
     this.words.append(titleOf(c, this.d.me()));
-    const at = this.where(c, c.e);
+    const at = this.where(c, this.e);
     this.focus.copy(at);
     this.d.stream(this.focus);
     this.stand(c, at);
@@ -168,23 +182,71 @@ export class Replay {
     this.box.classList.remove('dark');
   }
 
-  /** Beside the road, where nothing stands between the eye and what is going to happen */
-  private stand(c: Clip, at: THREE.Vector3): void {
-    const w = this.d.world(), go = this.where(c, Math.max(this.from, c.e - 1.6)), end = this.where(c, Math.min(this.to, c.e + 1.4)), mid = this.look.copy(at).add(go).add(end).multiplyScalar(1 / 3), way = Math.atan2(end.x - go.x, end.z - go.z);
-    const long = Math.hypot(end.x - go.x, end.z - go.z), near = w.obstaclesNear?.(mid.x, mid.z) ?? [], spots = [go, at, end];
-    let best = -1e9;
-    for (const far of [9, 12, 16]) for (let k = 0; k < 14; k++) for (const up of [1.6, 3.4]) {
-      const a = way + (k / 14) * Math.PI * 2, x = mid.x + Math.sin(a) * (far + long * 0.3), z = mid.z + Math.cos(a) * (far + long * 0.3), g = w.sampleGround(x, z), y = g.height + up;
-      let s = -Math.abs(far - 12) * 0.12 - (up > 2 ? 0.5 : 0) + Math.abs(Math.sin(a - way)) * 1.2 - (g.waterDepth ?? 0) * 0.4;
-      for (const o of near) if (Math.hypot(o.x - x, o.z - z) < 1.4 + (o.radius || Math.hypot(o.hx, o.hz)) && y < o.yMax + 0.6) s -= 6;
-      for (const p of spots) for (let i = 1; i < 9; i++) {
-        const f = i / 9, X = x + (p.x - x) * f, Z = z + (p.z - z) * f, Y = y + (p.y + 0.3 - y) * f;
-        if (w.sampleGround(X, Z).height > Y - 0.15) { s -= 3; break; }
-        if (near.some((o) => Y < o.yMax && Y > o.yMin && Math.hypot(o.x - X, o.z - Z) < (o.radius || Math.min(o.hx, o.hz)) + 0.25)) { s -= 2; break; }
+  /** The jolt itself: word of a crash comes round by the server and is late */
+  private jolt(c: Clip): number {
+    if (c.k !== 'crash' && c.k !== 'axle') return c.e;
+    const f = c.frames.map((o) => ({ t: o.t, p: o.a.find((x) => x.id === c.id)?.p }));
+    let best = 1.2, at = c.e;
+    for (let i = 2; i < f.length; i++) {
+      const [A, B, C] = [f[i - 2], f[i - 1], f[i]];
+      if (!A.p || !B.p || !C.p || C.t < c.e - 4 || B.t > c.e + 0.3) continue;
+      const v = (P: number[], Q: number[], dt: number, j: number): number => (Q[j] - P[j]) / Math.max(0.02, dt);
+      const jump = Math.hypot(v(B.p, C.p, C.t - B.t, 0) - v(A.p, B.p, B.t - A.t, 0), v(B.p, C.p, C.t - B.t, 2) - v(A.p, B.p, B.t - A.t, 2));
+      // Being put back on the road is no crash
+      if (jump > best && jump < 45) { best = jump; at = B.t; }
+    }
+    return at;
+  }
+
+  /** What stands round a place; the world itself only looks 14 m far */
+  private around(x: number, z: number): Obstacle[] {
+    const w = this.d.world(), all = new Set<Obstacle>();
+    for (const [a, b] of [[0, 0], [11, 11], [11, -11], [-11, 11], [-11, -11]]) for (const o of w.obstaclesNear?.(x + a, z + b) ?? []) if (Math.hypot(o.x - x, o.z - z) < 32) all.add(o);
+    return [...all];
+  }
+
+  /** The tree or post that the truck ran into */
+  private struck(c: Clip, near: Obstacle[]): Obstacle | null {
+    let best = 0.55, hit: Obstacle | null = null;
+    for (const f of c.frames) {
+      if (Math.abs(f.t - this.e) > 0.5) continue;
+      const a = f.a.find((o) => o.id === c.id);
+      if (!a) continue;
+      const S = VEHICLE_SPECS[a.v], d = this.eye.set(0, 0, 1).applyQuaternion(this.qa.fromArray(a.q)), l = Math.hypot(d.x, d.z) || 1, fx = d.x / l, fz = d.z / l;
+      for (const o of near) {
+        if (!(o.radius > 0) || o.yMax < a.p[1] - 0.6) continue;
+        const X = o.x - a.p[0], Z = o.z - a.p[2], gap = Math.hypot(Math.max(0, Math.abs(X * fx + Z * fz) - S.length / 2), Math.max(0, Math.abs(X * fz - Z * fx) - S.width / 2)) - o.radius;
+        if (gap < best) { best = gap; hit = o; }
       }
+    }
+    return hit;
+  }
+
+  /** Beside the road, where neither trunks nor branches stand between the eye and what is going to happen */
+  private stand(c: Clip, at: THREE.Vector3): void {
+    const w = this.d.world(), go = this.where(c, Math.max(this.from, this.e - 1.6)), end = this.where(c, Math.min(this.to, this.e + 1.4)), mid = this.look.copy(at).add(go).add(end).multiplyScalar(1 / 3), way = Math.atan2(end.x - go.x, end.z - go.z);
+    const mx = mid.x, mz = mid.z, long = Math.hypot(end.x - go.x, end.z - go.z), near = this.around(mx, mz), hit = this.struck(c, near);
+    // What was hit has to be seen as well as who hit it
+    const spots: Array<{ p: THREE.Vector3; w: number }> = [{ p: at, w: 2 }, { p: end, w: 1.4 }, { p: go, w: 1 }];
+    if (hit) spots.push({ p: new THREE.Vector3(hit.x, at.y + 0.4, hit.z), w: 2 });
+    keptTree.value.set(hit?.x ?? 0, hit?.z ?? 0, hit ? 0.9 : 0);
+    let best = -1e9;
+    for (const far of [7.5, 10, 13, 17]) for (let k = 0; k < 18; k++) for (const up of [1.1, 1.9, 3.4]) {
+      const a = way + (k / 18) * Math.PI * 2, x = mx + Math.sin(a) * (far + long * 0.3), z = mz + Math.cos(a) * (far + long * 0.3), g = w.sampleGround(x, z), y = g.height + up;
+      let s = -Math.abs(far - 11) * 0.12 - (up > 2 ? 0.4 : 0) + Math.abs(Math.sin(a - way)) * 1.2 - (g.waterDepth ?? 0) * 0.4, hidden = 0;
+      for (const o of near) if (Math.hypot(o.x - x, o.z - z) < 1.4 + (o.radius || Math.hypot(o.hx, o.hz)) && y < o.yMax + 0.6 || leaves(o, x, y, z, 0.5)) s -= 6;
+      for (const { p, w: weight } of spots) for (let i = 1; i < 14; i++) {
+        const f = i / 14, X = x + (p.x - x) * f, Z = z + (p.z - z) * f, Y = y + (p.y + 0.3 - y) * f;
+        if (w.sampleGround(X, Z).height > Y - 0.15) { hidden += weight * 1.5; break; }
+        if (near.some((o) => {
+          if (o === hit && Math.hypot(p.x - o.x, p.z - o.z) < 0.1) return false;
+          return Y < o.yMax && Y > o.yMin && Math.hypot(o.x - X, o.z - Z) < (o.radius || Math.min(o.hx, o.hz)) + 0.25 || leaves(o, X, Y, Z, 0);
+        })) { hidden += weight; break; }
+      }
+      s -= hidden * 1.6;
       // The sun side and a level view are nicer, but any free place is good
       if (Math.abs(y - at.y) > 5) s -= 2;
-      if (s > best) { best = s; this.eye.set(x, y, z); }
+      if (s > best) { best = s; this.eye.set(x, y, z); this.clear = hidden === 0; }
     }
   }
 
@@ -198,7 +260,7 @@ export class Replay {
   update(dt: number, camera: THREE.PerspectiveCamera): void {
     if (!this.on) return;
     if (this.phase !== 'run') { if ((this.fade += dt) <= 0.42) return; this.open(); if (!this.on) return; }
-    const c = this.list[this.i], slow = Math.abs(this.t - c.e) < 0.7 ? SLOW : 1;
+    const c = this.list[this.i], slow = Math.abs(this.t - this.e) < 0.7 ? SLOW : 1;
     this.t += dt * slow;
     if (this.t >= this.to) { this.t = this.to; this.shut(); }
     this.draw(c, dt * slow);
@@ -269,6 +331,7 @@ export class Replay {
   stop(): void {
     if (!this.on) return;
     this.dismiss();
+    keptTree.value.z = 0;
     this.on = false;
     this.list = [];
     this.box.classList.remove('dark');
