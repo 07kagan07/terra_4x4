@@ -383,6 +383,9 @@ export class Jobs {
     window.setTimeout(() => this.d.alert(`${ready[0].icon} ${ready[0].done}${prize ? ` Ödül: +${prize.toLocaleString('tr')} ₺` : ''}${all ? (R.plan ? ' 🎉 Dört diyarın tamamı kuruldu!' : ' 🎉 Bölgenin tamamı onarıldı!') : ''}`, 'success', 8000), live ? 3500 : 0);
   }
 
+  /** Something was done that is remembered on this map; the friends know it too */
+  note(slot: string): void { this.learn({ [slot]: 1 }, false); if (this.d.team()) this.d.send({ a: 'bring', built: this.built }); }
+
   private make(slot: string, id: string, aim?: string): Job | null {
     if (this.region) return this.makeThere(slot, id, aim);
     const w = this.world!, spots = Object.values(w.spawns), r = rng(`${w.mapId}-${this.day}-${id}`), S = this.course?.sections, crew = this.crewOf(id);

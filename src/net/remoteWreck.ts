@@ -28,12 +28,12 @@ export class RemoteWreck {
       && w.slice(1).every(Number.isFinite) && Math.hypot(w[4], w[5], w[6], w[7]) > 0.5 ? w as WreckNetState : null;
   }
 
-  constructor(private readonly scene: THREE.Scene, peerId: string, readonly vehicle: string, private readonly world: GameWorld) {
+  constructor(private readonly scene: THREE.Scene, peerId: string, readonly vehicle: string, private readonly world: GameWorld, paint = '#b9a13a') {
     this.front = { id: `wreck@${peerId}:front`, position: new THREE.Vector3(0, -100, 0), kind: 'post' };
     this.rear = { id: `wreck@${peerId}:rear`, position: new THREE.Vector3(0, -100, 0), kind: 'post' };
     world.winchAnchors.push(this.front, this.rear);
     const spec = VEHICLE_SPECS[vehicle as VehicleId], hub = spec.tireRadius - spec.cgHeight;
-    this.visual = createVehicleVisual(spec, '#b9a13a', { disableSpotLights: true, isRemote: true });
+    this.visual = createVehicleVisual(spec, paint, { disableSpotLights: true, isRemote: true });
     scene.add(this.visual.root);
     const position = new THREE.Vector3(), quaternion = new THREE.Quaternion();
     this.pose = {
@@ -66,6 +66,8 @@ export class RemoteWreck {
   }
 
   get root(): THREE.Object3D { return this.visual.root; }
+  /** Moves and leans with the vehicle */
+  get body(): THREE.Object3D { return this.visual.bodyGroup; }
   /** For the replay */
   actor(id: string): Actor {
     const p = this.pose;

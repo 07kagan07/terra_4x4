@@ -2139,7 +2139,7 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
   }
 }
 @media (min-width: 1000px) and (max-width: 1250px) and (min-height: 521px) {
-  body:not(:has(#touch-controls:not(.hidden))) .hud .job-chip { max-width: 280px; }
+  body:not(:has(#touch-controls:not(.hidden))) .hud .job-chip { max-width: 262px; }
 }
 
 /* Maps that need a code */
@@ -2363,6 +2363,14 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 .sos-film button { position: absolute; right: 16px; bottom: calc(5.5vh - 17px); z-index: 1; min-height: 34px; padding: 0 14px; pointer-events: auto; }
 body.film :is(#hud, #touch-controls, .radio-set, .cinematic-vignette) { visibility: hidden; }
 .sos-chip { border-color: rgba(248, 113, 113, 0.65); }
+.quest-chip { border-color: rgba(125, 211, 252, 0.65); }
+.quest-chip .jc-text span { color: #cfeafe; }
+.q-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.q-list h4, .q-list p { flex: 0 0 100%; margin: 0; }
+.q-list p { color: var(--muted); font-size: 12.5px; }
+.q-list .dt-btn { min-height: 34px; padding: 0 12px; font-size: 12.5px; }
+.q-list .dt-btn.done { color: #86efac; }
+.q-list .dt-btn:disabled { opacity: 0.55; cursor: default; }
 @media (max-width: 640px), (max-height: 520px) { .sos-film p { font-size: 15px; } }
 
 /* Ahmet Bayık Oto: the workshop */

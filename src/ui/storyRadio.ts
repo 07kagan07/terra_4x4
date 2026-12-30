@@ -90,7 +90,9 @@ const CHAPTERS: Array<[Chapter, string]> = [['main', '📻 Kayıp Kervan'], ['o'
 const part = (b: Beat): string => `<div class="st-beat"><h5>${b.title}</h5>${b.lines.map((l) => `<p class="st-line">${row(l)}</p>`).join('')}</div>`;
 
 /** Page behind the J key: what to do next on top, below it everything that was said so far */
-export function storyPage(R: RegionNet, built: Built, sos: { text: string; buttons: Array<{ label: string; run: () => void }> }): HTMLElement {
+export interface Calls { text: string; buttons: Array<{ label: string; run: () => void }> }
+/** `quests` = the missions that can be called by name */
+export function storyPage(R: RegionNet, built: Built, sos: Calls, quests: { text: string; list: Array<{ icon: string; name: string; done: boolean; run: (() => void) | null }> }): HTMLElement {
   const box = document.createElement('div'), s = stateOf(R, built), g = goalOf(s), all = told(s);
   box.innerHTML = `<div class="work-now st-goal"><span>Şimdiki hedef: <b>${g.title}</b><br>${g.text}<em class="rg-dots">${'●'.repeat(g.step)}${'○'.repeat(STEPS - g.step)}</em></span></div>${CHAPTERS.map(([key, title]) => {
     const mine = all.filter((b) => b.chapter === key);
@@ -101,6 +103,18 @@ export function storyPage(R: RegionNet, built: Built, sos: { text: string; butto
   call.innerHTML = '<span>🚨 <b>Acil çağrı</b><br></span>';
   call.firstElementChild!.append(sos.text);
   for (const o of sos.buttons) { const b = document.createElement('button'); b.type = 'button'; b.className = 'dt-btn'; b.textContent = o.label; b.addEventListener('click', o.run); call.append(b); }
-  box.firstElementChild!.after(call);
+  const more = document.createElement('div');
+  more.className = 'q-list';
+  more.innerHTML = `<h4 class="rg-land">📻 Telsiz görevleri <small>${quests.list.filter((o) => o.done).length}/${quests.list.length}</small></h4><p>${quests.text}</p>`;
+  for (const o of quests.list) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = o.done ? 'dt-btn done' : 'dt-btn';
+    b.textContent = `${o.icon} ${o.name}${o.done ? ' ✓' : ''}`;
+    b.disabled = !o.run;
+    if (o.run) b.addEventListener('click', o.run);
+    more.append(b);
+  }
+  box.firstElementChild!.after(call, more);
   return box;
 }

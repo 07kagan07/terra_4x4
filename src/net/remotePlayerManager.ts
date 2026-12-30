@@ -539,6 +539,22 @@ export class RemotePlayerManager {
     return out;
   }
 
+  /** Colour of the next broken-down vehicle that a friend's game moves */
+  wreckPaint = '#b9a13a';
+  /** Where a truck is drawn; the objects are the live ones */
+  getPose(id: string): { position: THREE.Vector3; quaternion: THREE.Quaternion } | null { const e = this.peers.get(id); return e?.hasPose ? e.pose : null; }
+  truckOf(id: string): { vehicle: VehicleId; color: string; own: ReturnType<typeof partSet> } | null {
+    const e = this.peers.get(id);
+    return e ? { vehicle: e.profile.vehicleId, color: e.profile.color, own: partSet(Number(e.snapshots[e.snapshots.length - 1]?.state.up) || 0) } : null;
+  }
+  /** The broken-down truck that a friend's game moves, as it is drawn here */
+  wreckSeen(id: string): { root: THREE.Object3D; x: number; z: number; heading: number; v: number } | null {
+    const w = this.peers.get(id)?.wreck;
+    if (!w) return null;
+    const c = w.collider, f = this._fwd.set(0, 0, 1).applyQuaternion(c.quaternion);
+    return { root: w.body, x: c.position.x, z: c.position.z, heading: Math.atan2(f.x, f.z), v: c.velocity.length() };
+  }
+
   getPeerSummaries(localPos: THREE.Vector3): RemotePeerSummary[] {
     const out: RemotePeerSummary[] = [];
     for (const entry of this.peers.values()) {
@@ -575,7 +591,7 @@ export class RemotePlayerManager {
       entry.wreck = undefined;
     }
     if (!w) return;
-    entry.wreck ??= new RemoteWreck(this.scene, entry.profile.id, w[0], this.world);
+    entry.wreck ??= new RemoteWreck(this.scene, entry.profile.id, w[0], this.world, this.wreckPaint);
     entry.wreck.update(dt, w, this.world, camera);
     this.colliders.push(entry.wreck.collider);
   }

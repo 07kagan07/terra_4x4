@@ -24,8 +24,10 @@ export class Wreck {
   ropes = 0;
   /** Sits fast until enough ropes are on */
   held = false;
+  /** What is broken besides the front axle: no brakes, loose steering, a flat tyre on the right */
+  fault: 'fren' | 'yon' | 'lastik' | null = null;
 
-  constructor(private readonly scene: THREE.Scene, private readonly world: GameWorld, private readonly player: VehiclePhysics, id: VehicleId, x: number, z: number, heading: number) {
+  constructor(private readonly scene: THREE.Scene, private readonly world: GameWorld, private readonly player: VehiclePhysics, id: VehicleId, x: number, z: number, heading: number, paint = '#b9a13a') {
     const spec = VEHICLE_SPECS[id];
     this.physics = new VehiclePhysics(spec);
     this.physics.tirePsi = 12;
@@ -33,7 +35,7 @@ export class Wreck {
     this.physics.setDriveMode('4L');
     this.physics.axles.broken = 3;
     this.physics.axles.delicacy = 0;
-    this.visual = createVehicleVisual(spec, '#b9a13a', { disableSpotLights: true, isRemote: true });
+    this.visual = createVehicleVisual(spec, paint, { disableSpotLights: true, isRemote: true });
     this.visual.setLights(true);
     scene.add(this.visual.root);
     const p = this.physics, half = (s: typeof spec) => ({ halfLength: s.length / 2, halfWidth: s.width / 2 });
@@ -44,6 +46,8 @@ export class Wreck {
   }
 
   get root(): THREE.Object3D { return this.visual.root; }
+  /** Moves and leans with the vehicle */
+  get body(): THREE.Object3D { return this.visual.bodyGroup; }
   get linked(): boolean { return this.player.winch.active && (this.player.winch.anchor === this.front || this.player.winch.anchor === this.rear); }
 
   /** Together with every step of the player's truck */
@@ -78,7 +82,10 @@ export class Wreck {
       c.brake = slack && v > 0.6 ? 0.2 : 0;
       c.throttle = front && !slack && (!on || w.tensionN > 600) && v < 2.6 ? 0.55 : 0;
     } else { c.steer = c.brake = c.throttle = 0; }
-    c.handbrake = this.ropes === 0;
+    c.handbrake = this.ropes === 0 && this.fault !== 'fren';
+    if (this.fault === 'fren') c.brake = 0;
+    else if (this.fault === 'yon') c.steer *= 0.28;
+    else if (this.fault === 'lastik' && p.velocity.lengthSq() > 0.2) c.steer = Math.max(-1, Math.min(1, c.steer - 0.24));
     // Standing still far away it needs no physics
     const d = p.position.distanceToSquared(this.player.position);
     if (!this.ropes && p.velocity.lengthSq() < 0.01) this.rest += dt; else this.rest = 0;

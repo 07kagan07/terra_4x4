@@ -18,6 +18,11 @@ import { Emergency } from './game/emergency';
 import { Wild } from './game/wild';
 import type { Obstacle } from './physics/tireContactTypes';
 import type { SosState } from '../server/sos.mjs';
+import { bedOf } from './game/cargo';
+import { Quest } from './game/quest';
+import { AMBULANCE_PAINT } from './game/questRopes';
+import type { Loan } from './game/questKeys';
+import { KINDS, QUEST_INFO } from './game/questLines';
 import { DEEP, SosFilm } from './ui/sosFilm';
 import { Fun } from './game/fun';
 import { Replay, titleOf, type Actor, type Clip } from './game/replay';
@@ -329,11 +334,16 @@ class OffroadProvingGroundApp {
   private calmSky: string | null = null;
   private readonly wild: Wild;
   private roomWild: Record<string, unknown> | null = null;
+  private readonly quest: Quest;
+  private roomQuest: unknown = null;
+  /** Truck of somebody else that is driven for a while, and the own one */
+  private loan: (Loan & { home: { vehicle: VehicleId; color: string } }) | null = null;
+  private handHeld = false;
   /** Sky before the fog of a search */
   private fogSky: string | null = null;
   /** Everything solid that is not always in its place */
   private readonly movers: Obstacle[] = [];
-  private get goal(): { x: number; z: number } | null { return this.sos.target ?? this.wild.target ?? this.jobs.target; }
+  private get goal(): { x: number; z: number } | null { return this.sos.target ?? this.quest.target ?? this.wild.target ?? this.jobs.target; }
   /** The region when it is the one with a story */
   private get tale(): RegionNet | null { const R = this.jobs.region; return R?.plan ? R : null; }
   /** The host's choice counts for everybody in the room. */
@@ -436,7 +446,7 @@ class OffroadProvingGroundApp {
       this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
       return {
         x: p.x, z: p.z, heading: Math.atan2(this._fwd.x, this._fwd.z), friends: this._gpsFriends.filter((f) => f.name !== 'Hedef'),
-        stops: [...(this.sos.busy ? this.sos.stops() : this.jobs.stops()), ...this.wild.stops()], trips: this.trips(), shops: Object.values(this.shop.doors), path: goal ? this.jobs.guide.path(p, goal) : [], left: goal ? this.jobs.guide.distance(p, goal) : 0
+        stops: [...(this.sos.busy ? this.sos.stops() : this.quest.busy ? this.quest.stops() : this.jobs.stops()), ...this.wild.stops()], trips: this.trips(), shops: Object.values(this.shop.doors), path: goal ? this.jobs.guide.path(p, goal) : [], left: goal ? this.jobs.guide.distance(p, goal) : 0
       };
     }, () => this.workPanel.toggle(true, 'jobs'), (id) => this.callHelicopter(id));
     document.getElementById('gps-panel')?.addEventListener('click', () => this.toggleMap());
@@ -473,7 +483,7 @@ class OffroadProvingGroundApp {
     });
     this.story = new StoryRadio(document.getElementById('status-stack')!, {
       region: () => this.tale, built: () => this.jobs.built,
-      urgent: () => this.sos.running,
+      urgent: () => this.sos.running || this.quest.running,
       speak: async (key, cab) => { if (!key) { this.radio.hush(); return 0; } const s = await this.radio.speak(key, cab); if (!s && !cab) this.radio.chirp(); return s; },
       ready: () => this.driving && !this.garageOpen && !this.isLoadingMap && !this.photo.open && !this.stage && !this.shop.on
     });
@@ -492,7 +502,7 @@ class OffroadProvingGroundApp {
       where: (id) => (id === this.mp.localId ? this.physics.position : this.remotePlayers.getPeerPosition(id)),
       others: () => this.remotePlayers.getColliders(),
       say: (who, text, voice, cab, now) => this.story.say(who, text, voice, cab, now),
-      film: (shots) => { if (!this.garageOpen) { this.shop.drop(); this.workPanel.toggle(false); this.film.play(this.world, shots, this.env.weather.cover); } },
+      film: (shots) => { if (!this.garageOpen) { this.shop.drop(); this.workPanel.toggle(false); this.film.play(this.world, shots, this.env.weather.cover, DEEP); } },
       weather: (stage) => {
         const w = this.env.weather;
         if (stage === 'gather') { this.calmSky ??= w.kind; if (w.kind === 'acik') w.applyState({ kind: 'bulutlu' }); }
@@ -503,6 +513,7 @@ class OffroadProvingGroundApp {
       },
       unhook: () => this.handleWinchDetach(),
       earn: (n) => this.career.earn(n, true),
+      other: () => this.quest.draw(),
       changed: () => this.workPanel?.refresh()
     });
     this.replay = new Replay({
@@ -528,13 +539,35 @@ class OffroadProvingGroundApp {
       others: () => this.remotePlayers.getPeerSummaries(this.interpPos).filter((p) => p.driving).map((p) => ({ id: p.id, name: p.name, d: p.distanceM })),
       weather: () => this.env.weather.kind,
       setWeather: (kind) => { const w = this.env.weather; w.applyState({ kind }); w.onChange?.(); this.shareRoomSettings(); },
-      free: () => !this.sos.running && !this.wild.running,
+      free: () => !this.sos.running && !this.wild.running && !this.quest.running,
       clock: () => (this.mp.isConnected() ? this.mp.clockOffset : 0),
       say: (who, text, voice) => { if (!this.tale) return false; this.story.say(who, text, voice, false); return true; },
       moment: (m) => this.replay.mark(m, this.elapsed),
       duck: (id) => { this.remotePlayers.duckOn = id; },
       money: (n) => { if (n > 0) this.career.earn(n); else this.career.pay(-n); this.workPanel.refresh(); },
       sound: (k) => (k === 'good' ? this.audio.playAxle('repair', 0) : this.audio.playMechanicalClunk(k === 'bad' ? 90 : 220))
+    });
+    this.quest = new Quest(this.scene, document.getElementById('status-stack')!, this.jobs, {
+      alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
+      sound: (k) => { if (k === 'paid' || k === 'good') this.audio.playAxle('repair', 0); else if (k === 'bang') this.audio.playAxle('snap', 12); else this.audio.playMechanicalClunk(k === 'crack' ? 80 : k === 'drop' ? 120 : 160); },
+      me: () => (this.mp.getStatus() === 'offline' ? null : this.mp.localId ?? ''),
+      leads: () => this.driving && this.mp.mayControlRoom(),
+      crew: () => 1 + (this.mp.isConnected() ? this.remotePlayers.getPeerSummaries(this.interpPos).filter((p) => p.driving).length : 0),
+      send: (msg) => this.mp.sendQuest(msg),
+      nameOf: (id) => (id === this.mp.localId || id === 'ben' ? 'Sen' : this.remotePlayers.getPeerName(id) ?? 'Arkadaşın'),
+      pose: (id) => (this.isMe(id) ? { position: this.interpPos, quaternion: this.interpQuat } : this.remotePlayers.getPose(id)),
+      bed: (id) => bedOf(this.isMe(id) ? this.activeVehicleId : this.remotePlayers.truckOf(id)?.vehicle ?? 'ranger'),
+      wreckOf: (id) => this.remotePlayers.wreckSeen(id),
+      truckOf: (id) => (this.isMe(id) ? { vehicle: this.activeVehicleId, color: this.activeColorHex, own: this.worn(this.activeVehicleId) } : this.remotePlayers.truckOf(id)),
+      lend: (l) => this.lend(l),
+      hand: () => this.handHeld,
+      say: (who, text, voice, cab) => this.story.say(who, text, voice, cab),
+      film: (shots) => { if (!this.garageOpen && !this.isUiModalOpen()) { this.shop.drop(); this.film.play(this.world, shots, this.env.weather.cover); } },
+      unhook: () => this.handleWinchDetach(),
+      earn: (n) => { this.career.earn(n, true); this.workPanel.refresh(); },
+      clock: () => (this.mp.isConnected() ? this.mp.clockOffset : 0),
+      free: () => !this.sos.running && !this.fun.storm && !this.wild.running && !this.lift.busy && !this.shop.on,
+      changed: () => this.workPanel?.refresh()
     });
     this.wild = new Wild(this.scene, document.getElementById('status-stack')!, this.jobs, {
       alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
@@ -544,7 +577,7 @@ class OffroadProvingGroundApp {
       nameOf: (id) => (id === this.mp.localId ? 'Sen' : this.remotePlayers.getPeerName(id) ?? 'Arkadaşın'),
       where: (id) => (id === this.mp.localId ? this.physics.position : this.remotePlayers.getPeerPosition(id)),
       others: () => this.remotePlayers.getColliders(),
-      free: () => !this.sos.running && !this.fun.storm,
+      free: () => !this.sos.running && !this.fun.storm && !this.quest.running,
       frozen: () => this.env.weather.kind === 'kar',
       clock: () => (this.mp.isConnected() ? this.mp.clockOffset : 0),
       say: (who, text, voice) => { if (!this.tale) return false; this.story.say(who, text, voice, false); return true; },
@@ -561,7 +594,7 @@ class OffroadProvingGroundApp {
       sound: (k) => { if (k === 'pebble') this.audio.playMechanicalClunk('tap'); else if (k === 'bang') this.audio.playImpact(7); else if (k === 'crack') this.audio.playAxle('snap', 12); else if (k === 'good') this.audio.playAxle('repair', 0); else this.audio.playMechanicalClunk(220); }
     });
     document.getElementById('btn-dare')?.addEventListener('click', () => { document.getElementById('more-menu')?.classList.add('hidden'); if (!this.garageOpen) this.fun.choose(); });
-    this.jobs.guide.own = (q) => this.career.owns(this.activeVehicleId, q);
+    this.jobs.guide.own = (q) => (this.loan ? this.loan.own.has(q as UpgradeId) : this.career.owns(this.activeVehicleId, q));
     this.ghost = new Ghost(this.scene);
     this.shop = new Workshop(document.getElementById('status-stack')!, {
       scene: this.scene, career: this.career, condition: this.condition,
@@ -602,7 +635,7 @@ class OffroadProvingGroundApp {
     this.records.onChange = () => this.workPanel?.refresh();
     this.workPanel = new WorkPanel({
       jobs: this.jobs, career: this.career, vehicle: () => this.activeVehicleId,
-      take: (id) => { if (this.sos.running) this.hud.showAlert('🚨 Önce acil çağrı: hastalar bekliyor', 'warn', 3000); else this.jobs.take(id, this.physics); },
+      take: (id) => { if (this.quest.running) this.hud.showAlert('📻 Önce telsizdeki görev bitsin', 'warn', 3000); else if (this.sos.running) this.hud.showAlert('🚨 Önce acil çağrı: hastalar bekliyor', 'warn', 3000); else this.jobs.take(id, this.physics); },
       cancel: () => this.jobs.cancel(this.physics),
       here: () => this.physics.position,
       toStart: () => {
@@ -624,7 +657,7 @@ class OffroadProvingGroundApp {
       }
     });
     this.workPanel.addTab('region', 'Bölge', () => regionPage(this.jobs), () => this.jobs.projects.length > 0);
-    this.workPanel.addTab('story', 'Hikâye', () => storyPage(this.tale!, this.jobs.built, this.sosPage()), () => this.tale !== null);
+    this.workPanel.addTab('story', 'Hikâye', () => storyPage(this.tale!, this.jobs.built, this.sosPage(), this.questPage()), () => this.tale !== null);
     this.workPanel.addTab('records', 'Rekorlar', () => {
       const box = document.createElement('div'), note = document.createElement('p'), map = this.activeMapId, course = COURSES[map];
       note.className = 'work-note';
@@ -650,7 +683,7 @@ class OffroadProvingGroundApp {
     this.mp = new MultiplayerClient({
       onStatusChange: (status, room) => {
         this.hud.setMpStatus(status, room, this.remotePlayers.getCount());
-        if (status === 'offline') { this.jobs.sync(null, this.physics); this.roomSos = null; this.sos.reset(); this.fun.reset(); this.wild.reset(); this.roomWild = null; }
+        if (status === 'offline') { this.jobs.sync(null, this.physics); this.roomSos = null; this.sos.reset(); this.quest.reset(); this.roomQuest = null; this.fun.reset(); this.wild.reset(); this.roomWild = null; }
         if (status !== 'connected' && this.radio.online) this.radio.setOnline(false);
         this.syncRoomControl();
         this.syncLobby();
@@ -846,7 +879,11 @@ class OffroadProvingGroundApp {
         if (msg.t === 'wild') this.roomWild = msg.e as Record<string, unknown> | null;
         this.wild.hear(msg, joined);
       },
-      onQuest: () => undefined,
+      onQuest: (msg, joined) => {
+        if (msg.t === 'quest') this.roomQuest = msg.q ?? null;
+        this.quest.hear(msg, joined);
+        this.remotePlayers.wreckPaint = this.quest.S?.k === 'ambulans' ? AMBULANCE_PAINT : '#b9a13a';
+      },
       onSos: (msg, joined) => {
         if (msg.t === 'sos') this.roomSos = msg.s as SosState | null;
         this.sos.hear(msg, joined);
@@ -1221,7 +1258,35 @@ class OffroadProvingGroundApp {
   }
 
   /** The parts on the truck: its owner's, or those tried on in the workshop */
-  private worn(vid: VehicleId): ReadonlySet<UpgradeId> { return this.shop?.trying ?? this.career.has(vid); }
+  private worn(vid: VehicleId): ReadonlySet<UpgradeId> { return this.shop?.trying ?? this.loan?.own ?? this.career.has(vid); }
+  private isMe(id: string): boolean { return id === 'ben' || id === this.mp.localId; }
+
+  /** Changes into the truck of a friend, or back into the own one. Parts and money of the garage stay as they are. */
+  private lend(l: Loan | null): void {
+    const was = this.loan, to = l ?? (was ? { vehicle: was.home.vehicle, color: was.home.color } : null), p = this.physics;
+    if (!to) return;
+    this.loan = l ? { ...l, home: was?.home ?? { vehicle: this.activeVehicleId, color: this.activeColorHex } } : null;
+    this._fwd.set(0, 0, 1).applyQuaternion(p.quaternion);
+    const at = l?.at ?? { x: p.position.x, z: p.position.z, h: Math.atan2(this._fwd.x, this._fwd.z) }, psi = p.tirePsi, mode = p.driveMode, manual = p.manualTrans, spec = VEHICLE_SPECS[to.vehicle];
+    (this.visual as DisposableVisualRig).dispose?.();
+    this.scene.remove(this.visual.root);
+    this.activeVehicleId = to.vehicle;
+    this.activeColorHex = to.color;
+    p.initFromSpec(this.fitted(to.vehicle));
+    p.tirePsi = psi;
+    p.manualTrans = manual;
+    p.setDriveMode(mode);
+    this.visual = createVehicleVisual(spec, to.color);
+    this.addVehicleToScene();
+    this.visual.setLights(this.lightsOn);
+    this.visual.setXRay(this.xrayOn);
+    p.resetAt(at.x, at.z, at.h, this.world);
+    this.jobs.reseat(p, to.vehicle);
+    this.syncInterpToCurrent();
+    this.chaseHeadingSmooth = at.h;
+    this.hud.syncDrivetrainButtons(p);
+    if (this.mp.isConnected()) this.mp.sendProfile(this.hud.getLocalPlayerName(), to.vehicle, to.color);
+  }
 
   /** Where trucks are mended: at the workshops, and at the posts along a course */
   private get repairs(): Record<string, { x: number; z: number; shop?: true }> {
@@ -1300,9 +1365,19 @@ class OffroadProvingGroundApp {
     else if (!this.isUiModalOpen()) this.bigMap.toggle(true);
   }
 
+  /** The missions of the radio on the same page */
+  private questPage(): Parameters<typeof storyPage>[3] {
+    const Q = this.quest, can = Q.possible;
+    return {
+      text: Q.running ? 'Şu anda bir görev sürüyor.' : can ? 'Serbest gezerken sırayla telsizden gelir. İstediğini şimdi de başlatabilirsin.' : this.mp.mayControlRoom() ? 'Serbest gezerken telsizden gelir. Önce eldeki iş bitsin.' : 'Serbest gezerken telsizden gelir. Oda kurucusu buradan da başlatabilir.',
+      list: KINDS.map((k) => ({ icon: QUEST_INFO[k].icon, name: QUEST_INFO[k].name, done: Q.done(k), run: can ? () => { if (Q.start(k)) this.workPanel.toggle(false); else this.hud.showAlert('📻 Şu an buraya uygun bir yer bulunamadı, biraz ilerleyip yeniden dene', 'warn', 4000); } : null }))
+    };
+  }
+
   /** The emergency on the page of the story */
   private sosPage(): { text: string; buttons: Array<{ label: string; run: () => void }> } {
-    const S = this.sos, leads = this.mp.mayControlRoom(), done = (f: () => void) => () => { f(); this.workPanel.toggle(false); };
+    const S = this.sos, leads = this.mp.mayControlRoom(), done = (f: () => void) => () => { f(); this.workPanel.toggle(false); }, Q = this.quest;
+    if (Q.running) return { text: `Telsiz görevi sürüyor: ${QUEST_INFO[Q.S!.k].name}.`, buttons: leads ? [{ label: 'Görevi iptal et', run: done(() => Q.stop()) }] : Q.busy ? [{ label: 'Görevden ayrıl', run: done(() => Q.leave()) }] : [] };
     if (S.running) return { text: S.busy ? 'Hastalar sizi bekliyor.' : 'Ekip görevde.', buttons: [...(leads ? [{ label: 'Görevi iptal et', run: done(() => S.stop()) }] : S.busy ? [{ label: 'Görevden ayrıl', run: done(() => S.leave()) }] : [])] };
     if (!leads) return { text: 'Serbest gezerken telsizden gelir. Oda kurucusu hemen de çağırabilir.', buttons: [] };
     if (!S.possible) return { text: 'Serbest gezerken telsizden gelir. Önce eldeki iş bitsin.', buttons: [] };
@@ -1350,6 +1425,7 @@ class OffroadProvingGroundApp {
       this.winchVisuals.setWorld(this.world);
       this.gpsMiniMap.setNavData(null);
       this.bigMap.setNavData(null);
+      this.quest.reset();
       this.sos.reset();
       this.replay.clear();
       this.fun.reset(false);
@@ -1413,6 +1489,7 @@ class OffroadProvingGroundApp {
       this.remotePlayers.setWorld(this.world);
       this.winchVisuals.setWorld(this.world);
       this.ghost.load(course && !course.region ? mapId : null);
+      this.quest.reset();
       this.sos.reset();
       this.replay.clear();
       this.fun.reset(false);
@@ -1421,6 +1498,7 @@ class OffroadProvingGroundApp {
       this.world.moving = this.movers;
       this.shop.setWorld(this.world, mapId);
       if (this.roomSos) this.sos.sync(this.roomSos, true);
+      if (this.roomQuest) this.quest.hear({ t: 'quest', q: this.roomQuest }, true);
       if (this.roomWild) this.wild.hear({ t: 'wild', e: this.roomWild }, true);
       await this.warmUpShaders();
       this.gpsMiniMap.setNavData(next.getMapNavData());
@@ -1883,6 +1961,7 @@ class OffroadProvingGroundApp {
   }
 
   private previewVehicleInGarage(vid: VehicleId, colorHex: string): void {
+    if (this.loan) this.lend(null);
     const spec = VEHICLE_SPECS[vid];
     const currentPsi = this.physics.tirePsi;
     this.activeColorHex = colorHex;
@@ -1914,6 +1993,7 @@ class OffroadProvingGroundApp {
   }
 
   private spawnVehicle(vid: VehicleId, colorHex: string, spawnId: string): void {
+    if (this.loan) this.lend(null);
     const spec = VEHICLE_SPECS[vid];
     const currentPsi = this.physics.tirePsi;
     this.activeColorHex = colorHex;
@@ -2204,6 +2284,7 @@ class OffroadProvingGroundApp {
     if (this.audio.enabled) this.audio.unlock();
     this.audio.playHorn(0);
     this.wild.horn(this.physics.position);
+    this.quest.switched('horn');
     if (this.mp.isConnected()) {
       this.mp.sendHorn();
     }
@@ -2785,6 +2866,7 @@ class OffroadProvingGroundApp {
 
   private toggleLights(): void {
     this.lightsOn = !this.lightsOn;
+    this.quest.switched('lights');
     this.visual.setLights(this.lightsOn);
     this.hud.setLightsState(this.lightsOn);
     this.audio.playMechanicalClunk(280);
@@ -3035,7 +3117,8 @@ class OffroadProvingGroundApp {
         { throttle: 0, brake: this.physics.forwardSpeedMs > 0.5 ? 1 : 0, steer: 0, handbrake: true }
       : this.input.sample();
     // The truck holds still by itself while it pulls the fallen tree
-    if ((this.sos.pulling || this.wild.pulling || this.turnsFriend()) && Math.abs(ctrl.throttle) < 0.05) ctrl.handbrake = true;
+    if ((this.sos.pulling || this.wild.pulling || this.quest.pulling || this.turnsFriend()) && Math.abs(ctrl.throttle) < 0.05) ctrl.handbrake = true;
+    this.handHeld = ctrl.handbrake;
     if (modalOpen) this.input.pads.poll(true); // the menu button still works
 
     this.remotePlayers.onAxles ??= (name, broken, added, dist) => {
@@ -3171,7 +3254,7 @@ class OffroadProvingGroundApp {
     at.rearLock = this.physics.rearDiffLock;
     const onRope = this.lift.holds;
     const busy = this.garageOpen || this.shop.on;
-    this.shop.update(rawDt, this.driving && !this.garageOpen && !onRope && !this.stage && !this.isLoadingMap, at.x, at.z, at.speed);
+    this.shop.update(rawDt, this.driving && !this.loan && !this.garageOpen && !onRope && !this.stage && !this.isLoadingMap, at.x, at.z, at.speed);
     this.axleWatch.update(simDt, this.physics.axles, at, this.repairs, !busy);
     const f = this.friend;
     f.d = Infinity;
@@ -3192,9 +3275,10 @@ class OffroadProvingGroundApp {
     if (!busy && !onRope) this.jobs.update(simDt, this.physics, this.activeVehicleId, this.physics.impactSpeed, at.heading);
     this.story.update(rawDt);
     if (this.driving && !busy && !onRope && !this.stage) this.sos.update(simDt, this.physics, at.heading, this.physics.impactSpeed);
+    if (this.driving && !busy && !onRope && !this.isLoadingMap) this.quest.update(simDt, this.physics, at.heading, this.physics.impactSpeed, !this.stage);
     if (this.inRegion) this.wild.update(simDt, this.physics, at.heading, this.driving && !busy && !onRope && !this.stage);
     this.movers.length = 0;
-    this.movers.push(...this.sos.solid, ...this.wild.solid);
+    this.movers.push(...this.sos.solid, ...this.wild.solid, ...this.quest.solid);
     if (this.inRegion && this.driving && !this.garageOpen && !onRope) this.jobs.watchGates(at.x, at.z, this.physics.velocity.x, this.physics.velocity.z);
     if (!busy && this.driving && simDt > 0 && !onRope) this.stats.update(simDt, this.physics, this.condition, this.jobs);
     this.impactFelt = Math.max(this.impactFelt * Math.exp(-rawDt * 14), this.physics.impactSpeed);
@@ -3304,7 +3388,7 @@ class OffroadProvingGroundApp {
         const h = this.lift.heli, f = (v: number): number => Math.round(v * 1000) / 1000;
         ns.he = [f(h.x), f(h.y), f(h.z), f(h.yaw), f(h.pitch), f(h.rope), this.lift.holds ? 1 : 0];
       } else delete ns.he;
-      ns.up = packUpgrades(this.career.has(this.activeVehicleId));
+      ns.up = packUpgrades(this.loan?.own ?? this.career.has(this.activeVehicleId));
       ns.cg = this.jobs.cargoOnBoard?.id;
       ns.wr = this.jobs.wreck?.report();
       ns.tl = this.jobs.trailer?.report();

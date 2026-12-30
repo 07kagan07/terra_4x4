@@ -29,6 +29,7 @@ export class SosFilm {
   /** Snow that lay before, and that lies now */
   private base = 0;
   private lying = 0;
+  private after = 0;
   private away = 0;
   private world: GameWorld | null = null;
   private readonly from = new THREE.Vector3();
@@ -46,13 +47,15 @@ export class SosFilm {
   /** What the weather has to show now; it jumps only while the picture is black */
   get snow(): { snow: number; hidden: boolean } | null {
     if (!this.on) return null;
-    if (this.closing) return { snow: this.t > 0.42 ? DEEP : this.lying, hidden: true };
+    if (this.closing) return { snow: this.t > 0.42 ? this.after : this.lying, hidden: true };
     if (this.i < 0) return { snow: this.base, hidden: this.t > 0.42 };
     const [a, b] = this.shots[this.i].snow, k = Math.min(1, this.t / this.long);
     return { snow: (this.lying = Math.max(this.base, a + (b - a) * k * k * (3 - 2 * k))), hidden: true };
   }
 
-  play(world: GameWorld, shots: Shot[], snow: number): void {
+  /** `after` = snow on the ground when it is over; left out = as it was */
+  play(world: GameWorld, shots: Shot[], snow: number, after = snow): void {
+    this.after = after;
     this.base = this.lying = snow;
     this.closing = false;
     clearTimeout(this.away);

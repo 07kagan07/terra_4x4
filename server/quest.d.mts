@@ -1,4 +1,4 @@
-export type QuestKind = 'minibus' | 'ambulans' | 'kuvoz' | 'ev' | 'frensiz' | 'dugun' | 'haydar' | 'cay' | 'cark' | 'heli';
+export type QuestKind = 'minibus' | 'ambulans' | 'kuvoz' | 'ev' | 'frensiz' | 'dugun' | 'haydar' | 'cay' | 'cark' | 'heli' | 'anahtar';
 export interface QuestMan { id: string; role: number; got: boolean; gave: boolean; away: boolean }
 export interface QuestState {
   id: number; k: QuestKind; seed: number; x: number; z: number; site: Record<string, unknown>; step: number; v: number[];

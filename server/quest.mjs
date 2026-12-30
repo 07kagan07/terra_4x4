@@ -8,7 +8,7 @@ const AFTER_MS = 14000;
 /** kind: steps, whether everybody has to bring somebody or something, and the limits of the shared numbers */
 export const QUESTS = {
   minibus: { steps: 4, all: true }, ambulans: { steps: 3 }, kuvoz: { steps: 5 }, ev: { steps: 3 }, frensiz: { steps: 3 },
-  dugun: { steps: 4, all: true }, haydar: { steps: 2 }, cay: { steps: 4, all: true }, cark: { steps: 3 }, heli: { steps: 4 }
+  dugun: { steps: 4, all: true }, haydar: { steps: 2 }, cay: { steps: 4, all: true }, cark: { steps: 3 }, heli: { steps: 4 }, anahtar: { steps: 4, all: true }
 };
 const SLOTS = 6;
 const num = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b;

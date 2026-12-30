@@ -36,6 +36,8 @@ export interface SosDeps {
   /** Takes the rope off, for the friends too */
   unhook: () => void;
   earn: (n: number) => void;
+  /** Another story may begin instead: true = it has, 'sos' = it is the turn of this one, false = wait */
+  other: () => 'sos' | boolean;
   changed: () => void;
 }
 /** Seconds of free driving until the first call, and until the next one */
@@ -494,7 +496,7 @@ export class Emergency {
   update(dt: number, p: VehiclePhysics, heading: number, impact: number): void {
     const S = this.state, w = this.world, m = this.mine;
     if (!S) {
-      if (this.jobs.region?.plan && this.jobs.idle && this.d.leads()) { if ((this.free += dt) > this.wait) { this.free = this.wait - 30; this.call(); } }
+      if (this.jobs.region?.plan && this.jobs.idle && this.d.leads()) { if ((this.free += dt) > this.wait) { this.free = this.wait - 30; const o = this.d.other(); if (o === true) { this.free = 0; this.wait = AGAIN; } else if (o === 'sos') this.call(); } }
       return;
     }
     this.age += dt;
