@@ -49,6 +49,7 @@ import { clock, TrailRun } from './ui/trailRun';
 import { viewTarget } from './render/foliage';
 import type { GameWorld, MapId } from './world/worldTypes';
 import { MapLock } from './net/mapLock';
+import { Loader } from './ui/loader';
 import { BigMap, type MapTrip } from './ui/bigMap';
 import { GpsFriendMarker, GpsMiniMap } from './ui/gpsMiniMap';
 import { VEHICLE_SPECS, VehicleId, VehicleSpec, DriveMode } from './vehicles/specs';
@@ -187,6 +188,7 @@ class OffroadProvingGroundApp {
   private airBlend = 0;
   private airYaw = 0;
   private readonly mapLock = new MapLock(resolveWsUrl);
+  private readonly loader = new Loader();
   private gpsTimer = 0;
   private readonly _gpsFriends: GpsFriendMarker[] = [];
   private isLoadingMap = false;
@@ -504,7 +506,7 @@ class OffroadProvingGroundApp {
       region: () => this.tale, built: () => this.jobs.built,
       urgent: () => this.sos.running || this.quest.running,
       speak: async (key, cab) => { if (!key) { this.radio.hush(); return 0; } const s = await this.radio.speak(key, cab); if (!s && !cab) this.radio.chirp(); return s; },
-      ready: () => this.driving && !this.garageOpen && !this.isLoadingMap && !this.photo.open && !this.stage && !this.shop.on
+      ready: () => this.driving && !this.garageOpen && !this.loader.on && !this.photo.open && !this.stage && !this.shop.on
     });
     this.film = new SosFilm({
       speak: (key) => this.radio.speak(key, true), hush: () => this.radio.hush(),
@@ -967,7 +969,7 @@ class OffroadProvingGroundApp {
         if (this.audio.enabled) this.audio.unlock();
         void this.startSession(vid, colorHex, spawnId, mapId);
       },
-      onEnterRoom: (name, roomCode) => this.enterRoom(name, roomCode),
+      onEnterRoom: (name, roomCode) => void this.enterRoom(name, roomCode),
       onLobbyBack: () => {
         if (this.driving) this.showSession();
         this.stats.clear();
@@ -1275,6 +1277,7 @@ class OffroadProvingGroundApp {
     void this.warmUpShaders().then(() => {
       this.lastTime = performance.now();
       this.animate();
+      void this.loader.done();
     });
   }
 
@@ -1417,7 +1420,7 @@ class OffroadProvingGroundApp {
   }
 
   private isUiModalOpen(): boolean {
-    if (this.garageOpen) return true;
+    if (this.garageOpen || this.loader.on) return true;
     if (this.settingsPanel?.open || this.workPanel.open || this.photo.open || this.stage || this.shop?.on) return true;
     const helpModal = document.getElementById('help-modal');
     return Boolean(helpModal && !helpModal.classList.contains('hidden'));
@@ -1429,6 +1432,16 @@ class OffroadProvingGroundApp {
     }
     if (COURSES[this.activeMapId]) return '4H';
     return spawnId === 'pad' ? this.physics.spec.defaultMode : '4L';
+  }
+
+  /** Tells on the cover what comes next, and gives it time to appear */
+  private async loading(text: string): Promise<void> { this.loader.step(text); await new Promise((r) => setTimeout(r, 30)); }
+
+  /** Covers the screen until the map is there; says who of the friends is on the way or there already */
+  private cover(mapId: MapId): Promise<void> {
+    const title = document.querySelector(`.map-card[data-map="${mapId}"] .mc-title`)?.textContent ?? '', near = mapId === this.activeMapId || mapId === 'proving_ground';
+    const peers = this.mp.isConnected() ? this.remotePlayers.getPeerSummaries(this.interpPos) : [], there = peers.filter((p) => p.driving), who = there.length ? there : peers, names = who.slice(0, 3).map((p) => p.name).join(', ') + (who.length > 3 ? ` ve ${who.length - 3} kişi` : '');
+    return this.loader.show(title, mapId, who.length ? `👥 ${names} ${there.length ? 'orada seni bekliyor' : 'seninle geliyor'}` : '', near ? 1800 : mapId === 'dort_diyar' ? 14000 : 8000);
   }
 
   private async ensureMapLoaded(mapId: MapId): Promise<boolean> {
@@ -1468,11 +1481,10 @@ class OffroadProvingGroundApp {
     // Load real 1:1 Antalya Konyaaltı -> Feslikan Yaylası map JSON (cached after first fetch!)
     this.isLoadingMap = true;
     const course = COURSES[mapId], trailMap = course !== undefined;
-    this.hud.showAlert(course ? `${course.label} hazırlanıyor...` : '🗺️ Antalya Konyaaltı → Feslikan (1:1 • 37 km) haritası yükleniyor...', 'success', 8000);
     try {
       if (course && this.trailWorldInstance?.mapId !== mapId) {
-        await new Promise((r) => setTimeout(r, 30)); // lets the message appear first
-        const trail = await course.make(async (text) => { this.hud.showAlert(`${course.label}: ${text}`, 'success', 8000); await new Promise((r) => setTimeout(r, 30)); }), old = this.trailWorldInstance;
+        const trail = await course.make(async (text) => { this.loader.step(text); await new Promise((r) => setTimeout(r, 30)); }), old = this.trailWorldInstance;
+        await this.loading('Arazi ve ağaçlar yerleşiyor…');
         this.trailWorldInstance = new KonyaaltiFeslikanWorld(trail.mapData(), this.renderer, this.textures, null, trail);
         this.trailWorldInstance.setGrassDensity(this.grassDensity);
         this.scene.add(this.trailWorldInstance.group);
@@ -1498,6 +1510,7 @@ class OffroadProvingGroundApp {
       if (!trailMap && !this.konyaaltiWorldInstance) {
         // The map also works without the town plan, only with plain blocks.
         const city = await fetch('/maps/konyaalti_city.json').then((r) => (r.ok ? (r.json() as Promise<CityJson>) : null)).catch(() => null);
+        await this.loading('Şehir ve yollar kuruluyor…');
         this.konyaaltiWorldInstance = new KonyaaltiFeslikanWorld(this.konyaaltiDataCache!, this.renderer, this.textures, city);
         this.konyaaltiWorldInstance.setGrassDensity(this.grassDensity);
         this.scene.add(this.konyaaltiWorldInstance.group);
@@ -1528,6 +1541,7 @@ class OffroadProvingGroundApp {
       if (this.roomSos) this.sos.sync(this.roomSos, true);
       if (this.roomQuest) this.quest.hear({ t: 'quest', q: this.roomQuest }, true);
       if (this.roomWild) this.wild.hear({ t: 'wild', e: this.roomWild }, true);
+      await this.loading('Işık ve gölgeler hazırlanıyor…');
       await this.warmUpShaders();
       this.gpsMiniMap.setNavData(next.getMapNavData());
       this.bigMap.setNavData(next.getMapNavData());
@@ -1554,8 +1568,13 @@ class OffroadProvingGroundApp {
       this.hud.openGarage();
       return;
     }
-    const ok = await this.ensureMapLoaded(mapId);
-    if (!ok) return;
+    // Back to where the truck stands in the garage's own map needs no cover
+    if (mapId !== this.activeMapId || spawnId !== HERE || vid !== this.activeVehicleId) await this.cover(mapId);
+    if (!(await this.ensureMapLoaded(mapId))) {
+      this.loader.hide();
+      this.hud.openGarage();
+      return;
+    }
     if (moved) {
       spawnId = Object.keys(this.world.spawns)[0];
       this.refuseRoomControl('Haritayı');
@@ -1572,11 +1591,15 @@ class OffroadProvingGroundApp {
       this.mp.sendMap(mapId);
       if (this.mp.isHost()) this.mp.sendStart();
     }
+    if (this.loader.on) await this.loader.done();
   }
 
   /** First step of the start screen; the second one opens as soon as the room has answered. */
-  private enterRoom(name: string, roomCode: string | null): void {
+  private async enterRoom(name: string, roomCode: string | null): Promise<void> {
     if (this.audio.enabled) this.audio.unlock();
+    // The usual map needs the code; who does not have it starts with one that is open to everybody
+    await Promise.race([this.mapLock.known, new Promise((r) => setTimeout(r, 2000))]);
+    if (this.mapLock.isLocked(this.hud.selectedMap)) this.hud.selectMap('orman_bolgesi');
     if (roomCode === null) {
       if (this.mp.getStatus() !== 'offline') this.leaveRoom();
       this.syncLobby();
@@ -1587,8 +1610,6 @@ class OffroadProvingGroundApp {
     window.setTimeout(() => {
       if (this.garageOpen && this.mp.getStatus() === 'connecting') this.hud.lobby.note('Sunucu uyanıyor, bu bir dakika sürebilir…');
     }, 5000);
-    // A new room starts with a map that is open to everybody or that this player may enter
-    if (this.mapLock.isLocked(this.hud.selectedMap)) this.hud.selectMap('konyaalti_feslikan');
     this.mp.map = this.hud.selectedMap;
     this.mp.connectAndJoin(roomCode, { name, vehicleId: this.activeVehicleId, color: this.activeColorHex });
   }
@@ -2036,11 +2057,14 @@ class OffroadProvingGroundApp {
     if (!this.driving) this.mp.map = map;
     if (map === this.activeMapId || this.garageOpen) return;
     while (this.isLoadingMap) await new Promise((r) => setTimeout(r, 100));
-    if (map === this.activeMapId || !(await this.ensureMapLoaded(map))) return;
+    if (map === this.activeMapId || !(await this.mapLock.ask(map))) return;
+    await this.cover(map);
+    if (!(await this.ensureMapLoaded(map))) { this.loader.hide(); return; }
     this.mp.map = map;
     this.endFlight();
     this.teleportTo(Object.keys(this.world.spawns)[0]);
     this.applySafeSpawnOffsetIfOccupied(this.mp.localSlot);
+    await this.loader.done();
     this.hud.showAlert('👥 Odanın haritasına geçtin, arkadaşların burada.', 'success', 4500);
   }
 
@@ -3270,8 +3294,11 @@ class OffroadProvingGroundApp {
     requestAnimationFrame(this.animate);
     const now = performance.now();
     const rawDt = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
-    this.governor.frame((now - this.lastTime) / 1000);
+    // Behind the cover nothing is drawn while a map is made, and the stops there say nothing about the computer
+    const slow = (now - this.lastTime) / 1000;
     this.lastTime = now;
+    if (this.isLoadingMap && this.loader.on) return;
+    if (!this.loader.on) this.governor.frame(slow);
     this.elapsed += rawDt;
 
     const modalOpen = this.isUiModalOpen();
@@ -3419,7 +3446,7 @@ class OffroadProvingGroundApp {
     at.speed = this.physics.velocity.length();
     at.rearLock = this.physics.rearDiffLock;
     const onRope = this.carried;
-    const busy = this.garageOpen || this.shop.on;
+    const busy = this.garageOpen || this.shop.on || this.loader.on;
     this.shop.update(rawDt, this.driving && !this.loan && !this.garageOpen && !onRope && !this.stage && !this.isLoadingMap, at.x, at.z, at.speed);
     this.axleWatch.update(simDt, this.physics.axles, at, this.repairs, !busy);
     const f = this.friend;
@@ -3706,6 +3733,7 @@ class OffroadProvingGroundApp {
 
 /** Without WebGL the menu shows but nothing can start, so say why and what to do. */
 function showStartupError(err: unknown): void {
+  document.getElementById('loader')?.classList.remove('on');
   console.error(err);
   const probe = document.createElement('canvas');
   const noWebGl = !probe.getContext('webgl2');

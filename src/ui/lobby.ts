@@ -97,6 +97,7 @@ export class Lobby {
     window.clearTimeout(this.timer);
     this.text.textContent = text;
     this.text.classList.toggle('bad', bad);
+    this.text.classList.toggle('wait', !bad && text.endsWith('…'));
     if (ms) this.timer = window.setTimeout(() => this.note(''), ms);
   }
 

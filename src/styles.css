@@ -2201,6 +2201,9 @@ body:has(#touch-controls:not(.hidden)) .gps-hint { display: none; }
 .guest .map-card { cursor: default; }
 .lobby-note { margin: 0; text-align: center; color: #ffcf7a; font-size: 13px; }
 .lobby-note:empty { display: none; }
+.lobby-note.wait::before { content: ''; display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; box-sizing: border-box; border: 3px dotted var(--accent); border-radius: 50%; animation: ld-spin 1.6s linear infinite; }
+#garage-overlay[data-step='room'] .step-room, #garage-overlay[data-step='garage'] .step-garage { animation: step-in 0.28s ease-out; }
+@keyframes step-in { from { opacity: 0; transform: translateY(8px); } }
 .lobby-note.bad { color: #fca5a5; }
 @media (max-height: 520px), (max-width: 640px) {
   .lobby-players { flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; }

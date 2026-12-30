@@ -154,8 +154,8 @@ export class OffroadHud {
     hilux: VEHICLE_SPECS.hilux.defaultColor,
     rubicon: VEHICLE_SPECS.rubicon.defaultColor
   };
-  private selectedSpawn = 'konyaalti';
-  selectedMap: MapId = 'konyaalti_feslikan';
+  private selectedSpawn = 'kamp';
+  selectedMap: MapId = 'dort_diyar';
   readonly lobby = new Lobby();
   private alertTimeout: number | null = null;
 
@@ -359,7 +359,7 @@ export class OffroadHud {
 
     document.querySelectorAll<HTMLButtonElement>('.map-card').forEach((card) => {
       card.addEventListener('click', () => {
-        const mapId = (card.dataset.map as MapId) || 'konyaalti_feslikan';
+        const mapId = card.dataset.map as MapId;
         void this.cb.onPickMap(mapId).then((ok) => { if (ok) this.selectMap(mapId); });
       });
     });

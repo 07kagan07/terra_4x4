@@ -13,10 +13,13 @@ export class MapLock {
   onOpen: (() => void) | null = null;
   private saved = ((): string | null => { try { return localStorage.getItem(STORE); } catch { return null; } })();
 
+  /** Settled once it is known whether the code of the last visit still holds */
+  readonly known: Promise<unknown>;
+
   constructor(private readonly url: () => string) {
     this.mark();
     // A code from the last visit opens the maps without a question
-    if (this.saved) void this.check(this.saved);
+    this.known = this.saved ? this.check(this.saved) : Promise.resolve();
   }
 
   isLocked(map: MapId): boolean { return this.code === null && LOCKED.includes(map); }
