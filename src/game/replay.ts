@@ -43,7 +43,7 @@ export function titleOf(c: Moment, me: string | null): string {
 function leaves(o: Obstacle, x: number, y: number, z: number, room: number): boolean {
   if (!(o.radius > 0) || o.radius > 0.8 || o.yMax - o.yMin < 5) return false;
   const size = o.radius / 0.27, h = y - o.yMin - 1;
-  return h > 1.5 * size - room && h < 12.5 * size && Math.hypot(o.x - x, o.z - z) < 2.9 * size * (1 - h / (13 * size)) + room;
+  return h > size - room && h < 12.5 * size && Math.hypot(o.x - x, o.z - z) < 3.1 * size * (1 - h / (13 * size)) + room;
 }
 
 interface Deps {

@@ -73,7 +73,7 @@ vec2 wxRipples(vec2 p, float t) {
 
 /**
  * Wetness and snow on ordinary objects (roads, walls, trees). WX_SURF opts a material in; WX_ROAD adds puddles, WX_LEAF
- * keeps some green under the snow.
+ * keeps some green under the snow, WX_OWN_SNOW leaves the snow to the material.
  * `wxP` is the world position, `wxN` the world normal.
  */
 const SURFACE = /* glsl */ `
@@ -103,6 +103,7 @@ if (uWx.x + uWx.z > 0.002) {
   #else
     roughnessFactor = mix(roughnessFactor, 0.45, wxW * 0.5 * step(0.5, roughnessFactor));
   #endif
+  #ifndef WX_OWN_SNOW
   if (uWx.z > 0.002) {
     float wxS = uWx.z * smoothstep(-60.0, 60.0, wxP.y - uWx.w) * smoothstep(0.35, 0.75, wxN.y + (wxNoise(wxP.xz * 1.7) - 0.5) * 0.5);
     #ifdef WX_LEAF
@@ -114,6 +115,7 @@ if (uWx.x + uWx.z > 0.002) {
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.84, 0.90), wxS);
     roughnessFactor = mix(roughnessFactor, 0.78, wxS);
   }
+  #endif
 }
 #endif
 `;
@@ -215,8 +217,8 @@ export class WeatherPrograms {
 }
 
 /** Makes a standard material react to rain and snow. */
-export function weatherSurface<T extends THREE.Material>(mat: T, kind?: 'road' | 'leaf'): T {
-  mat.defines = { ...mat.defines, WX_SURF: '', ...(kind === 'road' ? { WX_ROAD: '' } : kind === 'leaf' ? { WX_LEAF: '' } : null) };
+export function weatherSurface<T extends THREE.Material>(mat: T, kind?: 'road' | 'leaf' | 'conifer'): T {
+  mat.defines = { ...mat.defines, WX_SURF: '', ...(kind === 'road' ? { WX_ROAD: '' } : kind === 'leaf' ? { WX_LEAF: '' } : kind === 'conifer' ? { WX_LEAF: '', WX_OWN_SNOW: '' } : null) };
   return registerWeather(mat);
 }
 

@@ -62,7 +62,12 @@ const tint = (g: THREE.BufferGeometry, hex: number, shade = 0): THREE.BufferGeom
 /** Double-sided cards keep the round shading of the crown (see foliage.ts) */
 function leafMaterial(map: THREE.Texture, color: THREE.Color): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ map, color, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0.55 });
-  m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'); };
+  m.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
+      // A card seen from its edge would be a blade
+      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= smoothstep(0.05, 0.24, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))));');
+  };
   m.customProgramCacheKey = () => 'desert-leaf';
   return weatherSurface(m, 'leaf');
 }
@@ -71,7 +76,9 @@ function leafMaterial(map: THREE.Texture, color: THREE.Color): THREE.MeshStandar
 function tuft(r: () => number, n: number, x: number, y: number, z: number, size: number, flat: number): THREE.BufferGeometry {
   const cards: Parts = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
   for (let i = 0; i < n; i++) {
-    const s = size * (0.75 + r() * 0.5), g = new THREE.PlaneGeometry(s * 1.15, s).translate(0, s * 0.36, 0);
+    const s = size * (0.75 + r() * 0.5), g = new THREE.PlaneGeometry(s * 1.15, s).translate(0, s * 0.36, 0), uv = g.attributes.uv;
+    // The clump of pine in conifer.webp
+    for (let k = 0; k < 4; k++) uv.setXY(k, 0.5 + 0.5 * uv.getX(k), 0.41 - 0.40 * uv.getY(k));
     q.setFromEuler(new THREE.Euler(flat * (0.35 + r() * 0.9), i * 2.399 + r(), 0, 'YXZ'));
     cards.push(g.applyMatrix4(m.compose(new THREE.Vector3(x, y, z), q, one)));
   }
@@ -101,7 +108,7 @@ export function canyonPlants(tex: FoliageTextures): PineAssets {
   canopy.setAttribute('color', new THREE.BufferAttribute(white, 3));
   const far = mergeGeometries([tuft(rnd(5), 6, 0, 1.3, 0, 3.6, 0.9)], false)!, shade = new Float32Array(far.attributes.position.count * 3).fill(0.85);
   far.setAttribute('color', new THREE.BufferAttribute(shade, 3));
-  const dusty = new THREE.Color(1.35, 0.95, 1.05), canopyMat = leafMaterial(tex.pineBranch, dusty), farMat = leafMaterial(tex.pineBranch, dusty);
+  const dusty = new THREE.Color(1.35, 0.95, 1.05), canopyMat = leafMaterial(tex.conifer, dusty), farMat = leafMaterial(tex.conifer, dusty);
   canopyMat.vertexColors = farMat.vertexColors = true;
   const pine: PineAssets = { trunk, canopy, far, canopyMat, farMat, trunkMat: weatherSurface(new THREE.MeshStandardMaterial({ map: tex.bark, color: new THREE.Color(1.25, 1.1, 1), roughness: 1, envMapIntensity: 0.6 })) };
   seeThrough(pine.trunkMat);
@@ -183,7 +190,7 @@ export function decorateCanyon(T: CanyonTrail, group: THREE.Group, top: Top, wat
   const geos: THREE.BufferGeometry[] = [], textures: THREE.Texture[] = [];
   const paint = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }));
   const cloth = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }));
-  const sage = leafMaterial(T.foliage!.pineBranch, new THREE.Color(2.5, 1.5, 2.7));
+  const sage = leafMaterial(T.foliage!.conifer, new THREE.Color(2.5, 1.5, 2.7));
   const mats: THREE.Material[] = [paint, cloth, sage];
   // The same rock as the cliffs
   const rock = ((group.getObjectByName('PoolKarstCrags') ?? group.parent!.getObjectByName('PoolKarstCrags')) as THREE.Mesh).material as THREE.Material;

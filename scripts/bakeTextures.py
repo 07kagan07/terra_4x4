@@ -165,27 +165,6 @@ def finish(im, size, name):
     out = np.concatenate([mean + (a[..., :3] - mean) * np.clip(w * 4, 0, 1), a[..., 3:]], -1).astype('u1')
     Image.fromarray(out, 'RGBA').save(os.path.join(OUT, name), quality=88, method=4, exact=True)
 
-def pine_branch(_=0):
-    """One long-needled red-pine bough seen from above/side, stem runs bottom -> top."""
-    r = np.random.default_rng(5); W = 1024; im = Image.new('RGBA', (W, W), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    def tuft(x, y, a, L, n, t):
-        for k in range(n):
-            b = a + r.normal() * .75; l = L * r.uniform(.6, 1.15); s = r.uniform(.6, 1.15) * (.62 + .5 * t)
-            c = np.array([(86, 112, 50), (68, 98, 44), (108, 130, 62), (52, 80, 38)][r.integers(4)]) * s
-            m = (x + np.cos(b) * l * .55, y + np.sin(b) * l * .55); e = b + r.normal() * .22
-            d.line([(x, y), m, (m[0] + np.cos(e) * l * .5, m[1] + np.sin(e) * l * .5)], fill=tuple(int(v) for v in np.clip(c, 0, 255)) + (255,), width=4)
-    def limb(x, y, a, L, w, dep):
-        n = max(3, int(L / 34)); pts = [(x, y)]
-        for k in range(n):
-            a += r.normal() * .12; x += np.cos(a) * L / n; y += np.sin(a) * L / n; pts.append((x, y))
-            if dep and k > 0 and k < n - 1:
-                for sd in (-1, 1):
-                    if r.random() < .85: limb(x, y, a + sd * r.uniform(.5, .95), L * r.uniform(.3, .5) * (1 - .5 * k / n), w * .55, dep - 1)
-            if not dep or k >= n * .4: tuft(x, y, a, 62, 13 if dep else 11, r.random())
-        d.line(pts, fill=(74, 52, 36, 255), width=max(3, int(w))); tuft(x, y, a, 70, 26, 1)
-    limb(W / 2, W * .97, -np.pi / 2, W * .76, 15, 2); limb(W / 2, W * .93, -np.pi / 2 - .62, W * .40, 11, 1); limb(W / 2, W * .93, -np.pi / 2 + .62, W * .40, 11, 1)
-    finish(im, (512, 512), 'pine_branch.webp')
-
 def grass_card(_=0):
     r = np.random.default_rng(8); W, H = 1024, 1024; im = Image.new('RGBA', (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
     for i in range(95):
@@ -209,13 +188,13 @@ def job(k): return bake(k) if isinstance(k, int) else globals()[k]()
 
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
-    with ProcessPoolExecutor(6) as ex: res = list(ex.map(job, [*range(8), 'pine_branch', 'grass_card', 'bark']))
+    with ProcessPoolExecutor(6) as ex: res = list(ex.map(job, [*range(8), 'grass_card', 'bark']))
     alb = np.concatenate([a for a, _ in res[:8]]); nrm = np.concatenate([n for _, n in res[:8]])
     Image.fromarray(alb).save(os.path.join(OUT, 'ground_albedo.webp'), quality=78, method=4)
     Image.fromarray(nrm).save(os.path.join(OUT, 'ground_normal.webp'), quality=72, method=4)
     if len(sys.argv) > 1:
         p = Image.new('RGB', (1600, 1200), (90, 120, 150))
         for k in range(8): p.paste(Image.fromarray(res[k][0]).resize((400, 400)), (k % 4 * 400, k // 4 * 400))
-        for k, n in enumerate(['pine_branch', 'grass_card', 'bark']):
+        for k, n in enumerate(['grass_card', 'bark']):
             t = Image.open(os.path.join(OUT, n + '.webp')).convert('RGBA').resize((400, 400)); p.paste(t, (k * 400, 800), t)
         p.save(sys.argv[1], quality=90)

@@ -16,6 +16,8 @@ function rng(seed: number): () => number {
 export interface PineAssets {
   trunk: THREE.BufferGeometry;
   canopy: THREE.BufferGeometry;
+  /** The same crown with a third of the triangles, for the middle distance */
+  light?: THREE.BufferGeometry;
   far: THREE.BufferGeometry;
   trunkMat: THREE.MeshStandardMaterial;
   canopyMat: THREE.MeshStandardMaterial;
@@ -23,76 +25,205 @@ export interface PineAssets {
 }
 
 const PINE_H = 12.5;
-const FAR_W = 9;
+/** The far card: size in metres, and its picture: VIEWS sides of the tree next to each other, green below, snowed in above */
+const FAR_W = 7.6, FAR_H = PINE_H * 1.06, VIEWS = 4;
+/** Boughs in conifer.webp (scripts/bakeConifers.py): left, top, width, height. The snow that lies on them is half a picture further down. */
+const CELL = { sprayA: [0, 0, 0.25, 0.5], sprayB: [0.25, 0, 0.25, 0.5], clump: [0.5, 0, 0.5, 0.5] } as const;
 
-/** Crossed bough cards grown along a slightly bent trunk. `slim` = mountain spruce, otherwise open red pine. */
-function buildPine(slim: boolean): { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry } {
-  const r = rng(slim ? 91 : 37);
+/** Collects the leaves of a tree. `tree` = light that gets there, share of snow, 1 for a bough that has an upper and a lower side. */
+class Crown {
+  private readonly pos: number[] = [];
+  private readonly nor: number[] = [];
+  private readonly uv: number[] = [];
+  private readonly tree: number[] = [];
+  private readonly idx: number[] = [];
+  /** `wide`: radius of the crown at a height, for the shade inside of it */
+  constructor(private readonly wide: (y: number) => number, private readonly mid: (y: number) => number) {}
+
+  add(p: THREE.Vector3, u: number, v: number, up: number, snow: number, roof: number, shade = 1): number {
+    const x = p.x - this.mid(p.y), out = Math.min(1, Math.hypot(x, p.z) / this.wide(p.y)), n = new THREE.Vector3(x, 0, p.z);
+    n.normalize().multiplyScalar(0.35 + 0.65 * out).setY(up).normalize();
+    this.pos.push(p.x, p.y, p.z);
+    this.nor.push(n.x, n.y, n.z);
+    this.uv.push(u, v);
+    this.tree.push((0.42 + 0.58 * out) * shade, snow, roof);
+    return this.pos.length / 3 - 1;
+  }
+
+  /** The front of the triangles is the side from which a, b, c, d run anticlockwise */
+  quad(a: number, b: number, c: number, d: number): void { this.idx.push(a, b, c, a, c, d); }
+
+  build(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setAttribute('tree', new THREE.Float32BufferAttribute(this.tree, 3));
+    g.setIndex(this.idx);
+    return g;
+  }
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** Mountain spruce: boughs like narrow roofs that sag under their weight, with a fringe of twigs hanging from them */
+function spruceCrown(light: boolean): THREE.BufferGeometry {
+  const r = rng(91), from = 2.05, top = PINE_H * 0.975, reach = (t: number): number => 2.5 * (1 - t) ** 0.85 + 0.28;
+  const crown = new Crown((y) => reach(THREE.MathUtils.clamp((y - from + 0.3) / (top - from), 0, 1)), () => 0);
+  const dir = new THREE.Vector3(), side = new THREE.Vector3(), p = new THREE.Vector3(), q = new THREE.Vector3(), COUNT = 70;
+  for (let i = 0; i < COUNT; i++) {
+    // Boughs get shorter towards the top, so they also sit closer together there
+    const t = 1 - (1 - i / COUNT) ** 0.80, y = from + (top - 0.5 - from) * t, L = reach(t) * (0.80 + r() * 0.36), yaw = i * 2.399 + (r() - 0.5) * 0.7;
+    const cell = r() < 0.5 ? CELL.sprayA : CELL.sprayB, flip = r() < 0.5 ? -1 : 1, wide = L * 0.30 + 0.10, tone = 0.86 + r() * 0.24;
+    // Old boughs hang, young ones still reach for the light; the tips turn up again
+    const rise = -0.10 + 0.52 * t + (r() - 0.5) * 0.16, sag = 0.52 - 0.14 * t, ROWS = light ? 1 : t < 0.62 ? 3 : 2;
+    dir.set(Math.sin(yaw), 0, Math.cos(yaw));
+    side.set(dir.z, 0, -dir.x);
+    const line = (f: number): THREE.Vector3 => p.copy(dir).multiplyScalar(0.05 + L * f).setY(y + L * (rise * f - sag * f * f + 0.24 * f ** 3));
+    const rows: number[][] = [], hang: number[][] = [], swing = (r() - 0.5) * 0.5;
+    for (let k = 0; k <= ROWS; k++) {
+      const f = k / ROWS, v = cell[1] + cell[3] * (0.90 - 0.885 * f), at = line(f), roll = 0.62 - 0.12 * f;
+      rows.push([-1, 0, 1].map((h) => crown.add(q.copy(at).addScaledVector(side, h * wide * 0.86).addScaledVector(UP, -Math.abs(h) * wide * roll), cell[0] + cell[2] * (0.5 + 0.485 * h * flip), v, 1.0, (0.84 + 0.26 * f + 0.25 * t) * (1 - 0.24 * Math.abs(h)), 1 - 0.55 * t * t, tone)));
+      if (light ? i & 1 : t < 0.8 && f < 0.9) hang.push([0, 1].map((h) => crown.add(q.copy(at).addScaledVector(side, h * wide * swing).addScaledVector(UP, -h * wide * 0.95), cell[0] + cell[2] * (0.5 - 0.485 * h * flip), v, 0.35, (0.30 + 0.38 * t) * (1 - 0.75 * h), 0, tone * (0.86 - 0.30 * h))));
+    }
+    for (let k = 0; k < ROWS; k++) for (const h of [0, 1]) crown.quad(rows[k][h], rows[k + 1][h], rows[k + 1][h + 1], rows[k][h + 1]);
+    for (let k = 1; k < hang.length; k++) crown.quad(hang[k - 1][0], hang[k - 1][1], hang[k][1], hang[k][0]);
+  }
+  // Dark twigs close to the stem hide it and give the crown its depth
+  for (let i = 0; i < 26; i++) {
+    const y = from + 0.35 + 9.9 * (1 - (1 - i / 26) ** 1.35) + r() * 0.15, a = i * 2.399 + 1, w = 0.60 - i * 0.013, h = 1.35 - i * 0.027, c = i & 1 ? CELL.sprayA : CELL.sprayB;
+    dir.set(Math.sin(a), 0, Math.cos(a));
+    side.set(dir.z, 0, -dir.x);
+    const e = [[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([u, f]) => crown.add(q.copy(dir).multiplyScalar(0.28 + 0.26 * f - i * 0.007).addScaledVector(side, u * w).setY(y - f * h + 0.35), c[0] + c[2] * (0.5 + 0.485 * u), c[1] + c[3] * (0.90 - 0.66 * f), 0.5, 0.16 + i * 0.012, 0, 1.15));
+    if (!light || i % 3) crown.quad(e[0], e[1], e[2], e[3]);
+  }
+  // The leader at the very top
+  for (let i = 0; i < 3; i++) {
+    const a = i * 1.047, x = Math.sin(a) * 0.36, z = Math.cos(a) * 0.36, c = CELL.sprayA, v0 = c[3] * 0.62;
+    const e = [[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([h, f]) => crown.add(q.set(x * h, top - 1.05 + f * 1.45, z * h), c[0] + c[2] * (0.5 + 0.485 * h), v0 * (1 - f) + 0.01, 0.8, 0.75, 0));
+    crown.quad(e[0], e[1], e[2], e[3]);
+  }
+  return crown.build();
+}
+
+/** Red pine: bare below, a few strong limbs, and on each some separate cushions of long needles */
+function pineCrown(bend: (y: number) => number, limbs: THREE.BufferGeometry[], light: boolean): THREE.BufferGeometry {
+  const r = rng(37), from = PINE_H * 0.40, reach = (t: number): number => 0.7 + 2.5 * Math.sin(Math.PI * (0.24 + 0.70 * t)) ** 0.9;
+  const crown = new Crown((y) => reach(THREE.MathUtils.clamp((y - from) / (PINE_H - from), 0, 1)) + 0.3, bend), COUNT = 23;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3(), turn = new THREE.Quaternion(), q = new THREE.Vector3(), cell = CELL.clump;
+  const cushion = (at: THREE.Vector3, size: number, yaw: number): void => {
+    for (let k = 0; k < 3; k++) {
+      // Three leaning pictures: from every side at least one of them is seen well
+      turn.setFromEuler(new THREE.Euler(0.84 + (r() - 0.5) * 0.4, yaw + k * 2.094 + (r() - 0.5) * 0.5, 0, 'YXZ'));
+      const flip = r() < 0.5 ? -1 : 1, tone = 0.86 + r() * 0.26;
+      const e = [[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([h, f]) => {
+        q.set((h * size) / 2, (f - 0.42) * size, 0).applyQuaternion(turn).add(at);
+        const lift = (q.y - at.y) / size;
+        return crown.add(q, cell[0] + cell[2] * (0.5 + 0.49 * h * flip), cell[1] + cell[3] * (0.985 - 0.97 * f), 0.75 + lift, 0.9, 1, tone * (0.92 + 0.35 * lift));
+      });
+      if (!light || k) crown.quad(e[1], e[0], e[3], e[2]);
+    }
+  };
+  for (let i = 0; i < COUNT; i++) {
+    const t = i / (COUNT - 1), y = from + (PINE_H * 0.90 - from) * t, L = reach(t) * (0.72 + r() * 0.42), yaw = i * 2.399 + (r() - 0.5) * 0.6, rise = 0.10 + 0.55 * t + r() * 0.2;
+    a.set(bend(y), y, 0);
+    b.set(Math.sin(yaw), rise, Math.cos(yaw)).multiplyScalar(L).add(a);
+    d.copy(b).sub(a);
+    const len = d.length(), g = new THREE.CylinderGeometry(0.018, 0.075 - 0.035 * t, len, 4, 1, true).translate(0, len / 2, 0);
+    g.applyQuaternion(turn.setFromUnitVectors(UP, d.normalize())).translate(a.x, a.y, a.z);
+    limbs.push(g);
+    const size = 2.05 - 0.40 * t;
+    cushion(c.copy(b).addScaledVector(UP, 0.12), size, yaw);
+    if (L > 1.5) for (const s of [-1, 1]) cushion(c.copy(a).lerp(b, 0.62 + r() * 0.12).add(q.set(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar(s * L * (0.26 + r() * 0.10))).addScaledVector(UP, 0.05 + r() * 0.25), size * (0.82 + r() * 0.2), yaw + s);
+  }
+  cushion(c.set(bend(PINE_H), PINE_H * 0.955, 0), 1.6, 0.4);
+  return crown.build();
+}
+
+/** `slim` = mountain spruce, otherwise open red pine on a slightly bent trunk */
+function buildPine(slim: boolean): { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry; light: THREE.BufferGeometry } {
   const bend = (y: number) => (slim ? 0 : Math.sin(y * 0.23) * 0.38);
-  const trunk = new THREE.CylinderGeometry(0.07, 0.27, PINE_H * 0.95, 7, 6, true);
-  trunk.translate(0, PINE_H * 0.475, 0);
-  const tp = trunk.attributes.position, tuv = trunk.attributes.uv;
+  const stem = new THREE.CylinderGeometry(0.03, 0.27, PINE_H * 0.95, 7, 7, true);
+  stem.translate(0, PINE_H * 0.475, 0);
+  const tp = stem.attributes.position, tuv = stem.attributes.uv;
   for (let i = 0; i < tp.count; i++) {
     const y = tp.getY(i);
     const flare = y < 0.1 ? 1.35 : 1;
-    tp.setXYZ(i, tp.getX(i) * flare + bend(y), y, tp.getZ(i) * flare);
+    // Inside of the crown the stem of a spruce thins quickly and is overgrown
+    const thin = slim ? flare * (1 - 0.5 * THREE.MathUtils.smoothstep(y, 2, 7)) : flare;
+    tp.setXYZ(i, tp.getX(i) * thin + bend(y), y, tp.getZ(i) * thin);
     tuv.setXY(i, tuv.getX(i) * 2, tuv.getY(i) * 7);
   }
-  trunk.computeVertexNormals();
-
-  const cards: THREE.BufferGeometry[] = [];
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
-  const from = slim ? 0.14 : 0.42;
-  const count = slim ? 30 : 24;
-  for (let i = 0; i < count; i++) {
-    const t = i / (count - 1);
-    const y = PINE_H * (from + (0.95 - from) * t);
-    const len = slim ? 3.1 * (1 - t) + 0.9 : 1.7 + 2.3 * Math.sin(Math.PI * (0.22 + t * 0.7)) * (0.8 + r() * 0.35);
-    const yaw = i * 2.399 + r() * 0.5;
-    const tilt = slim ? 1.45 - t * 0.9 : 1.2 - t * 0.85 + (r() - 0.5) * 0.3;
-    for (let k = 0; k < 2; k++) {
-      const c = new THREE.PlaneGeometry(len * (k ? 0.8 : 1), len, 1, 1);
-      c.translate(0, len * 0.46, 0);
-      c.rotateY(k * Math.PI * 0.5 + r() * 0.4);
-      q.setFromEuler(new THREE.Euler(tilt, yaw, 0, 'YXZ'));
-      c.applyMatrix4(m.compose(pos.set(bend(y), y, 0), q, one));
-      cards.push(c);
-    }
-  }
-  const canopy = mergeGeometries(cards, false)!;
-  // Normals radiate from the crown centre: soft, volumetric light instead of flickering cards.
-  const p = canopy.attributes.position, n = canopy.attributes.normal;
-  const col = new Float32Array(p.count * 3);
-  const cy = PINE_H * (slim ? 0.35 : 0.62), v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.set(p.getX(i), Math.max(0.5, (p.getY(i) - cy) * 0.5 + 1.4), p.getZ(i));
-    const inner = Math.min(1, Math.hypot(v.x, v.z) / 2.4);
-    v.normalize();
-    n.setXYZ(i, v.x, v.y, v.z);
-    const ao = 0.62 + 0.38 * Math.max(inner, (p.getY(i) / PINE_H) ** 2);
-    col.fill(ao, i * 3, i * 3 + 3);
-  }
-  canopy.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return { trunk, canopy };
+  stem.computeVertexNormals();
+  // Little light reaches the stem inside of the crown
+  const inside = (g: THREE.BufferGeometry, from: number, [red, green, blue]: number[]): void => {
+    const p = g.attributes.position, c = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) { const k = THREE.MathUtils.smoothstep(p.getY(i), from - 0.9, from + 0.9); c.set([1 + (red - 1) * k, 1 + (green - 1) * k, 1 + (blue - 1) * k], i * 3); }
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  };
+  inside(stem, slim ? 2.2 : 6, slim ? [0.24, 0.44, 0.26] : [0.7, 0.7, 0.7]);
+  if (slim) return { trunk: stem, canopy: spruceCrown(false), light: spruceCrown(true) };
+  const limbs = [stem], canopy = pineCrown(bend, limbs, false);
+  for (const g of limbs.slice(1)) inside(g, -9, [0.7, 0.7, 0.7]);
+  return { trunk: mergeGeometries(limbs, false)!, canopy, light: pineCrown(bend, [], true) };
 }
 
-/** Photographs the real tree model into a card so the distant LOD matches the near one. */
+/**
+ * Colour of a bough, the same for the tree and for its far picture. In: `vTree` (see Crown), `load` 0..1 of snow, `eye` to the
+ * camera, `flank` the face that is drawn. Out: `leaf`, and `white` where snow lies. A card seen from its edge fades out.
+ */
+const BOUGH = (map: string, snow: string) => /* glsl */ `
+  vec4 leaf = texture2D(${map}, vMapUv);
+  float below = gl_FrontFacing ? 0.0 : vTree.z, white = 0.0;
+  leaf.rgb *= vTree.x * (1.0 - 0.55 * below);
+  #if ${snow}
+  {
+    vec4 lies = texture2D(${map}, vMapUv + vec2(0.0, 0.5));
+    float least = 1.04 - 0.90 * load * vTree.y * (1.0 - below);
+    white = smoothstep(least, least + 0.20, lies.a);
+    leaf = mix(leaf, vec4(lies.rgb * (0.58 + 0.42 * vTree.x), 1.0), white);
+  }
+  #endif
+  leaf.a *= smoothstep(0.05, 0.24, abs(dot(flank, eye)));`;
+
+/** Photographs the real tree from several sides, with and without snow, so the distant picture matches the near one. */
 function bakeImpostor(renderer: THREE.WebGLRenderer, trunk: THREE.BufferGeometry, canopy: THREE.BufferGeometry, tex: FoliageTextures): THREE.Texture {
-  const rt = new THREE.WebGLRenderTarget(256, 512, {
+  const W = 256, H = 512, rt = new THREE.WebGLRenderTarget(W * VIEWS, H * 2, {
     generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, colorSpace: THREE.SRGBColorSpace, samples: 4
   });
-  const scene = new THREE.Scene();
-  const bark = new THREE.MeshBasicMaterial({ map: tex.bark, toneMapped: false });
-  const leaf = new THREE.MeshBasicMaterial({ map: tex.pineBranch, vertexColors: true, alphaTest: 0.3, side: THREE.DoubleSide, toneMapped: false });
-  scene.add(new THREE.Mesh(trunk, bark), new THREE.Mesh(canopy, leaf));
-  const cam = new THREE.OrthographicCamera(-FAR_W / 2, FAR_W / 2, PINE_H * 1.08, 0, 0.1, 40);
+  rt.texture.anisotropy = 2;
+  const scene = new THREE.Scene(), tree = new THREE.Group(), load = { value: 0 };
+  const bark = new THREE.MeshBasicMaterial({ map: tex.bark, color: 0xb0b0b0, vertexColors: true, toneMapped: false });
+  const leaf = new THREE.ShaderMaterial({
+    uniforms: { map: { value: tex.conifer }, uLoad: load }, side: THREE.DoubleSide,
+    vertexShader: `attribute vec3 tree; varying vec3 vTree; varying vec2 vMapUv; varying vec3 vAt; varying float vLoad; uniform float uLoad;
+      void main() { vTree = tree; vMapUv = uv; vLoad = uLoad * (0.86 + 0.22 * smoothstep(1.0, 11.0, position.y)); vec4 p = modelViewMatrix * vec4(position, 1.0); vAt = p.xyz; gl_Position = projectionMatrix * p; }`,
+    fragmentShader: `uniform sampler2D map; varying vec3 vTree; varying vec2 vMapUv; varying vec3 vAt; varying float vLoad;
+      void main() { vec3 eye = vec3(0.0, 0.0, 1.0), flank = normalize(cross(dFdx(vAt), dFdy(vAt))); float load = vLoad;
+      ${BOUGH('map', '1')}
+      if (leaf.a < 0.36) discard;
+      gl_FragColor = vec4(leaf.rgb, 1.0); }`
+  });
+  tree.add(new THREE.Mesh(trunk, bark), new THREE.Mesh(canopy, leaf));
+  scene.add(tree);
+  const cam = new THREE.OrthographicCamera(-FAR_W / 2, FAR_W / 2, FAR_H, 0, 0.1, 40);
   cam.position.set(0, 0, 20);
-  const old = renderer.getRenderTarget(), alpha = renderer.getClearAlpha(), color = renderer.getClearColor(new THREE.Color());
-  renderer.setRenderTarget(rt);
-  // Foliage-coloured background keeps the mip chain from fringing dark.
-  renderer.setClearColor(0x3a4a22, 0);
-  renderer.clear();
-  renderer.render(scene, cam);
+  const old = renderer.getRenderTarget(), alpha = renderer.getClearAlpha(), color = renderer.getClearColor(new THREE.Color()), auto = renderer.autoClear;
+  renderer.autoClear = false;
+  rt.scissorTest = true;
+  for (let i = 0; i < VIEWS * 2; i++) {
+    const snow = i >= VIEWS;
+    tree.rotation.y = (i % VIEWS) * 1.9;
+    load.value = snow ? 1 : 0;
+    rt.viewport.set((i % VIEWS) * W, snow ? H : 0, W, H);
+    rt.scissor.copy(rt.viewport);
+    renderer.setRenderTarget(rt);
+    // A background in the colour of the tree keeps the mip chain from fringing dark.
+    renderer.setClearColor(snow ? 0xb4bcc8 : 0x2c3a20, 0);
+    renderer.clear();
+    renderer.render(scene, cam);
+  }
+  renderer.autoClear = auto;
   renderer.setRenderTarget(old);
   renderer.setClearColor(color, alpha);
   bark.dispose();
@@ -141,82 +272,96 @@ export function seeThrough<T extends THREE.Material>(mat: T): T {
 }
 
 export function createPineAssets(renderer: THREE.WebGLRenderer, tex: FoliageTextures, slim = false, snowLine: number | string = 0): PineAssets {
-  const { trunk, canopy } = buildPine(slim);
-  const cards = [0, 1].map((k) => {
-    const g = new THREE.PlaneGeometry(FAR_W, PINE_H * 1.08);
-    g.translate(0, PINE_H * 0.54, 0);
-    g.rotateY((k * Math.PI) / 2);
-    const p = g.attributes.position, n = g.attributes.normal;
-    for (let i = 0; i < p.count; i++) {
-      const v = new THREE.Vector3(p.getX(i) * 0.35, p.getY(i) > 6 ? 1 : 0.35, p.getZ(i) * 0.35).normalize();
-      n.setXYZ(i, v.x, v.y, v.z);
-    }
-    return g;
-  });
+  const { trunk, canopy, light } = buildPine(slim), far = new THREE.PlaneGeometry(FAR_W, FAR_H).translate(0, FAR_H / 2, 0);
+  // The shadow pass draws the card as it stands, with the first of the pictures
+  const fuv = far.attributes.uv;
+  for (let i = 0; i < fuv.count; i++) fuv.setXY(i, fuv.getX(i) / VIEWS, fuv.getY(i) * 0.5);
   const leafy = { side: THREE.DoubleSide, alphaToCoverage: true, roughness: 1, metalness: 0, envMapIntensity: 0.55 };
   const pine = {
     trunk,
     canopy,
-    far: mergeGeometries(cards, false)!,
-    trunkMat: weatherSurface(new THREE.MeshStandardMaterial({ map: tex.bark, roughness: 1, envMapIntensity: 0.6 })),
-    canopyMat: smoothFoliageNormals(new THREE.MeshStandardMaterial({ map: tex.pineBranch, vertexColors: true, alphaTest: 0.36, ...leafy })),
-    farMat: smoothFoliageNormals(new THREE.MeshStandardMaterial({ map: bakeImpostor(renderer, trunk, canopy, tex), alphaTest: 0.33, ...leafy }))
+    light,
+    far,
+    trunkMat: weatherSurface(new THREE.MeshStandardMaterial({ map: tex.bark, vertexColors: true, roughness: 1, envMapIntensity: 0.6 })),
+    canopyMat: coniferLeaves(new THREE.MeshStandardMaterial({ map: tex.conifer, alphaTest: 0.36, ...leafy }), snowLine, false),
+    farMat: coniferLeaves(new THREE.MeshStandardMaterial({ map: bakeImpostor(renderer, trunk, canopy, tex), alphaTest: 0.36, ...leafy }), snowLine, true)
   };
-  if (snowLine) for (const m of [pine.canopyMat, pine.farMat]) snowyFoliage(m, snowLine);
   seeThrough(pine.trunkMat);
   seeThrough(pine.canopyMat);
   return pine;
 }
 
-/** Trees above the snow line carry snow all year round. */
-function snowyFoliage(mat: THREE.MeshStandardMaterial, where: number | string): void {
-  // On a map with several lands the line depends on the place: GLSL with `q`, metres above the line then count
-  const line = typeof where === 'number' ? where : 0, above = typeof where === 'number' ? '' : ` - (${where})`;
-  const base = mat.onBeforeCompile;
-  mat.onBeforeCompile = (s, r) => {
-    base.call(mat, s, r);
-    s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec4 vSnowP;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vSnowP = vec4(transformed, 0.0);
-        #ifdef USE_INSTANCING
-        { vec2 q = instanceMatrix[3].xz; vSnowP = vec4((instanceMatrix * vec4(transformed, 1.0)).xyz, instanceMatrix[3].y${above}); }
-        #endif`);
-    s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec4 vSnowP;')
-      .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
-        float snowK = smoothstep(${(line - 30).toFixed(1)}, ${(line + 70).toFixed(1)}, vSnowP.w);
-        if (snowK > 0.0) {
-          float lump = wxNoise(vSnowP.xz * 2.3 + vSnowP.y * 1.7) * 0.6 + wxNoise(vSnowP.xz * 0.9 - vSnowP.y * 3.1) * 0.4;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.85, 0.92), snowK * smoothstep(0.30, 0.62, lump) * 0.88);
-        }`);
-  };
-  mat.customProgramCacheKey = () => `foliage-snow${where}`;
-}
-
 /**
- * Double-sided cards normally flip their normal on the back face, which would undo the crown shading. Every tree gets its
- * own shade of green, the foot of the crown is darker, and needles between the eye and the sun let some of it through.
+ * Needles of a tree, near or as a far picture that turns towards the camera. Every tree gets its own shade of green and is
+ * a little slimmer or wider, and needles between the eye and the sun let some of it through. Above the snow line trees
+ * carry snow all year round; the snow of the weather joins it.
  */
-function smoothFoliageNormals(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+function coniferLeaves(mat: THREE.MeshStandardMaterial, where: number | string, far: boolean): THREE.MeshStandardMaterial {
+  // On a map with several lands the line depends on the place: GLSL with `q`, metres above the line then count
+  const line = typeof where === 'number' ? where : 0, above = typeof where === 'number' ? '' : ` - (${where})`, snow = where ? '1' : 'defined( WX_ON )';
   mat.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vTree;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vTree = vec3(1.0);
+      .replace('#include <common>', `#include <common>
+        ${far ? '' : 'attribute vec3 tree; varying vec3 vTree;'} varying vec4 vTint; uniform vec4 uWx;`)
+      .replace('#include <beginnormal_vertex>', `
+        vec2 th = vec2(0.5);
         #ifdef USE_INSTANCING
-        vec2 th = fract(sin(vec2(dot(instanceMatrix[3].xz, vec2(12.99, 78.23)), dot(instanceMatrix[3].xz, vec2(39.35, 11.14)))) * 4375.85);
-        vTree = mix(vec3(0.80, 0.90, 0.92), vec3(1.20, 1.06, 0.84), th.x) * (0.80 + 0.36 * th.y);
+        th = fract(sin(vec2(dot(instanceMatrix[3].xz, vec2(12.99, 78.23)), dot(instanceMatrix[3].xz, vec2(39.35, 11.14)))) * 4375.85);
         #endif
-        vTree *= 0.70 + 0.30 * smoothstep(0.5, 9.0, position.y);`);
+        float build = 0.90 + 0.22 * fract(th.x * 7.0 + th.y * 3.0);
+        ${far ? `vec3 objectNormal = vec3(position.x * 0.20, 0.72, 0.42), stand = position;
+        stand.x *= build;
+        #ifdef USE_INSTANCING
+        {
+          vec2 to = normalize(cameraPosition.xz - instanceMatrix[3].xz), ax = normalize(instanceMatrix[0].xz), az = normalize(instanceMatrix[2].xz), across = vec2(to.y, -to.x);
+          stand.xz = vec2(dot(ax, across), dot(az, across)) * stand.x;
+          vec2 n = across * objectNormal.x + to * objectNormal.z;
+          objectNormal = vec3(dot(ax, n), objectNormal.y, dot(az, n));
+        }
+        #endif
+        objectNormal = normalize(objectNormal);` : '#include <beginnormal_vertex>'}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        ${far ? `transformed = stand;
+        vMapUv = vec2((floor(th.y * ${VIEWS}.0) + 0.5 + position.x * (th.x > 0.5 ? 1.0 : -1.0) * ${(1 / FAR_W).toFixed(5)}) * ${(1 / VIEWS).toFixed(4)}, vMapUv.y);` : 'vTree = tree; transformed.xz *= build;'}
+        vTint = vec4(mix(vec3(0.82, 0.92, 0.96), vec3(1.18, 1.06, 0.86), th.x) * (0.82 + 0.36 * th.y) * (0.78 + 0.22 * smoothstep(0.5, 9.0, position.y)), 0.0);
+        #ifdef USE_INSTANCING
+        {
+          vec2 q = instanceMatrix[3].xz;
+          float y = instanceMatrix[3].y;
+          vTint.w = max(${where ? `smoothstep(${(line - 30).toFixed(1)}, ${(line + 70).toFixed(1)}, y${above})` : '0.0'}, uWx.z * smoothstep(-60.0, 60.0, y - uWx.w));
+          vTint.w *= (0.88 + 0.16 * fract(th.x * 5.0 + th.y))${far ? '' : ' * (0.86 + 0.22 * smoothstep(1.0, 11.0, position.y))'};
+        }
+        #endif`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vTree;')
-      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= vTree;')
+      .replace('#include <common>', `#include <common>\n${far ? '' : 'varying vec3 vTree;'} varying vec4 vTint;`)
+      .replace('#include <map_fragment>', far ? `
+        vec4 leaf = texture2D(map, vMapUv);
+        float below = 0.0, white = 0.0;
+        #if ${snow}
+        {
+          vec4 lies = texture2D(map, vMapUv + vec2(0.0, 0.5));
+          white = min(1.0, vTint.w);
+          // Green shines through where the snow is thin; it must not count as snow in the light
+          leaf = mix(leaf, lies, white);
+          white *= smoothstep(0.02, 0.25, lies.b);
+        }
+        #endif
+        // Smaller copies of the picture lose thin twigs, so they are made denser
+        { vec2 px = fwidth(vMapUv) * vec2(${(256 * VIEWS).toFixed(1)}, 1024.0); leaf.a *= 1.0 + 0.30 * max(0.0, log2(max(px.x, px.y))); }
+        // The boughs of the near tree shade each other, a flat card has to be told
+        diffuseColor.rgb *= leaf.rgb * mix(vTint.rgb, vec3(1.0), white) * mix(0.80, 0.52 + 0.55 * leaf.g, min(1.0, vTint.w));
+        diffuseColor.a = leaf.a;` : `
+        vec3 eye = normalize(vViewPosition), flank = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+        float load = vTint.w;
+        ${BOUGH('map', snow)}
+        diffuseColor.rgb *= leaf.rgb * mix(vTint.rgb, vec3(1.0), white);
+        diffuseColor.a = leaf.a;`)
+      // Double-sided cards normally flip their normal on the back face, which would undo the crown shading
       .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
-      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${THROUGH}`);
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${THROUGH.replace('vec3(1.15, 1.05, 0.45)', 'vec3(1.15, 1.05, 0.45) * (1.0 - white) * (1.0 - 0.7 * below)')}`);
   };
-  mat.customProgramCacheKey = () => 'foliage';
-  return weatherSurface(mat, 'leaf');
+  mat.customProgramCacheKey = () => `conifer-${far}-${where}`;
+  return weatherSurface(mat, 'conifer');
 }
 
 /** Sunlight through thin leaves. `directLight` still holds the sun, which three.js adds last, with its shadow. */

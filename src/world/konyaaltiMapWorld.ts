@@ -8,7 +8,7 @@ import type { ProvingGroundSpawn, WinchAnchor } from './testBenchTerrain';
 import type { GameTextures } from '../render/groundLayers';
 import { FAR_CUT, createGroundMaterial } from '../render/groundMaterial';
 import { createGrassField, createPineAssets, seeThrough, type PineAssets } from '../render/foliage';
-import { litWindows, weatherSurface } from '../render/atmosphere';
+import { ATMO, litWindows, weatherSurface } from '../render/atmosphere';
 import { HORIZON_SRGB } from '../render/sky';
 import { MG_CELL, MG_N, MidGround } from './midGround';
 import { NearGround, valueNoise, type NearBase } from './nearGround';
@@ -297,6 +297,7 @@ const MAX_PALMS = 450;
 const MAX_PINES = 9000;
 const MAX_PINES_NEAR = 420;
 const PINE_NEAR_RADIUS = 140; // full 3D trees inside, impostor cards outside
+const PINE_FINE_RADIUS = 58; // every bough in detail inside, a lighter crown up to the impostors
 const MAX_CRAGS = 560;
 const MAX_GUARDRAILS = 900;
 const GRASS_TUFTS = 13000;
@@ -639,6 +640,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   private readonly poolPinesFar: THREE.InstancedMesh;
   private readonly poolPineTrunks: THREE.InstancedMesh;
   private readonly poolPineCanopies: THREE.InstancedMesh;
+  private poolPineLight: THREE.InstancedMesh | null = null;
   private readonly poolCrags: THREE.InstancedMesh;
   private readonly poolGuardrails: THREE.InstancedMesh;
 
@@ -793,6 +795,11 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     this.poolPineTrunks = makePool(this.pine.trunk, this.pine.trunkMat, MAX_PINES_NEAR, 'PoolPineTrunks');
     this.poolPineCanopies = makePool(this.pine.canopy, this.pine.canopyMat, MAX_PINES_NEAR, 'PoolPineCanopies');
     this.poolPineTrunks.castShadow = this.poolPineCanopies.castShadow = true;
+    if (this.pine.light) {
+      this.ownedGeos.push(this.pine.light);
+      this.poolPineLight = makePool(this.pine.light, this.pine.canopyMat, MAX_PINES_NEAR, 'PoolPineLight');
+      this.poolPineLight.castShadow = true;
+    }
     const other = theme?.otherPlants?.(tex.foliage);
     if (other) {
       this.ownedGeos.push(other.trunk, other.canopy, other.far);
@@ -2891,29 +2898,31 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     }
     this.fillPool(this.poolPalms, [close]);
     this.fillPool(this.poolPalmsFar, [away]);
-    this.splitTrees([this.poolPineTrunks, this.poolPineCanopies, this.poolPinesFar], 'pines', px, pz);
+    this.splitTrees([this.poolPineTrunks, this.poolPineCanopies, this.poolPinesFar], 'pines', px, pz, this.poolPineLight);
     if (this.poolOthers) this.splitTrees(this.poolOthers, 'others', px, pz);
   }
 
-  private splitTrees([trunks, crowns, distant]: [THREE.InstancedMesh, THREE.InstancedMesh, THREE.InstancedMesh], kind: 'pines' | 'others', px: number, pz: number): void {
+  private splitTrees([trunks, crowns, distant]: [THREE.InstancedMesh, THREE.InstancedMesh, THREE.InstancedMesh], kind: 'pines' | 'others', px: number, pz: number, light: THREE.InstancedMesh | null = null): void {
     const near = trunks.instanceMatrix.array as Float32Array;
-    const far = distant.instanceMatrix.array as Float32Array;
-    let n = 0, f = 0;
-    for (const c of this.terrainChunks.values()) {
-      const L = c.props[kind];
-      for (let i = 0; i < L.length; i += 16) {
-        const close = (L[i + 12] - px) ** 2 + (L[i + 14] - pz) ** 2 < PINE_NEAR_RADIUS ** 2;
-        if (close && n < MAX_PINES_NEAR) {
-          for (let e = 0; e < 16; e++) near[n * 16 + e] = L[i + e];
-          n++;
-        } else if (f < far.length / 16) {
-          for (let e = 0; e < 16; e++) far[f * 16 + e] = L[i + e];
-          f++;
-        }
-      }
+    const far = distant.instanceMatrix.array as Float32Array, fine = crowns.instanceMatrix.array as Float32Array, plain = light?.instanceMatrix.array as Float32Array | undefined;
+    let n = 0, f = 0, a = 0, b = 0;
+    // From near to far: what stands in front is drawn first and spares the graphics card the leaves hidden behind it
+    const mid = (v: number): number => (v + 0.5) * TERRAIN_CHUNK_SIZE, close: Array<{ d2: number; L: number[]; i: number }> = [];
+    const lands = [...this.terrainChunks.values()].map((c) => ({ L: c.props[kind], d: Math.hypot(mid(c.cix) - px, mid(c.ciz) - pz) })).sort((p, q) => p.d - q.d);
+    const toFar = (L: number[], i: number): void => { if (f < far.length / 16) { for (let e = 0; e < 16; e++) far[f * 16 + e] = L[i + e]; f++; } };
+    for (const { L } of lands) for (let i = 0; i < L.length; i += 16) {
+      const d2 = (L[i + 12] - px) ** 2 + (L[i + 14] - pz) ** 2;
+      if (d2 < PINE_NEAR_RADIUS ** 2) close.push({ d2, L, i });
+      else toFar(L, i);
     }
-    (crowns.instanceMatrix.array as Float32Array).set(near.subarray(0, n * 16));
-    for (const [pool, count] of [[trunks, n], [crowns, n], [distant, f]] as Array<[THREE.InstancedMesh, number]>) {
+    close.sort((p, q) => p.d2 - q.d2);
+    for (const { d2, L, i } of close) {
+      if (n >= MAX_PINES_NEAR) { toFar(L, i); continue; }
+      const crown = plain && d2 > PINE_FINE_RADIUS ** 2 ? plain : fine, at = (crown === fine ? a++ : b++) * 16;
+      for (let e = 0; e < 16; e++) near[n * 16 + e] = crown[at + e] = L[i + e];
+      n++;
+    }
+    for (const [pool, count] of [[trunks, n], [crowns, a], [distant, f], ...(light ? [[light, b]] : [])] as Array<[THREE.InstancedMesh, number]>) {
       pool.count = count;
       pool.visible = count > 0;
       pool.instanceMatrix.clearUpdateRanges();
@@ -2933,6 +2942,8 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
   }
 
   updateStreaming(pos: THREE.Vector3, forceImmediate = false): void {
+    // Trees of the middle distance reach into the near shadow map, drawn every frame, only while the sun is low; the far map takes all pools
+    if (this.poolPineLight) this.poolPineLight.castShadow = ATMO.uSunW.value[1] < 0.6;
     const cix0 = Math.floor(pos.x / TERRAIN_CHUNK_SIZE);
     const ciz0 = Math.floor(pos.z / TERRAIN_CHUNK_SIZE);
     const rix0 = Math.floor(pos.x / ROAD_TILE_SIZE);
