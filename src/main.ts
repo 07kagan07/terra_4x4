@@ -36,7 +36,7 @@ import { Ghost } from './game/ghost';
 import { arrowTo, farText, Jobs } from './game/jobs';
 import { Workshop } from './game/workshop';
 import { Records } from './game/records';
-import { packUpgrades, tuned, tyreGrip, type UpgradeId } from './game/upgrades';
+import { blowOf, lampReach, packUpgrades, tankOf, tuned, tyreGrip, type UpgradeId } from './game/upgrades';
 import { PhotoMode } from './ui/photoMode';
 import { lira, WorkPanel } from './ui/workPanel';
 import { SessionBoard } from './ui/sessionBoard';
@@ -1300,9 +1300,9 @@ class OffroadProvingGroundApp {
   /** The current truck with the parts its owner has bought; also hands them to fuel and tyres. */
   private fitted(vid: VehicleId): VehicleSpec {
     const own = this.worn(vid), c = this.condition, share = c.fuel / c.tank;
-    c.tank = TANK_L * (own.has('tank') ? 1.5 : 1);
+    c.tank = TANK_L * tankOf(own);
     c.fuel = share * c.tank;
-    c.skid = own.has('skid');
+    c.blow = blowOf(own);
     return tuned(VEHICLE_SPECS[vid], own);
   }
 
@@ -1328,8 +1328,9 @@ class OffroadProvingGroundApp {
     if (!this.extras || !this.physics) return;
     const own = this.worn(this.activeVehicleId);
     this.extras.set(this.jobs.cargoOnBoard?.id ?? null, own);
-    this.physics.tyreGrip = own.has('mudTires') ? (s) => tyreGrip(own, s) : null;
-    for (const s of this.visual.spotLights) s.distance = own.has('lamps') ? 190 : 95;
+    this.physics.tyreGrip = own.has('atTires') || own.has('mudTires') ? (s) => tyreGrip(own, s) : null;
+    this.physics.claws = own.has('mudTires');
+    for (const s of this.visual.spotLights) s.distance = lampReach(own);
   }
 
   /** The truck fills a quarter of the screen: drawn first, it saves shading the ground behind it. */

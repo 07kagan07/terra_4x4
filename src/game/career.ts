@@ -1,5 +1,5 @@
 import type { VehicleId } from '../vehicles/specs';
-import { SELL_BACK, TRAILER, UPGRADES, type UpgradeId } from './upgrades';
+import { inSlot, SELL_BACK, SLOTS, swapCost, TRAILER, UPGRADES, withPart, type Slot, type UpgradeId } from './upgrades';
 
 const KEY = 'terra_career_v1';
 
@@ -20,7 +20,11 @@ export class Career {
       this.jobs = n(r.jobs);
       this.earned = n(r.earned);
       this.trailer = r.trailer === true;
-      if (r.parts && typeof r.parts === 'object') for (const [v, l] of Object.entries(r.parts as object)) if (Array.isArray(l)) this.parts[v as VehicleId] = UPGRADES.map((u) => u.id).filter((id) => l.includes(id));
+      if (r.parts && typeof r.parts === 'object') for (const [v, l] of Object.entries(r.parts as object)) if (Array.isArray(l)) {
+        // Whoever bought a part before there were weaker ones has their marks as well
+        const own = new Set(UPGRADES.map((u) => u.id).filter((id) => l.includes(id)));
+        this.parts[v as VehicleId] = [...SLOTS.reduce<ReadonlySet<UpgradeId>>((s, q) => withPart(s, q, inSlot(s, q)), own)];
+      }
     } catch { /* damaged or no storage: a fresh start */ }
   }
 
@@ -41,11 +45,12 @@ export class Career {
     return paid;
   }
 
-  buy(v: VehicleId, id: UpgradeId): boolean {
-    const u = UPGRADES.find((o) => o.id === id), own = (this.parts[v] ??= []);
-    if (!u || own.includes(id) || this.money < u.price) return false;
-    this.money -= u.price;
-    own.push(id);
+  /** Another part, or the one from the factory (null), in one place; the old part is taken in exchange */
+  fit(v: VehicleId, slot: Slot, id: UpgradeId | null): boolean {
+    const own = this.has(v), was = inSlot(own, slot), cost = swapCost(was, id);
+    if (was === id || cost > this.money) return false;
+    this.money -= cost;
+    this.parts[v] = [...withPart(own, slot, id)];
     this.save();
     return true;
   }
@@ -60,15 +65,6 @@ export class Career {
     this.money += buy ? -TRAILER.price : Math.round(TRAILER.price * SELL_BACK);
     this.save();
     return true;
-  }
-
-  /** Parts come off for half their price. */
-  sell(v: VehicleId, id: UpgradeId): void {
-    const u = UPGRADES.find((o) => o.id === id), own = this.parts[v];
-    if (!u || !own?.includes(id)) return;
-    this.parts[v] = own.filter((o) => o !== id);
-    this.money += Math.round(u.price * SELL_BACK);
-    this.save();
   }
 
   private save(): void {

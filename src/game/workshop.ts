@@ -10,7 +10,7 @@ import type { Obstacle } from '../physics/tireContactTypes';
 import type { Career } from './career';
 import type { TruckCondition } from './condition';
 import { Person } from './people';
-import { SELL_BACK, TRAILER, UPGRADES, type UpgradeId } from './upgrades';
+import { inSlot, partName, SELL_BACK, SLOTS, swapCost, TRAILER, withPart, type Slot, type UpgradeId, type UpgradeSet } from './upgrades';
 
 export const SHOP_NAME = 'Ahmet Bayık Oto';
 /** What the shop takes for a broken half shaft */
@@ -20,10 +20,10 @@ const FADE = 0.42, REPAIR_S = 2.2;
 /** Where the camera looks at a part from, then what it looks at: to the left (x), above the floor, in front of the truck's middle. F = nose, R = tail */
 type View = [number, number, number, number, number, number];
 const VIEWS: Partial<Record<string, (F: number, R: number) => View>> = {
-  mudTires: (F) => [-2.5, 0.8, F + 1.3, -0.75, 0.42, F - 0.8], lift: () => [-3.4, 1.2, 3.2, 0, 0.6, 0], snorkel: (F) => [-2.6, 1.7, F + 1.2, -0.7, 1.3, F - 1.1],
-  winch: (F) => [-1.5, 1.1, F + 1.9, 0, 0.55, F], shafts: (_, R) => [-0.5, 0.3, R - 1.9, 0.1, 0.42, R + 0.6], chip: (F) => [-2.2, 1.2, F - 0.3, -0.8, 0.95, F - 1.5],
-  springs: (_, R) => [-0.5, 0.35, R - 1.5, 0.42, 0.6, R + 0.95], tank: () => [-2.9, 0.75, -0.6, -0.7, 0.35, -0.3], skid: (F) => [-1.3, 0.4, F + 1.9, 0, 0.42, F - 0.2],
-  lamps: (F) => [-1.8, 2.3, F + 1.7, 0, 1.75, F - 1.2]
+  tyres: (F) => [-1.75, 0.62, F + 0.35, -0.78, 0.4, F - 0.85], height: () => [-3.1, 0.75, 2.9, -0.2, 0.62, 0.5], air: (F) => [-2.6, 1.7, F + 1.2, -0.7, 1.3, F - 1.1],
+  pull: (F) => [-1.5, 1.1, F + 1.9, 0, 0.55, F], axles: (_, R) => [-0.4, 0.3, R - 0.65, 0.05, 0.42, R + 0.9], engine: (F) => [-2.1, 1.95, F + 0.5, -0.35, 0.95, F - 1.25],
+  rear: (_, R) => [0.05, 0.3, R - 0.3, 0.52, 0.41, R + 0.9], fuel: () => [-2.9, 0.75, -0.6, -0.7, 0.35, -0.3], belly: (F) => [-1.3, 0.4, F + 1.9, 0, 0.42, F - 0.2],
+  light: (F) => [-1.8, 2.3, F + 1.7, 0, 1.75, F - 1.2]
 };
 
 interface Deps {
@@ -72,7 +72,12 @@ export class Workshop {
   private then: (() => void) | null = null;
   private away = false;
   private readonly back = { x: 0, z: 0, heading: 0 };
+  /** The place on the truck, or 'repair' / 'trailer' */
   private pick: string | null = null;
+  /** What is looked at there, null = as from the factory */
+  private look: UpgradeId | null = null;
+  /** The part goes on when the camera has arrived: the change must be seen */
+  private due = false;
   private work = 0;
   private yaw = 0.7;
   private lift = 0.28;
@@ -100,7 +105,7 @@ export class Workshop {
     this.prompt.addEventListener('click', () => { this.prompt.blur(); this.enter(); });
     host.append(this.prompt);
     this.menu = new ShopMenu({
-      pick: (id) => this.show(id), act: () => this.act(), leave: () => this.leave(),
+      pick: (id) => this.show(id), look: (id) => this.lookAt(id), act: () => this.act(), leave: () => this.leave(),
       drag: (dx, dy) => { this.yaw -= dx * 0.006; this.lift = Math.min(0.62, Math.max(0.02, this.lift + dy * 0.004)); this.idle = 5; if (this.pick && Math.abs(dx) + Math.abs(dy) > 1) this.near = 0; }
     });
     document.getElementById('app')!.append(this.dark);
@@ -210,7 +215,8 @@ export class Workshop {
       this.building.indoor(true);
       this.d.scenery(true);
       this.stage = 'in';
-      this.pick = null;
+      this.pick = this.look = null;
+      this.due = false;
       this.yaw = Math.PI - 0.8;
       this.lift = 0.28;
       this.idle = 0;
@@ -301,25 +307,45 @@ export class Workshop {
 
   private fill(): void {
     const { career } = this.d, v = this.d.vehicle();
-    this.menu.fill({ vehicle: v, money: career.money, own: career.has(v), trailer: career.trailer, damage: this.damage(), pick: this.pick });
+    this.menu.fill({ vehicle: v, money: career.money, own: career.has(v), trailer: career.trailer, damage: this.damage(), pick: this.pick, look: this.look });
   }
 
-  /** A part is looked at: it is on the truck, but not paid */
+  private get slot(): Slot | undefined { return SLOTS.find((q) => q.id === this.pick); }
+
+  /** A place on the truck: the camera goes there and shows what is on it now */
   private show(id: string | null): void {
     if (this.stage !== 'in' || this.work > 0) return;
     this.pick = id;
-    const own = this.d.career.has(this.d.vehicle()), part = UPGRADES.some((u) => u.id === id) ? (id as UpgradeId) : null;
-    this.wear(part && !own.has(part) ? new Set([...own, part]) : null);
-    this.near = part ? 1 : 0;
+    this.due = false;
+    this.look = this.slot ? inSlot(this.d.career.has(this.d.vehicle()), this.slot) : null;
+    this.wear(null);
+    this.near = this.slot ? 1 : 0;
     this.idle = 0;
     this.d.sound('click');
     this.fill();
   }
 
-  private wear(next: ReadonlySet<UpgradeId> | null): void {
+  /** Another part for that place: it is put on the truck, but not paid */
+  private lookAt(id: UpgradeId | null): void {
+    if (this.stage !== 'in' || this.work > 0 || !this.slot || id === this.look) return;
+    this.look = id;
+    this.near = 1;
+    this.idle = 0;
+    this.due = true;
+    this.fill();
+  }
+
+  private tryOn(): void {
+    this.due = false;
+    const own = this.d.career.has(this.d.vehicle()), slot = this.slot!;
+    this.wear(inSlot(own, slot) === this.look ? null : withPart(own, slot, this.look));
+    this.d.sound('click');
+  }
+
+  private wear(next: UpgradeSet | null): void {
     const own = this.d.career.has(this.d.vehicle()), was = this.trying ?? own, now = next ?? own;
     this.trying = next;
-    this.d.fit((['lift', 'springs'] as const).some((k) => was.has(k) !== now.has(k)));
+    this.d.fit((['lift', 'lift2', 'springs', 'springs2'] as const).some((k) => was.has(k) !== now.has(k)));
   }
 
   /** The confirming button: pay, take off, or mend */
@@ -333,12 +359,12 @@ export class Workshop {
       if (!career.trade(buy)) return;
       this.d.alert(buy ? '🚛 Römork senin! Ağır yük işleri açıldı, yük noktasında kendiliğinden bağlanır.' : `Römork satıldı (+${Math.round(TRAILER.price * SELL_BACK).toLocaleString('tr')} ₺)`, 'success', 4200);
     } else {
-      const u = UPGRADES.find((o) => o.id === id)!, own = career.has(v).has(u.id);
-      if (own) career.sell(v, u.id);
-      else if (!career.buy(v, u.id)) return;
+      const slot = this.slot!, id = this.look, was = inSlot(career.has(v), slot), cost = swapCost(was, id);
+      if (!career.fit(v, slot, id)) return;
       this.trying = null;
+      this.due = false;
       this.d.fit(true);
-      this.d.alert(own ? `${u.name} söküldü (+${Math.round(u.price * SELL_BACK).toLocaleString('tr')} ₺)` : `${u.icon} ${u.name} takıldı`, 'success', 2600);
+      this.d.alert(id ? `${slot.icon} ${partName(id)} takıldı` : `${partName(was!)} söküldü (+${(-cost).toLocaleString('tr')} ₺)`, 'success', 2600);
     }
     this.d.sound('repair');
     this.fill();
@@ -366,6 +392,7 @@ export class Workshop {
     this.cut = false;
     this.pos.lerp(this.wantPos, k);
     this.aim.lerp(this.wantAim, k);
+    if (this.due && this.pos.distanceToSquared(this.wantPos) < 0.04) this.tryOn();
     cam.position.copy(this.pos);
     this.eye.copy(this.pos);
     cam.lookAt(this.aim);

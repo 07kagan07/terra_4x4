@@ -153,6 +153,8 @@ export class VehiclePhysics {
   powerScale = 1;
   /** Grip of the fitted tyres against the standard ones. */
   tyreGrip: ((surface: string) => number) | null = null;
+  /** Mud tyres: the only ones that hold on a slick ramp */
+  claws = false;
   /** Goods in the bed: mass and place in the body frame. */
   loadKg = 0;
   readonly loadPos = new THREE.Vector3();
@@ -1023,7 +1025,7 @@ export class VehiclePhysics {
       const mire = w.grounded && world.mireAt ? world.mireAt(w.contactPoint.x, w.contactPoint.z) : 0;
       if (mire > 0) inp.gripScale *= Math.max(0.3, 1 - MIRE_SLIP * mire);
       const slick = w.grounded && world.slickAt ? world.slickAt(w.contactPoint.x, w.contactPoint.z) : 0;
-      if (slick > 0) inp.gripScale *= 1 - (this.tyreGrip ? SLICK_MUD_TYRE : SLICK_PLAIN) * slick;
+      if (slick > 0) inp.gripScale *= 1 - (this.claws ? SLICK_MUD_TYRE : SLICK_PLAIN) * slick;
       const soilOut = computeTireSoilForces(inp, this._soilOut);
       if (mire > 0) soilOut.rollingResistN += w.normalForce * MIRE_HOLD * mire;
 

@@ -22,7 +22,7 @@ export class TruckCondition {
   can = CAN_L;
   /** 0 = nothing breaks and the tank never empties, 1 = realistic, 2 = delicate */
   level = 1;
-  skid = false;
+  blow = 1;
   /** Set when something happens; the game reads and clears it. */
   event: 'flat' | 'engine' | 'dry' | null = null;
   eventWheel = 0;
@@ -69,8 +69,8 @@ export class TruckCondition {
       if (this.fuel > 0) this.fuel = Math.max(0, this.fuel - ((kw / KWH_PER_L + 0.8) * THIRST * dt) / 3600);
       let harm = 0;
       // Head-on hits reach the radiator, a boiling engine warps, water gets into the intake
-      if (impact > 4.5) harm += (impact - 4.5) * 0.045 * (this.skid ? 0.5 : 1);
-      if (p.bellyForceN > 60000) harm += (p.bellyForceN - 60000) * 1e-6 * dt * 6 * (this.skid ? 0.5 : 1);
+      if (impact > 4.5) harm += (impact - 4.5) * 0.045 * this.blow;
+      if (p.bellyForceN > 60000) harm += (p.bellyForceN - 60000) * 1e-6 * dt * 6 * this.blow;
       if (p.coolantTempC > 121) harm += (p.coolantTempC - 121) * 0.002 * dt;
       if (p.engineFlooded) harm += 0.025 * dt;
       this.engine = Math.min(1, this.engine + harm * this.level);

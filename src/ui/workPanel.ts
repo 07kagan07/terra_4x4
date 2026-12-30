@@ -1,7 +1,7 @@
 import type { Career } from '../game/career';
 import type { Jobs } from '../game/jobs';
 import { farText } from '../game/jobs';
-import { TRAILER, UPGRADES } from '../game/upgrades';
+import { mounted, TRAILER } from '../game/upgrades';
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 
 interface Deps {
@@ -98,7 +98,7 @@ export class WorkPanel {
       return;
     }
     const own = career.has(v), row = (u: { icon: string; name: string; text: string }): string => `<div class="work-part own"><span class="wj-i">${u.icon}</span><span class="wj-t"><b>${u.name}</b><small>${u.text}</small></span></div>`;
-    const mine = [...(career.trailer ? [TRAILER] : []), ...UPGRADES.filter((u) => own.has(u.id))];
+    const mine = [...(career.trailer ? [TRAILER] : []), ...mounted(own)];
     this.body.innerHTML = `<p class="work-note"><b>🔧 Ahmet Bayık Oto</b>: tamir ve bütün yükseltmeler dükkânda yapılır. ${this.d.shop()}</p>${mine.length ? `<div class="work-list parts">${mine.map(row).join('')}</div>` : `<p class="work-note">${VEHICLE_SPECS[v].displayName} için henüz parça almadın.</p>`}`;
   }
 }

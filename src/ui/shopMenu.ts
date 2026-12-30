@@ -1,10 +1,11 @@
-import { SELL_BACK, TRAILER, tuned, tyreGrip, UPGRADES, type UpgradeId, type UpgradeSet } from '../game/upgrades';
+import { blowOf, inSlot, lampReach, partName, priceOf, SELL_BACK, SLOTS, swapCost, tankOf, TRAILER, tuned, tyreGrip, UPGRADES, withPart, type UpgradeId, type UpgradeSet } from '../game/upgrades';
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 
 export interface Damage { icon: string; text: string; cost: number }
-export interface ShopView { vehicle: VehicleId; money: number; own: UpgradeSet; trailer: boolean; damage: Damage[]; pick: string | null }
+export interface ShopView { vehicle: VehicleId; money: number; own: UpgradeSet; trailer: boolean; damage: Damage[]; pick: string | null; look: UpgradeId | null }
 interface Deps {
   pick: (id: string | null) => void;
+  look: (part: UpgradeId | null) => void;
   act: () => void;
   leave: () => void;
   drag: (dx: number, dy: number) => void;
@@ -13,17 +14,20 @@ interface Deps {
 const lira = (n: number): string => `${Math.round(n).toLocaleString('tr')} ₺`;
 /** What parts change, as bars: name, value, full bar, text of the value */
 const STATS: Array<[string, (v: VehicleId, s: UpgradeSet) => number, number, (n: number) => string]> = [
-  ['Motor torku', (v, s) => Math.max(...tuned(VEHICLE_SPECS[v], s).torqueCurve.map((p) => p.torqueNm)), 720, (n) => `${Math.round(n)} Nm`],
+  ['Motor torku', (v, s) => Math.max(...tuned(VEHICLE_SPECS[v], s).torqueCurve.map((p) => p.torqueNm)), 800, (n) => `${Math.round(n)} Nm`],
   ['Çamurda tutunma', (_, s) => tyreGrip(s, 'mud') * 100, 130, (n) => `%${Math.round(n)}`],
-  ['Yerden yükseklik', (v, s) => tuned(VEHICLE_SPECS[v], s).groundClearance * 100, 38, (n) => `${Math.round(n)} cm`],
-  ['Su geçişi', (v, s) => tuned(VEHICLE_SPECS[v], s).wadingDepth * 100, 125, (n) => `${Math.round(n)} cm`],
-  ['Vinç gücü', (v, s) => tuned(VEHICLE_SPECS[v], s).winchStallN / 9810, 7.5, (n) => `${n.toFixed(1).replace('.', ',')} ton`],
-  ['Aks dayanımı', (v, s) => tuned(VEHICLE_SPECS[v], s).rearShaftNm, 8200, (n) => `${Math.round(n / 10) * 10} Nm`],
-  ['Arka yay sertliği', (v, s) => tuned(VEHICLE_SPECS[v], s).rearSpringStiffness / 1000, 90, (n) => `${Math.round(n)} N/mm`],
-  ['Yakıt deposu', (_, s) => (s.has('tank') ? 105 : 70), 120, (n) => `${Math.round(n)} L`],
-  ['Karter dayanımı', (_, s) => (s.has('skid') ? 100 : 50), 110, (n) => `%${Math.round(n)}`],
-  ['Far menzili', (_, s) => (s.has('lamps') ? 190 : 95), 210, (n) => `${Math.round(n)} m`]
+  ['Yerden yükseklik', (v, s) => tuned(VEHICLE_SPECS[v], s).groundClearance * 100, 40, (n) => `${Math.round(n)} cm`],
+  ['Su geçişi', (v, s) => tuned(VEHICLE_SPECS[v], s).wadingDepth * 100, 150, (n) => `${Math.round(n)} cm`],
+  ['Vinç gücü', (v, s) => tuned(VEHICLE_SPECS[v], s).winchStallN / 9810, 9.5, (n) => `${n.toFixed(1).replace('.', ',')} ton`],
+  ['Aks dayanımı', (v, s) => tuned(VEHICLE_SPECS[v], s).rearShaftNm, 10500, (n) => `${Math.round(n / 10) * 10} Nm`],
+  ['Arka yay sertliği', (v, s) => tuned(VEHICLE_SPECS[v], s).rearSpringStiffness / 1000, 60, (n) => `${Math.round(n)} N/mm`],
+  ['Yakıt deposu', (_, s) => 70 * tankOf(s), 150, (n) => `${Math.round(n)} L`],
+  ['Karter dayanımı', (_, s) => 100 - blowOf(s) * 50, 100, (n) => `%${Math.round(n)}`],
+  ['Far menzili', (_, s) => lampReach(s), 290, (n) => `${Math.round(n)} m`]
 ];
+
+/** Names that would not fit beside the name of the place */
+const SHORT: Partial<Record<UpgradeId, string>> = { lift: '+5 cm', lift2: '+9 cm', shafts: 'Güçlü', shafts2: 'Yarış', skid: 'Takılı', skid2: 'Tam koruma', lamps: 'Beş lamba', lamps2: 'LED bar' };
 
 /** The counter of the workshop: a list, the part in question, what it changes, and one button that pays */
 export class ShopMenu {
@@ -33,6 +37,8 @@ export class ShopMenu {
   private readonly list: HTMLElement;
   private readonly info: HTMLElement;
   private open = false;
+  /** Row the arrow keys stand on */
+  private cursor = -1;
   private box = { width: 0, height: 0 };
   private view: ShopView | null = null;
 
@@ -53,7 +59,8 @@ export class ShopMenu {
       if (b.hasAttribute('data-leave')) this.d.leave();
       else if (b.hasAttribute('data-act')) this.d.act();
       else if (b.hasAttribute('data-none')) this.d.pick(null);
-      else if (b.dataset.id) this.d.pick(b.dataset.id === this.view?.pick ? null : b.dataset.id);
+      else if (b.dataset.part !== undefined) this.d.look((b.dataset.part || null) as UpgradeId | null);
+      else if (b.dataset.id) this.d.pick(b.dataset.id);
     });
     let last: { id: number; x: number; y: number } | null = null;
     this.root.addEventListener('pointerdown', (e) => {
@@ -69,13 +76,18 @@ export class ShopMenu {
     });
     for (const k of ['pointerup', 'pointercancel'] as const) this.root.addEventListener(k, (e) => { if (last?.id === e.pointerId) last = null; });
     window.addEventListener('keydown', (e) => {
-      if (!this.open) return;
-      const all = [...this.list.querySelectorAll<HTMLButtonElement>('button')], at = all.findIndex((b) => b.dataset.id === this.view?.pick);
+      if (!this.open || !this.view) return;
+      const { pick, look } = this.view, all = [...this.list.querySelectorAll<HTMLButtonElement>('button')], at = pick ? all.findIndex((b) => b.dataset.part === (look ?? '')) : this.cursor;
       const cols = getComputedStyle(this.list).gridTemplateColumns.split(' ').length;
       const step = ({ ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols } as Record<string, number>)[e.code];
-      if (step) { const to = at < 0 ? 0 : Math.min(all.length - 1, Math.max(0, at + step)); if (to !== at) this.d.pick(all[to].dataset.id!); }
-      else if (e.code === 'Enter' && !e.repeat) { if (!this.info.querySelector<HTMLButtonElement>('[data-act]')?.disabled) this.d.act(); }
-      else if (e.code === 'Escape') { if (this.view?.pick) this.d.pick(null); else this.d.leave(); }
+      if (step) {
+        const to = at < 0 ? 0 : Math.min(all.length - 1, Math.max(0, at + step));
+        if (!pick) { this.cursor = to; all.forEach((b, i) => b.classList.toggle('sel', i === to)); }
+        else if (all[to] && to !== at) this.d.look((all[to].dataset.part || null) as UpgradeId | null);
+      } else if (e.code === 'Enter' && !e.repeat) {
+        if (!pick) { if (all[at]) this.d.pick(all[at].dataset.id!); }
+        else { const b = this.info.querySelector<HTMLButtonElement>('[data-act]'); if (b && !b.disabled) this.d.act(); }
+      } else if (e.code === 'Escape') { if (pick) this.d.pick(null); else this.d.leave(); }
       else return;
       e.preventDefault();
     });
@@ -104,34 +116,43 @@ export class ShopMenu {
     const { own, pick, money } = v, bill = v.damage.reduce((s, q) => s + q.cost, 0);
     this.root.querySelector<HTMLButtonElement>('[data-leave]')!.disabled = false;
     this.money.textContent = lira(money);
-    const row = (id: string, icon: string, name: string, side: string, cls: string): string => `<button type="button" data-id="${id}" class="${cls}${pick === id ? ' sel' : ''}"><span>${icon}</span><b>${name}</b><em>${side}</em></button>`;
-    this.list.innerHTML = row('repair', '🔧', 'Tamir ve bakım', v.damage.length ? (bill ? lira(bill) : 'Ücretsiz') : 'Sağlam', v.damage.length ? 'mend' : 'own') +
-      UPGRADES.map((u) => row(u.id, u.icon, u.name, own.has(u.id) ? 'Takılı' : lira(u.price), own.has(u.id) ? 'own' : u.price > money ? 'dear' : '')).join('') +
-      row('trailer', TRAILER.icon, TRAILER.name, v.trailer ? 'Senin' : lira(TRAILER.price), v.trailer ? 'own' : TRAILER.price > money ? 'dear' : '');
+    const slot = SLOTS.find((q) => q.id === pick), button = (label: string, can: boolean): string => `<div class="shop-act"><button type="button" class="dt-btn" data-none>‹ Geri</button><button type="button" class="go" data-act${can ? '' : ' disabled'}>${label}</button></div>`;
+    this.card.classList.toggle('one', !!pick);
     if (!pick) {
-      this.info.innerHTML = `<p class="hint">${VEHICLE_SPECS[v.vehicle].displayName}. Bir parça seç: araca takılmış hâlini gör, beğenirsen satın al. Aracı döndürmek için sürükle.</p>`;
+      const row = (id: string, icon: string, name: string, side: string, cls: string): string => `<button type="button" data-id="${id}" class="${cls}"><span>${icon}</span><b>${name}</b><em>${side}</em></button>`;
+      this.list.innerHTML = row('repair', '🔧', 'Tamir ve bakım', v.damage.length ? (bill ? lira(bill) : 'Ücretsiz') : 'Sağlam', v.damage.length ? 'mend' : 'own') +
+        SLOTS.map((q) => { const on = inSlot(own, q); return row(q.id, q.icon, q.name, on ? SHORT[on] ?? partName(on) : 'Standart', on ? 'own' : ''); }).join('') +
+        row('trailer', TRAILER.icon, TRAILER.name, v.trailer ? 'Senin' : lira(TRAILER.price), v.trailer ? 'own' : TRAILER.price > money ? 'dear' : '');
+      this.info.innerHTML = `<p class="hint">${VEHICLE_SPECS[v.vehicle].displayName}. Bir bölüm seç: önce araçta takılı olanı gör, sonra parçaları tek tek dene. Aracı döndürmek için sürükle.</p>`;
+      this.cursor = -1;
       return;
     }
-    const button = (label: string, can: boolean): string => `<div class="shop-act"><button type="button" class="dt-btn" data-none>Vazgeç</button><button type="button" class="go" data-act${can ? '' : ' disabled'}>${label}</button></div>`;
+    if (!slot) this.list.innerHTML = '';
     if (pick === 'repair') {
       this.info.innerHTML = v.damage.length
         ? `<h3>Tamir ve bakım</h3><ul>${v.damage.map((q) => `<li><span>${q.icon} ${q.text}</span><b>${q.cost ? lira(q.cost) : 'ücretsiz'}</b></li>`).join('')}</ul>${bill > money ? `<p>Paran yetmiyor ama Ahmet Usta seni yolda bırakmaz: elindeki kadarını alır.</p>` : ''}${button(`Tamir ettir • ${lira(Math.min(bill, money))}`, true)}`
         : `<h3>Tamir ve bakım</h3><p>Araç sapasağlam, depo dolu. Yapılacak bir şey yok.</p>${button('Tamir ettir', false)}`;
       return;
     }
-    const u = pick === 'trailer' ? { ...TRAILER, id: 'trailer' } : UPGRADES.find((o) => o.id === pick)!, has = pick === 'trailer' ? v.trailer : own.has(pick as UpgradeId);
-    let bars = '';
-    if (pick !== 'trailer') {
-      const other = new Set(own);
-      if (has) other.delete(pick as UpgradeId); else other.add(pick as UpgradeId);
-      const [from, to] = has ? [other, own] : [own, other];
-      bars = STATS.map(([name, f, full, text]) => {
-        const a = f(v.vehicle, from), b = f(v.vehicle, to), w = (n: number): number => Math.min(100, Math.round((n / full) * 100));
-        return Math.abs(a - b) < 1e-6 ? '' : `<div class="bar"><span>${name}</span><i style="--a:${w(Math.min(a, b))}%;--b:${w(Math.max(a, b))}%" class="${b < a ? 'less' : ''}"></i><b>${text(a)} → ${text(b)}</b></div>`;
-      }).join('');
+    if (!slot) {
+      this.info.innerHTML = `<h3>${TRAILER.name}${v.trailer ? ' <small>senin</small>' : ''}</h3><p>${TRAILER.text}</p>${v.trailer
+        ? button(`Geri sat • +${lira(TRAILER.price * SELL_BACK)}`, true)
+        : button(money >= TRAILER.price ? `Satın al • ${lira(TRAILER.price)}` : `${lira(TRAILER.price - money)} eksik`, money >= TRAILER.price)}`;
+      return;
     }
-    this.info.innerHTML = `<h3>${u.name}${has ? ' <small>takılı</small>' : ''}</h3><p>${u.text}</p>${bars}${has
-      ? button(`Sök ve sat • +${lira(u.price * SELL_BACK)}`, true)
-      : button(money >= u.price ? `Satın al • ${lira(u.price)}` : `${lira(u.price - money)} eksik`, money >= u.price)}`;
+    // One place on the truck: everything that fits there, first the factory part
+    const on = inSlot(own, slot), at = v.look, part = UPGRADES.find((u) => u.id === at) ?? slot.stock, cost = swapCost(on, at);
+    this.list.innerHTML = `<h3>${slot.icon} ${slot.name}</h3>` + [null, ...slot.parts].map((id) =>
+      `<button type="button" data-part="${id ?? ''}" class="${id === on ? 'own' : ''}${id === at ? ' sel' : ''}"><b>${id ? partName(id) : slot.stock.name}</b><em>${id === on ? 'Takılı' : id ? lira(priceOf(id)) : 'Fabrika'}</em></button>`).join('');
+    // Every value that any of them changes stays in its place, so nothing jumps while looking through them
+    const sets = [null, ...slot.parts].map((id) => withPart(own, slot, id)), now = withPart(own, slot, at);
+    const bars = STATS.map(([name, f, full, text]) => {
+      const all = sets.map((q) => f(v.vehicle, q)), a = f(v.vehicle, own), b = f(v.vehicle, now), w = (n: number): number => Math.min(100, Math.round((n / full) * 100));
+      return Math.max(...all) - Math.min(...all) < 1e-6 ? '' : `<div class="bar"><span>${name}</span><i style="--a:${w(Math.min(a, b))}%;--b:${w(Math.max(a, b))}%" class="${b < a ? 'less' : ''}"></i><b>${Math.abs(a - b) < 1e-6 ? text(a) : `${text(a)} → ${text(b)}`}</b></div>`;
+    }).join('');
+    const back = on && at && at !== on ? `<p class="trade">${partName(on)} ${lira(priceOf(on) * SELL_BACK)} sayılır.</p>` : '';
+    this.info.innerHTML = `<p>${part.text}</p>${bars}${back}${at === on ? button('Araçta takılı', false)
+      : cost <= 0 ? button(`${at ? 'Değiştir' : 'Sök, fabrika parçasını tak'} • +${lira(-cost)}`, true)
+        : button(money >= cost ? `Satın al • ${lira(cost)}` : `${lira(cost - money)} eksik`, money >= cost)}`;
   }
 }
