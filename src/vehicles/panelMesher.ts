@@ -318,6 +318,8 @@ export interface PanelOptions {
   /** planar uv window written into the uv attribute: [u0, v0, u1, v1] -> [0..1] mapped into atlas rect */
   uvRect?: [number, number, number, number];
   atlas?: [number, number, number, number];
+  /** 0..1: how much light reaches the surface at (u, v), for the soft shade beside whatever stands on it */
+  shade?: (u: number, v: number) => number;
 }
 
 const _p: V3 = [0, 0, 0];
@@ -521,11 +523,40 @@ export class Kit {
         let i = map.get(key);
         if (i === undefined) {
           this.eval(f, q[0], q[1], sgn, p, n);
-          const t = uvOf(q[0], q[1]);
+          const t = uvOf(q[0], q[1]), open = this.occ;
+          if (o.shade) this.occ = open * o.shade(q[0], q[1]);
           i = this.vert(p[0] + n[0] * off, p[1] + n[1] * off, p[2] + n[2] * off, n[0], n[1], n[2], t[0], t[1]);
+          this.occ = open;
           map.set(key, i);
         }
         return i;
+      };
+      // Beside a hole a cell can fall apart into pieces joined by a hairline, which ear clipping may bridge right
+      // across the opening. The areas then disagree, and the cell is halved until every piece is simple.
+      const fill = (cell: V2[], depthLeft: number): void => {
+        const whole = Math.abs(area(cell));
+        if (cell.length < 3 || whole < 1e-8) return;
+        const tris = THREE.ShapeUtils.triangulateShape(cell.map((q) => new THREE.Vector2(q[0], q[1])), []);
+        let sum = 0;
+        for (const t of tris) sum += Math.abs(area([cell[t[0]], cell[t[1]], cell[t[2]]]));
+        if (depthLeft > 0 && Math.abs(sum - whole) > 1e-6 + whole * 1e-4) {
+          const a = cell.map((q) => q[0]), b = cell.map((q) => q[1]);
+          const a0 = Math.min(...a), a1 = Math.max(...a), b0 = Math.min(...b), b1 = Math.max(...b);
+          const ax = a1 - a0 > b1 - b0 ? 0 : 1, mid = ax ? (b0 + b1) / 2 : (a0 + a1) / 2;
+          for (const side of [true, false]) {
+            const half = clipHalf(cell, ax, mid, side);
+            if (half.length >= 3) fill(half.length > 4 ? despike(half) : half, depthLeft - 1);
+          }
+          return;
+        }
+        for (const t of tris) {
+          const s = area([cell[t[0]], cell[t[1]], cell[t[2]]]);
+          if (Math.abs(s) < 1e-10) continue;
+          const A = id(cell[t[0]]);
+          const B = id(cell[t[1]]);
+          const C = id(cell[t[2]]);
+          if (A !== B && B !== C && A !== C) this.tri(A, B, C, flip !== s < 0);
+        }
       };
       for (let j = 0; j < vs.length - 1; j++) {
         const row = clipHalf(clipHalf(poly, 1, vs[j], true), 1, vs[j + 1], false);
@@ -538,15 +569,7 @@ export class Kit {
             this.quad(id(cell[0]), id(cell[1]), id(cell[2]), id(cell[3]), flip);
             continue;
           }
-          const c = cell.map((q) => new THREE.Vector2(q[0], q[1]));
-          for (const t of THREE.ShapeUtils.triangulateShape(c, [])) {
-            const s = area([cell[t[0]], cell[t[1]], cell[t[2]]]);
-            if (Math.abs(s) < 1e-10) continue;
-            const A = id(cell[t[0]]);
-            const B = id(cell[t[1]]);
-            const C = id(cell[t[2]]);
-            if (A !== B && B !== C && A !== C) this.tri(A, B, C, flip !== s < 0);
-          }
+          fill(cell, 7);
         }
       }
     }
@@ -581,8 +604,9 @@ export class Kit {
           f(iu + m[i][0] * w, iv + m[i][1] * w, q);
           const t = uvOf(iu + m[i][0] * w, iv + m[i][1] * w);
           const open = this.occ;
+          if (o.shade) this.occ = open * o.shade(iu, iv);
           // Light dies quickly inside a shut line
-          if (depth >= 0.012 && k >= (r > 0 ? seg : 0)) this.occ = open * (k > (r > 0 ? seg : 0) ? 0.02 : 0.42);
+          if (depth >= 0.012 && k >= (r > 0 ? seg : 0)) this.occ *= k > (r > 0 ? seg : 0) ? 0.02 : 0.42;
           const id = this.vert(
             q[0] + n[0] * (off - back),
             q[1] + n[1] * (off - back),

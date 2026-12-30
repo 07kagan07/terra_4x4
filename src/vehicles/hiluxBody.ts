@@ -132,7 +132,7 @@ export function hiluxRear(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): v
   k.to(S.parts, GLOSS).at(0, hh, pointOn(gate, 0, hh)[2] - 0.004, () => k.pillow(0.300, 0.058, 0.026, 0.012, 2));
   k.use(PLASTIC_DARK).at(0, hh - 0.014, pointOn(gate, 0, hh)[2] - 0.016, () => k.pillow(0.200, 0.016, 0.012, 0.004, 1));
   ovals(k, S, gate, 1.088, 0.062, 0.006, -1);
-  k.to(S.parts, CHROME);
+  k.to(S.parts, { color: 0x1a1c1f, rough: 0.35, metal: 0.4, dirt: 0.4 });
   lettering(k, gate, 'HILUX', 0.112, 0.072, 0.152, 0.006, (x, y) => [0 - x, 0.927 + y], B, 0.002);
   k.to(S.decal).panel(gate, [[-0.61, 1.055], [-0.41, 1.055], [-0.41, 1.153], [-0.61, 1.153]], { du: 0.2, dv: 0.2, r: 0, depth: 0, off: 0.002, out: B, uvRect: [-0.41, 1.055, -0.61, 1.153], atlas: A.badge });
 

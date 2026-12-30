@@ -22,9 +22,9 @@ vec3 truckEnvSoft(vec3 d, float w) {
 }
 // Sharp surroundings: clouds, a ridge of trees, sunlit ground falling into the truck's own shadow
 vec3 truckEnv(vec3 d) {
-  float y = d.y;
+  float y = d.y, blur = clamp(fwidth(d.y) * 1.2, 0.0, 0.25);
   vec3 col;
-  if (y < -0.03) {
+  if (y < -0.03 - blur) {
     vec3 g = mix(vec3(0.115, 0.108, 0.092), vec3(0.24, 0.23, 0.21), smoothstep(-0.02, -0.22, y));
     col = mix(g, vec3(0.045, 0.043, 0.040), smoothstep(-0.30, -0.95, y));
   } else {
@@ -36,7 +36,7 @@ vec3 truckEnv(vec3 d) {
   sky = mix(sky, vec3(0.92, 0.94, 0.97), smoothstep(0.05, 0.75, c) * 0.55 * smoothstep(0.06, 0.32, y) * (1.0 - smoothstep(0.65, 0.95, y)));
   float ridge = 0.085 + 0.030 * wave + 0.012 * fine;
   vec3 trees = mix(vec3(0.030, 0.042, 0.028), vec3(0.075, 0.095, 0.060), smoothstep(-0.02, 0.09, y));
-  col = mix(mix(vec3(0.115, 0.108, 0.092), trees, smoothstep(-0.03, 0.01, y)), sky, smoothstep(ridge - 0.025, ridge + 0.025, y));
+  col = mix(mix(vec3(0.115, 0.108, 0.092), trees, smoothstep(-0.03, 0.01, y)), sky, smoothstep(ridge - 0.025 - blur, ridge + 0.025 + blur, y));
   }
   return col;
 }
@@ -44,7 +44,7 @@ vec3 truckReflect(vec3 v, vec3 n, float rough) {
   vec3 c;
   vec3 r = reflect(-v, n);
   if (rough < 0.24) c = truckEnv(inverseTransformDirection(r, viewMatrix));
-  else c = truckEnvSoft(inverseTransformDirection(normalize(mix(r, n, rough * rough)), viewMatrix), rough * 0.62);
+  else c = truckEnvSoft(inverseTransformDirection(normalize(mix(r, n, rough * rough)), viewMatrix), rough * 0.45);
   return c * uSkyTint;
 }
 `;
@@ -168,13 +168,15 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, u: TruckUniforms & Recor
         '#include <common>',
         `#include <common>
          ${dirt ? 'attribute vec4 aPrm; varying vec4 vPrm;' : ''}
-         ${dirt ? 'varying vec3 vObj;' : ''}`
+         ${dirt ? 'varying vec3 vObj;' : ''}
+         ${o.paint ? 'varying vec3 vObjN;' : ''}`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
          ${dirt ? 'vPrm = aPrm;' : ''}
-         ${dirt ? 'vObj = position;' : ''}`
+         ${dirt ? 'vObj = position;' : ''}
+         ${o.paint ? 'vObjN = normal;' : ''}`
       );
     if (o.cabin) {
       sh.vertexShader = sh.vertexShader
@@ -192,6 +194,7 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, u: TruckUniforms & Recor
         '#include <common>',
         `#include <common>
          ${dirt ? 'varying vec4 vPrm; varying vec3 vObj; uniform float uMud, uSill; uniform vec2 uWheels; uniform sampler2D uNoise;' + DIRT_GLSL : ''}
+         ${o.paint ? 'varying vec3 vObjN;' : ''}
          float gDirt = 0.0;`
       )
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${ENV_GLSL}`)
@@ -203,10 +206,12 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, u: TruckUniforms & Recor
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
          float open = vPrm.w * vPrm.w;
-         reflectedLight.directDiffuse *= open; reflectedLight.indirectDiffuse *= open;
-         reflectedLight.directSpecular *= open; reflectedLight.indirectSpecular *= open;
+         // The ground under the truck takes the sky away from what lies low
+         float low = uSill > 5.0 ? open : open * mix(0.42, 1.0, smoothstep(-0.16, 0.44, vObj.y - uSill));
+         reflectedLight.directDiffuse *= open; reflectedLight.indirectDiffuse *= low;
+         reflectedLight.directSpecular *= open; reflectedLight.indirectSpecular *= low;
          #ifdef USE_CLEARCOAT
-           clearcoatSpecularDirect *= open; clearcoatSpecularIndirect *= open;
+           clearcoatSpecularDirect *= open; clearcoatSpecularIndirect *= low;
          #endif`
       );
     }
@@ -237,12 +242,18 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, u: TruckUniforms & Recor
         // Metallic flake: tiny facets tilt the base-coat normal, fading out before they alias. Clearcoat stays smooth.
         .replace(
           '#include <normal_fragment_maps>',
-          `vec2 facet = texture2D(uNoise, truckUv(vObj) * 7.3).ba - 0.5;
-           normal = normalize(normal + vec3(facet, 0.0) * (0.11 * (1.0 - gDirt)));`
+          `vec3 side3 = abs(vObjN);
+           vec2 flakeUv = side3.y > max(side3.x, side3.z) ? vObj.xz : side3.x > side3.z ? vObj.zy : vObj.xy;
+           // Only within arm's reach: further off the flakes melt into the colour
+           float nearBy = smoothstep(3.6, 1.2, length(vViewPosition));
+           vec2 facet = texture2D(uNoise, flakeUv * 19.0).ba - 0.5;
+           normal = normalize(normal + vec3(facet, 0.0) * (0.055 * nearBy * (1.0 - gDirt)));`
         )
         .replace(
           '#include <lights_physical_fragment>',
           `#include <lights_physical_fragment>
+           // Two coats of lacquer throw more back than plain glass
+           material.clearcoatF0 = vec3(0.075);
            material.clearcoat *= 1.0 - gDirt;
            material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.5, gDirt);`
         );
@@ -293,14 +304,15 @@ export function createTruckMaterials(color: THREE.ColorRepresentation, atlas: TH
 
   const paint = new THREE.MeshPhysicalMaterial({
     color,
-    metalness: 0.82,
-    roughness: 0.33,
+    side: THREE.DoubleSide,
+    metalness: 0.80,
+    roughness: 0.27,
     clearcoat: 1,
     clearcoatRoughness: 0.03
   });
   patchMaterial(paint, all, { key: 'paint', paint: true });
 
-  const partsLike = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, metalness: 1 });
+  const partsLike = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, metalness: 1, side: THREE.DoubleSide });
   const parts = partsLike();
   patchMaterial(parts, all, { key: 'parts', parts: true });
   const mech = partsLike();
@@ -609,7 +621,7 @@ export function createTrailerMaterials(color: number, map: THREE.Texture, normal
   const all = { ...uniforms, uSill: { value: sill }, uWheels: { value: new THREE.Vector2(zFront, zRear) }, uNoise: { value: truckNoise() } };
   const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.12, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.06 });
   patchMaterial(paint, all, { key: 'paint', paint: true });
-  const plain = { color: 0xffffff, vertexColors: true, roughness: 1, metalness: 1 };
+  const plain = { color: 0xffffff, vertexColors: true, roughness: 1, metalness: 1, side: THREE.DoubleSide };
   const parts = new THREE.MeshStandardMaterial(plain);
   patchMaterial(parts, all, { key: 'parts', parts: true });
   const skin = new THREE.MeshStandardMaterial({ ...plain, map, normalMap, alphaTest: 0.5 });

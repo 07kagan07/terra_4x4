@@ -459,9 +459,9 @@ export function createDeformableTireMesh(
 
   // 2. Concave Machined Alloy Wheel Materials (2017 Ranger: deep-dish matte-black vs Amarok: diamond-cut silver)
   const rimFaceMat = new THREE.MeshStandardMaterial({
-    color: isRanger ? 0x181b20 : isJimny ? 0x23272c : isRubicon ? 0xa3a8ad : 0xdde4ed,
-    roughness: isRanger ? 0.38 : isRubicon ? 0.30 : 0.14,
-    metalness: isRanger ? 0.68 : 0.92,
+    color: isRanger ? 0x3c4249 : isJimny ? 0x353a40 : isRubicon ? 0xa3a8ad : 0xdde4ed,
+    roughness: isRanger ? 0.32 : isRubicon ? 0.30 : 0.16,
+    metalness: isRanger ? 0.85 : 0.92,
     envMapIntensity: isRanger ? 1.1 : 1.5
   });
   const rimAccentMat = new THREE.MeshStandardMaterial({
@@ -484,7 +484,7 @@ export function createDeformableTireMesh(
 
   // Deep inner alloy rim barrel (extra deep on negative-offset Ranger wheels!)
   const barrel = new THREE.Mesh(
-    new THREE.CylinderGeometry(rimR * 0.99, rimR * 0.99, isRanger ? w * 0.88 : w * 0.78, 28, 1, true).rotateZ(Math.PI / 2),
+    new THREE.CylinderGeometry(rimR * 0.99, rimR * 0.99, isRanger ? w * 0.88 : w * 0.78, 48, 1, true).rotateZ(Math.PI / 2),
     rimInnerMat
   );
   spinGroup.add(barrel);
@@ -499,14 +499,14 @@ export function createDeformableTireMesh(
 
   // Outer sculpted stepped alloy rim lip + beadlock-style perimeter ring
   const outerLip = new THREE.Mesh(
-    new THREE.TorusGeometry(rimR * 0.96, 0.017, 10, 32).rotateY(Math.PI / 2),
+    new THREE.TorusGeometry(rimR * 0.96, 0.017, 10, 56).rotateY(Math.PI / 2),
     rimFaceMat
   );
   outerLip.position.x = outerSign * (halfW * (isRanger ? 0.84 : 0.78));
   spinGroup.add(outerLip);
 
   const innerAccentLip = new THREE.Mesh(
-    new THREE.TorusGeometry(rimR * 0.90, 0.008, 8, 28).rotateY(Math.PI / 2),
+    new THREE.TorusGeometry(rimR * 0.90, 0.008, 8, 48).rotateY(Math.PI / 2),
     rimAccentMat
   );
   innerAccentLip.position.x = outerSign * (halfW * (isRanger ? 0.76 : 0.74));
@@ -596,7 +596,7 @@ export function createDeformableTireMesh(
   });
   // Single-material rotor mesh (1 draw call instead of 3 material groups!)
   const rotorMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(rotorRadius, rotorRadius, 0.026, 20).rotateZ(Math.PI / 2),
+    new THREE.CylinderGeometry(rotorRadius, rotorRadius, 0.026, 36).rotateZ(Math.PI / 2),
     rotorFaceMat
   );
   rotorMesh.position.x = -outerSign * (halfW * 0.10);

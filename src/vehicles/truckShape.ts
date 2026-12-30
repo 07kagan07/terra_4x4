@@ -177,11 +177,11 @@ export function truckShape(spec: VehicleSpec): TruckShape {
       x -= 0.010 * smooth(0.060, 0, Math.abs(h - (sill + 0.215 + (0.6 - z) * 0.018))) * smooth(0.85, 0.50, z) * smooth(doorRear, doorRear + 0.3, z);
     } else if (M) {
       // A single crease that climbs towards the rear wheel
-      x -= 0.009 * smooth(0.030, 0, Math.abs(h - (sill + 0.215 + (0.6 - z) * 0.052))) * smooth(0.85, 0.55, z) * smooth(doorRear, doorRear + 0.3, z);
+      x -= 0.010 * smooth(0.062, 0.004, Math.abs(h - (sill + 0.215 + (0.6 - z) * 0.052))) * smooth(0.85, 0.55, z) * smooth(doorRear, doorRear + 0.3, z);
     } else if (R) {
-      x -= 0.010 * smooth(0.032, 0, Math.abs(h - (sill + 0.30 - z * 0.030))) * smooth(0.95, 0.65, z) * smooth(-1.25, -0.9, z);
+      x -= 0.011 * smooth(0.060, 0.004, Math.abs(h - (sill + 0.30 - z * 0.030))) * smooth(0.95, 0.65, z) * smooth(-1.25, -0.9, z);
     } else {
-      x -= 0.010 * smooth(0.03, 0, Math.abs(h - (sill + 0.225 + (0.5 - z) * 0.018))) * smooth(1.0, 0.7, z) * smooth(-1.35, -1.0, z);
+      x -= 0.011 * smooth(0.058, 0.004, Math.abs(h - (sill + 0.225 + (0.5 - z) * 0.018))) * smooth(1.0, 0.7, z) * smooth(-1.35, -1.0, z);
     }
     return x;
   };

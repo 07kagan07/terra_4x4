@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { Kit, lerp, Look, rounded, Sink, smooth, Surface, V2, V3, clamp, bump, curve } from './panelMesher';
 import { TruckShape } from './truckShape';
 import { TruckAtlas } from './truckMaterials';
@@ -30,6 +31,7 @@ export const SATIN: Look = { color: 0xa9afb6, rough: 0.34, metal: 1, dirt: 0.7 }
 export const REFLECTOR: Look = { color: 0xd5dade, rough: 0.2, metal: 1, dirt: 0 };
 const HOUSING: Look = { color: 0x15171a, rough: 0.35, metal: 0.2, dirt: 0 };
 export const AMBER: Look = { color: 0xd8720c, rough: 0.3, metal: 0, dirt: 0.2 };
+const BOLT: Look = { color: 0x4b5057, rough: 0.35, metal: 1, dirt: 0.5 };
 const CABIN: Look = { color: 0x24272b, rough: 0.86, metal: 0, dirt: 0 };
 const CABIN_DARK: Look = { color: 0x131517, rough: 0.85, metal: 0, dirt: 0 };
 const HEADLINER: Look = { color: 0x6b6963, rough: 0.95, metal: 0, dirt: 0 };
@@ -155,15 +157,22 @@ export function projector(k: Kit, S: BodySinks, r: number, lit: boolean): void {
   k.to(S.parts, REFLECTOR).lathe([[r * 1.36, 0.004], [r * 1.30, 0.012], [r * 1.18, 0.012], [r * 1.06, -0.012], [r, -0.022]], 24);
   k.use(GLOSS).lathe([[r * 1.36, 0.004], [r * 1.40, -0.03]], 24);
   // Bulging glass lens; the hot core sits behind it
-  k.to(lit ? S.head : S.parts, REFLECTOR).lathe([[0, -0.004], [r * 0.34, -0.007], [r * 0.52, -0.012]], 20);
-  k.to(S.parts, { color: 0x39424d, rough: 0.12, metal: 0.8, dirt: 0 }).lathe([[r * 0.50, -0.010], [r * 0.80, -0.016], [r * 0.98, -0.026]], 20);
-  k.to(S.glass, { color: 0x9fc4e8, rough: 0.02, metal: 0, alpha: 0.16 }).lathe([[0, 0.014], [r * 0.4, 0.011], [r * 0.75, 0.0], [r, -0.02]], 18);
+  k.to(lit ? S.head : S.parts, REFLECTOR).lathe([[0, -0.012], [r * 0.16, -0.013], [r * 0.24, -0.016]], 16);
+  k.to(S.parts, { color: 0x1a222c, rough: 0.08, metal: 0.9, dirt: 0 }).lathe([[r * 0.22, -0.015], [r * 0.55, -0.010], [r * 0.80, -0.016], [r * 0.98, -0.026]], 24);
+  // Cooling fins round the lens
+  k.use({ color: 0x0c0e10, rough: 0.5, metal: 0.4, dirt: 0 });
+  for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; k.at(Math.cos(a) * r * 1.21, Math.sin(a) * r * 1.21, 0.013, () => k.box(r * 0.16, r * 0.045, 0.004, 0, 0, 0, 0.001), 0, 0, a); }
+  k.to(S.glass, { color: 0x7fb0e6, rough: 0.02, metal: 0, alpha: 0.22 }).lathe([[0, 0.016], [r * 0.3, 0.0145], [r * 0.55, 0.009], [r * 0.8, 0.0], [r, -0.02]], 24);
 }
 
 export function bowlLamp(k: Kit, S: BodySinks, r: number): void {
   k.to(S.parts, REFLECTOR).lathe([[r * 1.08, 0.012], [r, 0.012], [r * 0.93, -0.004], [r * 0.72, -0.024], [r * 0.4, -0.036], [r * 0.16, -0.038]], 24);
   k.use(CHROME).lathe([[r * 1.10, 0.0], [r * 1.08, 0.012]], 24);
-  k.to(S.head).lathe([[0, -0.012], [r * 0.17, -0.016], [r * 0.2, -0.038]], 12);
+  // Facets of the reflector, the bulb behind its shield
+  k.use({ color: 0x9aa1a8, rough: 0.16, metal: 1, dirt: 0 });
+  for (let i = 0; i < 18; i++) { const a = (i / 18) * Math.PI * 2; k.at(Math.cos(a) * r * 0.66, Math.sin(a) * r * 0.66, -0.024, () => k.box(r * 0.52, r * 0.028, 0.004, 0, 0, 0, 0.001, 0, -0.5), 0, 0, a); }
+  k.to(S.head).lathe([[0, -0.016], [r * 0.13, -0.020], [r * 0.16, -0.038]], 12);
+  k.to(S.parts, CHROME).lathe([[0, -0.004], [r * 0.10, -0.006], [r * 0.12, -0.014]], 12);
 }
 
 // =====================================================================================================================
@@ -186,7 +195,7 @@ export function buildBody(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): {
   const fz = T.bedFront;
   const fh = T.railH - 0.010;
   k.to(S.parts, PLASTIC_DARK);
-  k.bead(T.flank, rounded([[fz - 0.235, fh - 0.265, 0.025], [fz - 0.075, fh - 0.265, 0.025], [fz - 0.075, fh - 0.115, 0.025], [fz - 0.235, fh - 0.115, 0.025]], 4), 0.005, 0.0008, { closed: true, off: 0.0004, out: [1, 0, 0], step: 0.04 });
+  k.bead(T.flank, rounded([[fz - 0.235, fh - 0.265, 0.025], [fz - 0.075, fh - 0.265, 0.025], [fz - 0.075, fh - 0.115, 0.025], [fz - 0.235, fh - 0.115, 0.025]], 4), 0.0036, 0.0016, { closed: true, off: 0.0010, out: [1, 0, 0], step: 0.025 });
   if (R) {
     // Badges on the bed sides; the right one is not a mirror image
     const u0 = T.zR - 1.23 + 0.345;
@@ -231,7 +240,11 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
   const hTop = T.hb + 0.002;
   const lampRear = R ? { top: 1.106, low: 0.985, z: T.zF + 0.475, zl: T.zF + 0.555 } : H ? { top: 1.050, low: 0.922, z: T.zF + 0.50, zl: T.zF + 0.575 } : { top: 1.018, low: 0.872, z: T.zF + 0.50, zl: T.zF + 0.545 };
   const tTop = (z: number): number => T.shoulder(z) + 0.032 + T.topRoll;
-  const grid = { du: 0.10, dv: 0.065 };
+  const reach = R ? 0.112 : H ? 0.092 : 0.09;
+  /** Distance outside the opening of a wheel */
+  const archD = (z: number, h: number, zc: number): number => (((Math.abs(z - zc) / T.archR) ** T.archN + (Math.max(0, h - T.hub) / T.archH) ** T.archN) ** (1 / T.archN) - 1) * (T.archR + T.archH) * 0.5;
+  const shade = (z: number, h: number): number => 1 - 0.34 * smooth(reach + 0.13, reach - 0.02, Math.min(archD(z, h, T.zF), archD(z, h, T.zR)));
+  const grid = { du: 0.08, dv: 0.055, shade };
 
   // --- Front fender ---
   k.to(S.paint);
@@ -263,22 +276,26 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
     k.panel(T.flank, rounded([[z0, hTop], [z0, lo, 0.03], [z1, lo, 0.03], [z1, hTop]]), {
       du: 0.12, dv: 0.055, gap: GAP, r: 0.0045, depth: 0.03, out: LEFT, step: 0.06,
       fineU: [[handleZ - 0.085, handleZ + 0.085, 0.0243]],
-      fineV: [[hs - 0.036, hs + 0.084, 0.012], [T.sill + (R ? 0.25 : 0.18), T.sill + (R ? 0.36 : M ? 0.33 : 0.27), 0.016]]
+      shade: (z, h) => shade(z, h) * (1 - 0.5 * Math.exp(-(((z - handleZ) / 0.075) ** 4) - ((h - hs + 0.004) / 0.024) ** 2)),
+      fineV: [[hs - 0.036, hs + 0.084, 0.012], [T.sill + (R ? 0.22 : 0.14), T.sill + (R ? 0.39 : M ? 0.36 : 0.31), 0.013]]
     });
     // Strap handle over its finger recess, with a keyhole on the front door
     const p = pointOn(T.flank, handleZ, hs);
     k.to(R ? S.paint : S.paint);
-    k.at(p[0] + 0.030, hs + 0.002, handleZ, () => {
-      k.pillow(0.017, 0.030, 0.205, 0.008, 1, (q) => {
-        const e = Math.abs(q[2]) / 0.1025;
-        q[0] -= 0.012 * e ** 4;
-        q[1] *= 1 - 0.25 * e ** 6;
+    k.at(p[0] + 0.031, hs + 0.004, handleZ, () => {
+      k.pillow(0.020, 0.034, 0.226, 0.009, 3, (q) => {
+        const e = Math.abs(q[2]) / 0.113;
+        q[0] -= 0.016 * e ** 4;
+        q[1] *= 1 - 0.30 * e ** 5;
+        q[1] -= 0.004 * (1 - e * e);
       });
     });
     k.to(S.parts, PLASTIC_DARK);
-    for (const s of [-1, 1]) k.box(0.034, 0.018, 0.022, p[0] + 0.010, hs + 0.002, handleZ + s * 0.088, 0.004);
+    for (const s of [-1, 1]) k.at(p[0] + 0.006, hs + 0.003, handleZ + s * 0.094, () => k.pillow(0.036, 0.028, 0.030, 0.008, 1));
+    // Keyhole beside the handle of the front door
+    if (z1 === d1) k.use(SATIN).cyl(0.0085, 0.008, p[0] + 0.004, hs + 0.004, handleZ - 0.132, 'x', 14);
     if (!R) {
-      k.use(CHROME).box(0.004, 0.007, 0.190, p[0] + 0.0385, hs + 0.002, handleZ, 0.0015);
+      k.use(CHROME).box(0.004, 0.006, 0.180, p[0] + 0.0410, hs + 0.001, handleZ, 0.0015);
     }
   };
   doorPanel(d2, d1, d2 + 0.155);
@@ -327,10 +344,10 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
 
   // --- Door window frames ---
   const g = GAP;
-  const frame = (o: V2[], glass: V2[]): void => {
+  const frame = (o: V2[], glass: V2[], tint: number): void => {
     k.to(S.paint);
     k.panel(T.cab, o, { holes: [glass], du: 0.2, dv: 0.11, gap: g, r: 0.004, depth: 0.018, off: -0.002, out: LEFT, step: 0.09 });
-    k.to(S.glass, { color: 0x04080b, rough: 0.02, metal: 0, alpha: 0.42 });
+    k.to(S.glass, { color: 0x04080b, rough: 0.02, metal: 0, alpha: tint });
     k.panel(T.cab, glass, { step: 0.09, du: 0.2, dv: 0.11, r: 0, depth: 0, off: -0.012, out: LEFT });
     k.to(S.parts, RUBBER);
     k.bead(T.cab, glass, 0.016, 0.006, { closed: true, off: -0.008, out: LEFT, step: 0.09 });
@@ -342,13 +359,13 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
   const fg = rounded(
     [[d2 + 0.040, hTop + cw], [zs0 - 0.150, hTop + cw, 0.02], [frameA(hTop + 0.155) - fw, hTop + 0.155, 0.03], [frameA(winTop - fw) - fw * 0.9, winTop - fw, 0.05], [d2 + 0.040, winTop - fw + 0.003, 0.02]], 5
   );
-  frame(fo, fg);
+  frame(fo, fg, 0.44);
   const ro: V2[] = [[d3, hTop], [d2, hTop], [d2, winTop + 0.004], ...doorTopR.slice().reverse()];
   // The waist of the Hilux kicks up under the rear window
   const rg = rounded(H
     ? [[d3 + 0.066, hTop + 0.105, 0.02], [d3 + 0.215, hTop + cw + 0.012, 0.07], [d3 + 0.30, hTop + cw, 0.04], [d2 - 0.040, hTop + cw], [d2 - 0.040, winTop - fw + 0.003, 0.02], [doorRearTop + 0.036, winTop - fw, 0.055]]
     : [[d3 + 0.058, hTop + cw], [d2 - 0.040, hTop + cw], [d2 - 0.040, winTop - fw + 0.003, 0.02], [doorRearTop + 0.036, winTop - fw, 0.075]], 6);
-  frame(ro, rg);
+  frame(ro, rg, 0.72); // darker glass for the back seat
   // Gloss-black B-pillar covers
   k.to(S.parts, GLOSS);
   for (const [a, b] of [[d2 + 0.006, d2 + 0.034], [d2 - 0.034, d2 - 0.006]]) {
@@ -572,13 +589,21 @@ function rangerFlares(k: Kit, S: BodySinks, T: TruckShape): void {
       (z, h, v) => lerp(0.934, pointOn(T.side, z, h)[0], smooth(0.45, 0.05, v)),
       (u) => 1 - 0.10 * (smooth(0.10, 0, u) + smooth(0.90, 1, u))
     );
-    // Stainless pocket bolts
-    k.use(SATIN);
+    // Bolts sunk into round pockets, a rubber lip where the flare meets the paint
     for (let i = 0; i < 9; i++) {
-      const u = 0.07 + (i / 8) * 0.86;
-      const p = pointOn(f, u, 0.40);
-      k.at(p[0], p[1], p[2], () => k.lathe([[0, 0.006], [0.006, 0.005], [0.0095, 0.001], [0.0095, -0.004]], 8), 0, Math.PI / 2 - 0.5, 0);
+      const u = 0.07 + (i / 8) * 0.86, p = pointOn(f, u, 0.42), q = pointOn(f, u, 0.36), r = pointOn(f, u, 0.48);
+      const dr = Math.hypot(r[1] - q[1], r[2] - q[2]) || 1, tilt = Math.atan2(r[0] - q[0], dr), a = Math.atan2(q[1] - r[1], q[2] - r[2]);
+      // +z of the bolt looks out of the flare
+      const n = new THREE.Vector3(Math.cos(tilt), Math.sin(tilt) * Math.sin(a), Math.sin(tilt) * Math.cos(a));
+      k.push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n), new THREE.Vector3(1, 1, 1)), () => {
+        k.use(PLASTIC_DARK).lathe([[0.0085, 0.0005], [0.0125, 0.0022], [0.0165, 0.0002]], 14);
+        k.use(BOLT).lathe([[0, 0.0045], [0.0055, 0.0040], [0.0075, 0.0010]], 10);
+      });
     }
+    k.use(RUBBER);
+    const lip: V3[] = [];
+    for (let i = 0; i <= 34; i++) { const p = pointOn(f, i / 34, 0.02); lip.push([p[0] + 0.003, p[1], p[2]]); }
+    k.tube(lip, 0.0055, 6);
   }
 }
 
@@ -617,6 +642,17 @@ function archBand(k: Kit, T: TruckShape, sink: Sink, P: V2[], D: (v: number) => 
   };
   k.to(sink);
   k.patch(M, 1, f, [1, 0, 0], undefined, undefined, vs);
+  // Back of the lip: runs on into the wheel well, so that nobody looks out between flare and body from behind
+  const look = k.look;
+  k.to(k.sinks[1], PLASTIC_DARK);
+  k.patch(M, 2, (u, v, o) => {
+    const a = pointOn(f, u, 0.97), b = pointOn(f, u, 0.45), l = Math.hypot(b[1] - a[1], b[2] - a[2]) || 1, w = clamp(v, 0, 1);
+    // Straight in from the lip, half a centimetre inside the opening: it hides the folded edge of the panel as well
+    o[0] = lerp(a[0] - 0.003, 0.72, w);
+    o[1] = a[1] - ((b[1] - a[1]) / l) * 0.005 * smooth(0, 0.2, w);
+    o[2] = a[2] - ((b[2] - a[2]) / l) * 0.005 * smooth(0, 0.2, w);
+  }, null);
+  k.use(look);
   return f;
 }
 
@@ -749,7 +785,7 @@ function greenhouse(k: Kit, S: BodySinks, T: TruckShape): void {
   // Drip channel strips
   k.to(S.parts, RUBBER);
   k.sym(() => {
-    k.tube([[xe + 0.003, T.roofH - 0.004, zf(xe) - 0.02], [xe + 0.004, T.roofH + 0.004, 0], [xe + 0.003, T.roofH - 0.003, zb(xe) + 0.02]], 0.008, 6, { smooth: 10 });
+    k.tube([[xe + 0.003, T.roofH - 0.004, zf(xe) - 0.02], [xe + 0.004, T.roofH + 0.004, 0], [xe + 0.003, T.roofH - 0.003, zb(xe) + 0.02]], 0.0048, 6, { smooth: 10 });
   });
 
   // --- Rear wall with its window ---
@@ -764,7 +800,7 @@ function greenhouse(k: Kit, S: BodySinks, T: TruckShape): void {
   const win = rounded([[-0.635, wb, 0.05], [0.635, wb, 0.05], [0.565, wt, 0.06], [-0.565, wt, 0.06]], 6);
   k.to(S.paint);
   k.panel(T.glassRear, [...wall, ...flip(wall).reverse()], { holes: [win], du: 0.12, dv: 0.08, r: 0.004, depth: 0.02, out: BACK });
-  k.to(S.glass, { color: 0x030506, rough: 0.02, metal: 0, alpha: 0.62 });
+  k.to(S.glass, { color: 0x030506, rough: 0.02, metal: 0, alpha: 0.74 });
   k.panel(T.glassRear, win, { du: 0.15, dv: 0.15, r: 0, depth: 0, off: -0.006, out: BACK });
   k.to(S.parts, RUBBER);
   k.bead(T.glassRear, win, 0.026, 0.008, { closed: true, off: -0.002, out: BACK });
@@ -907,7 +943,7 @@ function bed(k: Kit, S: BodySinks, T: TruckShape): void {
   k.at(0, T.railH - 0.012, zt + 0.047, () => k.pillow(2 * xi + 0.02, 0.034, 0.096, 0.012, 2));
 
   if (T.id === 'amarok') amarokGear(k, S, T, z0, z1);
-  if (T.id === 'hilux') hiluxHoop(k, S, T);
+  if (T.id === 'hilux' || R) hiluxHoop(k, S, T);
   if (M) {
     // Roll-up cover: narrow slats under a soft top, held by side rails
     k.to(S.parts, { color: 0x0f1012, rough: 0.78, metal: 0, dirt: 0.6 });
@@ -932,7 +968,12 @@ function bed(k: Kit, S: BodySinks, T: TruckShape): void {
 
 /** Black sports bar behind the cab: flat section, laid back, with a wing along the bed rail. */
 function hiluxHoop(k: Kit, S: BodySinks, T: TruckShape): void {
-  const zh = T.bedFront - 0.10, top = T.railH + 0.40, x = 0.785;
+  const zh = T.bedFront - 0.10, top = T.railH + 0.40, x = T.isRanger ? 0.805 : 0.785;
+  if (T.isRanger) {
+    // Bright inlay along the wings, as on the top trim level
+    k.to(S.parts, SATIN);
+    k.sym(() => k.tube(Array.from({ length: 9 }, (_, i): V3 => { const t = 0.10 + i * 0.045; return [x - 0.150 * t * t + 0.029, T.railH + 0.002 + t * 0.42, zh - 0.62 * (1 - t) ** 2.4 - 0.10]; }), 0.006, 6, { smooth: 14 }));
+  }
   k.to(S.parts, GLOSS);
   const bar = (p: V3[], w: number, t: number): void => k.tube(p, t, 10, { smooth: 26, sy: w / t });
   bar([[x - 0.150, top, zh - 0.10], [0, top + 0.010, zh - 0.095], [-x + 0.150, top, zh - 0.10]], 0.034, 0.055);
@@ -1220,7 +1261,11 @@ function rangerRear(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): void {
   const s0 = P.sAtZ(tl + 0.245) + 0.004;
   const s1 = L - 0.706;
   const lamp = rounded([[s0, 0.872, 0.02], [s0, T.railH - 0.014, 0.02], [s1, T.railH - 0.014, 0.02], [s1, 0.872, 0.03]], 4);
-  k.sym(() => tailLamp(k, S, T, lamp, s0, s1, 0.872, T.railH - 0.014));
+  k.sym(() => {
+    tailLamp(k, S, T, lamp, s0, s1, 0.872, T.railH - 0.014);
+    k.to(S.paint);
+    k.panel(T.wrap(), [[P.sAtZ(tl + 0.10), 0.800], [P.sAtZ(tl + 0.10), 0.868], [s1, 0.868], [s1, 0.800]], { du: 0.03, dv: 0.05, gap: 0.0015, r: 0.005, depth: 0.02, out: [0.5, 0, -1] });
+  });
 
   // --- Step bumper ---
   const bt = 0.792;
@@ -1266,7 +1311,11 @@ export function tailLamp(k: Kit, S: BodySinks, T: TruckShape, lamp: V2[], s0: nu
   const mid = T.wrap(() => -0.020);
   const cell = (a: number, b: number, c: number, d: number, sink: Sink, look?: Look, r = 0.012, f = deep): void => {
     k.to(sink, look ?? k.look);
-    k.panel(f, rounded([[a, c, r], [b, c, r], [b, d, r], [a, d, r]], 3), { du: 0.04, dv: 0.05, r: 0.003, depth: 0.012, out });
+    k.panel(f, rounded([[a, c, r], [b, c, r], [b, d, r], [a, d, r]], 3), { du: 0.014, dv: 0.05, r: 0.003, depth: 0.012, out });
+    // Fluted lens: fine upright ribs break the light up
+    k.to(S.parts, { color: 0x3a1214, rough: 0.18, metal: 0.5, dirt: 0 });
+    const n = Math.max(3, Math.round((b - a) / 0.016));
+    for (let i = 1; i < n; i++) { const s = lerp(a, b, i / n); k.bead(f, [[s, c + 0.006], [s, d - 0.006]], 0.0032, 0.0035, { out, step: 0.2 }); }
   };
   const H = h1 - h0;
   if (T.id === 'hilux') {

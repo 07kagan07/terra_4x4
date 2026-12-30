@@ -3306,7 +3306,8 @@ class OffroadProvingGroundApp {
     const slow = (now - this.lastTime) / 1000;
     this.lastTime = now;
     if (this.isLoadingMap && this.loader.on) return;
-    if (!this.loader.on) this.governor.frame(slow);
+    if (this.loader.on) this.governor.settle();
+    else this.governor.frame(slow);
     this.elapsed += rawDt;
 
     const modalOpen = this.isUiModalOpen();
