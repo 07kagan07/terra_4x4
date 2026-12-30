@@ -70,6 +70,7 @@ export interface HudCallbacks {
   onMpCopyLink: () => void;
   onMpSendChat: (text: string) => void;
   onMpTeleportToPeer: (peerId: string) => void;
+  onMpWatch: (peerId: string) => void;
   mayOpenGarage: () => boolean;
   onHardness: (n: number) => void;
   /** Where a drive on this map may begin; null = everywhere */
@@ -954,6 +955,13 @@ export class OffroadHud {
       row.appendChild(info);
 
       if (tpPeerId) {
+        const eye = document.createElement('button');
+        eye.type = 'button';
+        eye.className = 'mp-tp-btn mp-eye';
+        eye.textContent = 'İzle';
+        eye.title = 'Onun kamerasından izle (Tab)';
+        eye.addEventListener('click', () => this.cb.onMpWatch(tpPeerId));
+        row.appendChild(eye);
         const tpBtn = document.createElement('button');
         tpBtn.type = 'button';
         tpBtn.className = 'mp-tp-btn';

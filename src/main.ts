@@ -46,6 +46,7 @@ import { lira, WorkPanel } from './ui/workPanel';
 import { SessionBoard } from './ui/sessionBoard';
 import { SessionStats, type StatRow } from './game/sessionStats';
 import { clock, TrailRun } from './ui/trailRun';
+import { Spectator } from './ui/spectator';
 import { viewTarget } from './render/foliage';
 import type { GameWorld, MapId } from './world/worldTypes';
 import { MapLock } from './net/mapLock';
@@ -72,7 +73,7 @@ import { Airlift } from './game/airlift';
 import { discover, flightPrice, knownPlaces } from './game/knownPlaces';
 import { Helicopter, slingPoints } from './vehicles/helicopter';
 import { helicopterModel } from './vehicles/helicopterModel';
-import { CameraRig, fitFov, LookInput } from './controls/cameraRig';
+import { CameraRig, CHASE_PITCH, fitFov, HIGH_PITCH, LookInput } from './controls/cameraRig';
 import { SettingsPanel } from './ui/settingsPanel';
 import { RadioPanel } from './ui/radioPanel';
 import { Radio } from './audio/radio';
@@ -92,10 +93,6 @@ import {
 
 type CameraMode = 'chase' | 'chase_high' | 'cockpit' | 'hood' | 'front_wheel' | 'rear_axle' | 'orbit';
 const CAMERA_MODES: CameraMode[] = ['chase', 'chase_high', 'cockpit', 'hood', 'front_wheel', 'rear_axle', 'orbit'];
-/** Height of the chase boom, rad. */
-const CHASE_PITCH = 0.12;
-/** The same from further up: more of the road ahead, less of the sky */
-const HIGH_PITCH = 0.46;
 const CAMERA_KEY = 'terra_chase_high';
 /** Starting point that means: where the truck stands already */
 const HERE = 'here';
@@ -343,6 +340,11 @@ class OffroadProvingGroundApp {
   private readonly replayChip = document.createElement('button');
   private replayClip: Clip | null = null;
   private replayUntil = 0;
+  /** Riding along behind a friend's truck */
+  private readonly spect: Spectator;
+  private readonly watchChip = document.createElement('button');
+  private watchTimer = 0;
+  private watchedBy = '';
   private readonly righting = new Righting();
   private readonly pulls: Array<{ end: THREE.Vector3; hook: HookEnd; n: number }> = [];
   private overFor = 0;
@@ -353,7 +355,7 @@ class OffroadProvingGroundApp {
   private hotTold = 0;
   private slopeAt = 0;
   /** Something is shown instead of the truck at hand, and where */
-  private get stage(): THREE.Vector3 | null { return this.film?.on ? this.film.focus : this.replay?.on ? this.replay.focus : null; }
+  private get stage(): THREE.Vector3 | null { return this.film?.on ? this.film.focus : this.replay?.on ? this.replay.focus : this.spect?.on ? this.spect.focus : null; }
   private readonly sos: Emergency;
   /** What the room last said about the emergency; the map may still be loading then */
   private roomSos: SosState | null = null;
@@ -532,7 +534,7 @@ class OffroadProvingGroundApp {
       where: (id) => (id === this.mp.localId ? this.physics.position : this.remotePlayers.getPeerPosition(id)),
       others: () => this.remotePlayers.getColliders(),
       say: (who, text, voice, cab, now) => this.story.say(who, text, voice, cab, now),
-      film: (shots) => { if (!this.garageOpen) { this.shop.drop(); this.workPanel.toggle(false); this.film.play(this.world, shots, this.env.weather.cover, DEEP); } },
+      film: (shots) => { this.spect.stop(); if (!this.garageOpen) { this.shop.drop(); this.workPanel.toggle(false); this.film.play(this.world, shots, this.env.weather.cover, DEEP); } },
       weather: (stage) => {
         const w = this.env.weather;
         if (stage === 'gather') { this.calmSky ??= w.kind; if (w.kind === 'acik') w.applyState({ kind: 'bulutlu' }); }
@@ -553,6 +555,29 @@ class OffroadProvingGroundApp {
       stream: (p) => { if (p.distanceTo(this.interpPos) > 60) this.world.updateStreaming?.(p, true); },
       kept: (c) => { this.replayClip = c; this.replayUntil = this.elapsed + 18; this.replayChip.firstChild!.textContent = `🎬 ${titleOf(c, this.mp.localId ?? 'ben')} `; },
       done: () => { this.world.updateStreaming?.(this.interpPos, true); this.camRig.lens(this.camera, fitFov(44, this.camera.aspect, 34), 0); }
+    });
+    this.spect = new Spectator({
+      friends: () => (this.mp.isConnected() ? this.remotePlayers.watchable() : []),
+      world: () => this.world,
+      length: () => (this.trailRun && COURSES[this.activeMapId] && !COURSES[this.activeMapId]!.region ? this.trailRun.trail.length : null),
+      stream: (p) => this.world.updateStreaming?.(p, true),
+      say: (m) => this.hud.showAlert(m, 'success', 4000),
+      done: () => {
+        this.world.updateStreaming?.(this.interpPos, true);
+        this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
+        this.camRig.reset(Math.atan2(this._fwd.x, this._fwd.z), this.interpPos.y);
+        this.camRig.lens(this.camera, fitFov(44, this.camera.aspect, 34), 0);
+      }
+    });
+    this.watchChip.type = 'button';
+    this.watchChip.className = 'axle-chip replay-chip hidden';
+    this.watchChip.innerHTML = '<span></span><b>İzle</b><kbd>Tab</kbd>';
+    this.watchChip.addEventListener('click', () => { this.watchChip.blur(); this.watchFriend(); });
+    document.getElementById('status-stack')!.append(this.watchChip);
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || (e.target as HTMLElement).closest?.('input, textarea, select')) return;
+      if (this.spect.on) { if (this.spect.key(e.code)) e.preventDefault(); }
+      else if (e.code === 'Tab' && this.mp.isConnected() && this.driving && !this.isUiModalOpen()) { e.preventDefault(); this.watchFriend(); }
     });
     this.replayChip.type = 'button';
     this.replayChip.className = 'axle-chip replay-chip hidden';
@@ -592,7 +617,7 @@ class OffroadProvingGroundApp {
       lend: (l) => this.lend(l),
       hand: () => this.handHeld,
       say: (who, text, voice, cab) => this.story.say(who, text, voice, cab),
-      film: (shots) => { if (!this.garageOpen && !this.isUiModalOpen()) { this.shop.drop(); this.film.play(this.world, shots, this.env.weather.cover); } },
+      film: (shots) => { this.spect.stop(); if (!this.garageOpen && !this.isUiModalOpen()) { this.shop.drop(); this.film.play(this.world, shots, this.env.weather.cover); } },
       unhook: () => this.handleWinchDetach(),
       earn: (n) => { this.career.earn(n, true); this.workPanel.refresh(); },
       clock: () => (this.mp.isConnected() ? this.mp.clockOffset : 0),
@@ -1113,6 +1138,7 @@ class OffroadProvingGroundApp {
       onMpCopyLink: () => this.copyInviteLink(),
       onMpSendChat: (text) => this.mp.sendChat(text),
       onMpTeleportToPeer: (peerId) => this.teleportToPeer(peerId),
+      onMpWatch: (peerId) => this.watchFriend(peerId),
       onHardness: (n) => { this.settingsPanel.setHard(n); this.shareRoomSettings(); },
       mayOpenGarage: () => {
         if (!this.lift.busy) return true;
@@ -1230,6 +1256,7 @@ class OffroadProvingGroundApp {
         this.hud.stepPsi(d);
       },
       onOrbitDelta: (dx, dy) => {
+        if (this.spect.on) { this.spect.orbit(dx, dy); return; }
         if (this.isUiModalOpen()) return;
         if (CAMERA_MODES[this.camModeIdx] === 'cockpit') {
           this.lookYaw = Math.max(-2.7, Math.min(2.7, this.lookYaw - dx * 0.0042));
@@ -1265,6 +1292,7 @@ class OffroadProvingGroundApp {
     window.addEventListener(
       'wheel',
       (e) => {
+        if (this.spect.on && e.target === canvas) { this.spect.zoom(e.deltaY); return; }
         if (this.isUiModalOpen()) return;
         if (e.target !== canvas) return;
         const view = CAMERA_MODES[this.camModeIdx];
@@ -1647,6 +1675,7 @@ class OffroadProvingGroundApp {
     };
     this.replay.clips = [];
     this.replayClip = null;
+    this.spect.stop();
     if (!clips.length || !this.driving || this.garageOpen || this.shop.on || this.lift.busy || this.stage || this.isLoadingMap) { table(); return; }
     this.workPanel.toggle(false);
     if (this.settingsPanel.open) this.settingsPanel.toggle();
@@ -1660,6 +1689,35 @@ class OffroadProvingGroundApp {
     if (this.physics.velocity.length() > 1.5) { this.hud.showAlert('Tekrarı izlemek için önce dur', 'warn', 2000); return; }
     this.replayClip = null;
     this.replay.play([c]);
+  }
+
+  /** One rides along only while the own truck stands and nobody needs it */
+  private get mayWatch(): boolean { return this.driving && !this.garageOpen && !this.isLoadingMap && !this.shop.on && !this.lift.busy && !this.carried && this._externalWinchConstraints.length === 0; }
+  private watchFriend(id: string | null = null): void {
+    if (this.spect.on || this.isUiModalOpen() || !this.mayWatch) return;
+    if (!this.remotePlayers.watchable().length) { this.hud.showAlert('Yolda izlenecek arkadaş yok', 'warn', 2000); return; }
+    if (this.physics.velocity.length() > 1.5) { this.hud.showAlert('Arkadaşını izlemek için önce dur', 'warn', 2000); return; }
+    this.winchPickerOpen = false;
+    this.hud.updateWinchPickerMarkers([]);
+    this.bigMap.toggle(false);
+    this.spect.open(id, this.interpPos);
+  }
+
+  /** Offers the view of those who are still driving, and tells the driver that somebody is looking on */
+  private updateWatching(dt: number): void {
+    if (this.spect.on && (!this.mp.isConnected() || !this.mayWatch || this.film.on || this.replay.on)) {
+      const roped = this._externalWinchConstraints.length > 0;
+      this.spect.stop();
+      if (roped) this.hud.showAlert('🪢 Aracına halat bağlandı, direksiyona döndün', 'warn', 3500);
+    }
+    if ((this.watchTimer -= dt) > 0) return;
+    this.watchTimer = 0.4;
+    const late = this.mp.isConnected() && this.trailRun?.finished && this.mayWatch && !this.stage ? this.remotePlayers.watchable().filter((f) => f.run && !f.run.done) : [];
+    this.watchChip.classList.toggle('hidden', late.length === 0);
+    if (late.length) this.watchChip.firstChild!.textContent = late.length === 1 ? `👁 ${late[0].name} hâlâ yolda ` : `👁 ${late.length} arkadaşın hâlâ yolda `;
+    const by = this.mp.isConnected() && this.mp.localId ? this.remotePlayers.watchersOf(this.mp.localId).join(', ') : '';
+    if (by && by !== this.watchedBy && by.length >= this.watchedBy.length) this.hud.showAlert(`👁 ${by} seni izliyor`, 'success', 3000);
+    this.watchedBy = by;
   }
 
   /** The own truck and all others as they stand in the picture */
@@ -1685,7 +1743,7 @@ class OffroadProvingGroundApp {
   /** What friends make of an evening: rolled over trucks, dares, the duck, hot brakes. Once per frame. */
   private updateTogether(simDt: number): void {
     const p = this.physics, on = this.driving && !this.garageOpen && !this.shop.on && !this.carried, moving = p.velocity.length(), team = this.mp.isConnected() && this.remotePlayers.getCount() > 0;
-    if (on && !this.stage) this.replay.record(this.elapsed, () => ({ a: this.actors(), ropes: this._cableRequests.flatMap((r) => [r.startPos.x, r.startPos.y, r.startPos.z, r.endPos.x, r.endPos.y, r.endPos.z, r.restLength, r.tensionRatio]) }));
+    if (on && (!this.stage || this.spect.on)) this.replay.record(this.elapsed, () => ({ a: this.actors(), ropes: this._cableRequests.flatMap((r) => [r.startPos.x, r.startPos.y, r.startPos.z, r.endPos.x, r.endPos.y, r.endPos.z, r.restLength, r.tensionRatio]) }));
     this.replayChip.classList.toggle('hidden', !this.replayClip || this.elapsed > this.replayUntil || !on);
     this.fun.update(simDt, p, on && !this.stage);
     // On its side: who can help, and how
@@ -3038,6 +3096,13 @@ class OffroadProvingGroundApp {
       if (!this.garageOpen) this.settingsPanel.toggle();
       return;
     }
+    if (this.spect.on) {
+      if (a === 'camera') this.spect.height();
+      else if (a === 'shiftUp') this.spect.step(1);
+      else if (a === 'shiftDown') this.spect.step(-1);
+      else if (a === 'recover' || a === 'handbrake') this.spect.leave();
+      return;
+    }
     if (this.isUiModalOpen()) return;
     switch (a) {
       case 'camera': this.cycleCamera(); break;
@@ -3342,7 +3407,8 @@ class OffroadProvingGroundApp {
       );
     };
     // Update remote multiplayer players & stamp their mud tracks BEFORE physics & GPU flush!
-    this.remotePlayers.update(rawDt, this.camera, this.interpPos);
+    this.remotePlayers.watching = this.spect.id;
+    this.remotePlayers.update(rawDt, this.camera, this.spect.on ? this.spect.focus : this.interpPos);
 
     // A rope on the stranded truck of a friend's game
     const far = this.physics.winch.active ? this.physics.winch.anchor : null;
@@ -3610,6 +3676,7 @@ class OffroadProvingGroundApp {
       ns.tl = this.jobs.trailer?.report();
       ns.on = this.ride ? [this.ride.owner, this.ride.phase === 'on' ? 1 : 0, this.ride.turned ? 1 : 0] : undefined;
       ns.ld = this.rideAsk || undefined;
+      ns.wt = this.spect.id ?? undefined;
       if (this.trailRun && COURSES[this.activeMapId] && !COURSES[this.activeMapId]!.region) ns.tr = this.trailRun.report();
       else delete ns.tr;
       this.mp.sendState(ns);
@@ -3638,6 +3705,7 @@ class OffroadProvingGroundApp {
     this.world.updateWater?.(this.elapsed, this.env.sunDir);
     this.updateWinchCables();
     this.updateTogether(simDt);
+    this.updateWatching(rawDt);
     if (this.replay.on) { this.remotePlayers.show(false); this.jobs.show(false); }
     this.particles.update(simDt, this.physics);
     const view = CAMERA_MODES[this.camModeIdx];
@@ -3674,11 +3742,13 @@ class OffroadProvingGroundApp {
     if (this.photo.open) this.photo.update(rawDt);
     else if (this.film.on) this.film.update(rawDt, this.camera);
     else if (this.replay.on) this.replay.update(rawDt, this.camera);
+    else if (this.spect.id !== null) { this.visual.setCockpitView(false); this.spect.update(rawDt, this.camera, this.input.isOrbiting, this.input.pads); }
     else if (this.shop.outside) { this.visual.setCockpitView(false); this.shop.camera(this.camera, rawDt, this.interpPos); }
-    else this.updateCamera(rawDt);
+    else { this.updateCamera(rawDt); this.spect.update(rawDt, this.camera, false, this.input.pads); }
     const camMode = CAMERA_MODES[this.camModeIdx];
     viewTarget.value.set(this.interpPos.x, this.interpPos.y + 0.35, this.interpPos.z, !this.shop.on && (this.garageOpen || (camMode !== 'cockpit' && camMode !== 'hood')) ? 1 : 0);
     if (this.replay.on) { const f = this.replay.focus; viewTarget.value.set(f.x, f.y + 0.35, f.z, this.replay.clear ? 0 : 1); }
+    else if (this.spect.id !== null) { const f = this.spect.focus; viewTarget.value.set(f.x, f.y + 0.35, f.z, 1); }
     if (view === 'cockpit' && !busy) {
       this.visual.cockpit?.update(this.physics, ctrl, 0.5 * (this.interpSteer[0] + this.interpSteer[1]), this.lightsOn, rawDt);
     }
@@ -3709,7 +3779,7 @@ class OffroadProvingGroundApp {
         this.hud.setFuel(this.condition.level > 0 ? this.condition.fuel / this.condition.tank : null);
         this.syncWinchStripHud();
       }
-      if (COURSES[this.activeMapId] && !COURSES[this.activeMapId]!.region) this.trailRun?.update(simDt, this.interpPos.x, this.interpPos.z, this.activeVehicleId, () => (this.mp.isConnected() ? this.remotePlayers.getTrailRivals() : []));
+      if (COURSES[this.activeMapId] && !COURSES[this.activeMapId]!.region) this.trailRun?.update(simDt, this.interpPos.x, this.interpPos.z, this.activeVehicleId, () => (this.mp.isConnected() ? this.remotePlayers.getTrailRivals() : []), rawDt);
       if (this.activeMapId !== 'proving_ground') {
         if (this.driving) this.bigMap.tick(rawDt);
         this.gpsTimer += rawDt;

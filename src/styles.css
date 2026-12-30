@@ -2479,3 +2479,21 @@ body.in-shop :is(#hud, #touch-controls, .radio-set, .cinematic-vignette) { visib
   .more-menu:not(.hidden) { display: grid; grid-template-columns: 1fr 1fr; min-width: min(400px, 90vw); }
   .more-menu .menu-go { grid-column: 1 / -1; }
 }
+
+/* Riding along behind a friend: standings, messages and the radio stay */
+.spect { position: fixed; inset: 0; z-index: 45; pointer-events: none; }
+.spect.hidden, .spect [hidden] { display: none; }
+.sp-dark { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.28s; }
+.spect.dark .sp-dark { opacity: 1; }
+.sp-bar { position: absolute; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 7px; max-width: calc(100vw - 16px); padding: 7px 9px; border: 1px solid var(--border); border-radius: 13px; background: rgba(11, 16, 23, 0.82); pointer-events: auto; }
+.sp-bar .dt-btn { min-width: 36px; min-height: 36px; padding: 0 10px; font: 600 13px/1 var(--font); white-space: nowrap; cursor: pointer; }
+.sp-bar kbd { margin-left: 5px; padding: 1px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.16); font: 700 11px/1.4 var(--font); }
+.sp-who { width: 250px; min-width: 0; padding: 0 6px; text-align: center; color: #e2e8f0; }
+.sp-who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.sp-who span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+.sp-who i { display: block; height: 3px; margin-top: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+.sp-who u { display: block; height: 100%; width: 0; background: var(--accent); }
+body.spectate :is(.hud-top, .more-menu, .status-stack, .gps-panel, .winch-picker-layer, .winch-strip, .mp-drawer, .hud-telemetry, .hud-drivetrain, .hud-cluster, .cinematic-vignette, #touch-controls) { visibility: hidden !important; }
+body.spectate .hud-alert { z-index: 46; }
+@media (pointer: coarse) { .sp-bar kbd { display: none; } }
+@media (max-width: 640px) { .sp-bar { gap: 4px; padding: 6px; } .sp-bar .dt-btn { padding: 0 7px; } .sp-who { width: 40vw; padding: 0 2px; } }

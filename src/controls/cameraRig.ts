@@ -13,6 +13,11 @@ const smooth = (a: number, b: number, x: number): number => {
 };
 const ease = (rate: number, dt: number): number => 1 - Math.exp(-rate * dt);
 
+/** Height of the chase boom, rad. */
+export const CHASE_PITCH = 0.12;
+/** The same from further up: more of the road ahead, less of the sky */
+export const HIGH_PITCH = 0.46;
+
 /** What the player asks of the camera. `pitch` is the height of the boom in the chase view, a downward glance in the cab. */
 export interface LookInput {
   yaw: number;
@@ -87,7 +92,7 @@ export class CameraRig {
     return world.sampleGround(x, z, this.nrm).height;
   }
 
-  chase(cam: THREE.PerspectiveCamera, p: THREE.Vector3, q: THREE.Quaternion, phys: VehiclePhysics, world: GameWorld, look: LookInput, dt: number): void {
+  chase(cam: THREE.PerspectiveCamera, p: THREE.Vector3, q: THREE.Quaternion, phys: Pick<VehiclePhysics, 'forwardSpeedMs'>, world: GameWorld, look: LookInput, dt: number): void {
     const f = this.fwd.set(0, 0, 1).applyQuaternion(q);
     const flat = Math.hypot(f.x, f.z);
     const v = phys.forwardSpeedMs;

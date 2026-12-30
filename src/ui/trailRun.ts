@@ -33,6 +33,7 @@ export class TrailRun {
 
   show(on: boolean): void { this.root.classList.toggle('hidden', !on); }
 
+  get finished(): boolean { return this.phase === 'done'; }
   /** Seconds of the running lap, null while none is running */
   get running(): number | null { return this.phase === 'run' ? this.time : null; }
 
@@ -55,7 +56,7 @@ export class TrailRun {
   /** What the others in the room get to see: metres done, seconds, finished or not */
   report(): [number, number, number] { return [Math.round(this.s), Math.round(this.time * 10) / 10, this.phase === 'done' ? 1 : 0]; }
 
-  update(dt: number, x: number, z: number, vehicle: string, rivals: () => TrailRival[]): void {
+  update(dt: number, x: number, z: number, vehicle: string, rivals: () => TrailRival[], uiDt = dt): void {
     const f = this.trail.fix(x, z);
     if (f) {
       if (this.phase === 'ready' && f.s > 14 && f.s < 120) {
@@ -81,7 +82,7 @@ export class TrailRun {
         this.say(`↩️ Bir kapıyı kaçırdın: "${this.trail.sections[this.gate + 1]?.name ?? 'Finiş'}" girişine dön.`, 'warn', 3500);
       }
     }
-    this.uiTimer += dt;
+    this.uiTimer += uiDt;
     if (this.uiTimer < 0.1) return;
     this.uiTimer = 0;
     const b = this.best(vehicle);

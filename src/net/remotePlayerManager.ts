@@ -12,6 +12,7 @@ import { BELLY, Helicopter, RING, slingPoints, type HeliPose } from '../vehicles
 import { FarTracks } from './farTracks';
 import { TrackHistory } from './trackHistory';
 import { WinchAnchor } from '../world/testBenchTerrain';
+import type { Watched } from '../ui/spectator';
 import { FriendLamps } from '../render/friendLamps';
 import { lampReach } from '../game/upgrades';
 import { cargoKind, partSet, TruckExtras, type CargoId } from '../game/cargo';
@@ -572,6 +573,24 @@ export class RemotePlayerManager {
     return out;
   }
 
+  /** The friends one can ride along with; places and speeds are the live objects */
+  watchable(): Watched[] {
+    const out: Watched[] = [];
+    for (const [id, e] of this.peers) {
+      if (!e.hasPose) continue;
+      const tr = e.snapshots[e.snapshots.length - 1]?.state.tr, ok = Array.isArray(tr) && tr.length === 3 && tr.every(Number.isFinite);
+      out.push({ id, name: e.profile.name, color: e.profile.color, position: e.pose.position, quaternion: e.pose.quaternion, velocity: e.velocity, run: ok ? { s: tr[0], time: tr[1], done: tr[2] === 1 } : null });
+    }
+    return out;
+  }
+  watching: string | null = null;
+  /** Who is watching this player */
+  watchersOf(id: string): string[] {
+    const out: string[] = [];
+    for (const e of this.peers.values()) if (e.snapshots[e.snapshots.length - 1]?.state.wt === id) out.push(e.profile.name);
+    return out;
+  }
+
   /** Colour of the next broken-down vehicle that a friend's game moves */
   wreckPaint = '#b9a13a';
   /** Where a truck is drawn; the objects are the live ones */
@@ -782,7 +801,9 @@ export class RemotePlayerManager {
 
       const scaleMul = Math.max(0.95, Math.min(2.45, camDist * 0.085 + 0.72));
       const pulse = entry.hornTimer > 0 ? 1.15 : 1.0;
-      entry.nameplate.scale.set(2.35 * scaleMul * pulse, 0.59 * scaleMul * pulse, 1);
+      // The name of the one being watched stands in the bar below; over the truck it would hide the road
+      if (entry.profile.id === this.watching) entry.nameplate.scale.set(0.001, 0.001, 1);
+      else entry.nameplate.scale.set(2.35 * scaleMul * pulse, 0.59 * scaleMul * pulse, 1);
 
       // Update friend's dual front/rear tow hook WinchAnchors (so local truck can winch to either end!)
       this._fwd.set(0, 0, 1).applyQuaternion(pose.quaternion);
