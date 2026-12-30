@@ -70,6 +70,7 @@ import { hardnessOf } from './game/hardness';
 import { Airlift } from './game/airlift';
 import { discover, flightPrice, knownPlaces } from './game/knownPlaces';
 import { Helicopter, slingPoints } from './vehicles/helicopter';
+import { helicopterModel } from './vehicles/helicopterModel';
 import { CameraRig, fitFov, LookInput } from './controls/cameraRig';
 import { SettingsPanel } from './ui/settingsPanel';
 import { RadioPanel } from './ui/radioPanel';
@@ -1377,6 +1378,13 @@ class OffroadProvingGroundApp {
     const pending = this.renderer.compile(this.scene, this.camera) as unknown as Set<THREE.Material>;
     // The trailers get ready while the driving begins. Only who has one on the hook waits for it
     if (this.jobs?.region) {
+      // Nothing to build when the helicopter comes
+      const h = helicopterModel(), all = new THREE.Group().add(h.hull, h.rotor, h.tail);
+      for (const m of this.renderer.compile(all, this.camera, this.scene) as unknown as Set<THREE.Material>) {
+        pending.add(m);
+        const { map, bumpMap } = m as THREE.MeshPhysicalMaterial;
+        for (const t of [map, bumpMap]) if (t) this.renderer.initTexture(t);
+      }
       const van = trailerSample().then((v) => this.renderer.compile(v, this.camera, this.scene) as unknown as Set<THREE.Material>);
       if (this.jobs.towing) for (const m of await van) pending.add(m);
     }
