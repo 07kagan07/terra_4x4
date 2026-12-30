@@ -32,7 +32,7 @@ const DESIGN: Record<TrailerId, Design> = {
   lowbed: { paint: 0xe27600, frame: BLACK, tread: ROAD, tyre: 0.215, rim: 0.185, size: '215/60 R14C', out: 0.08 }
 };
 
-interface Shape { paint: THREE.BufferGeometry; parts: THREE.BufferGeometry; skin: THREE.BufferGeometry; lamp: THREE.BufferGeometry; tyre: THREE.BufferGeometry; rim: THREE.BufferGeometry; rubber: THREE.MeshStandardMaterial; still: THREE.Matrix4[] }
+interface Shape { paint: THREE.BufferGeometry; parts: THREE.BufferGeometry; skin: THREE.BufferGeometry; lamp: THREE.BufferGeometry; tyre: THREE.BufferGeometry; rim: THREE.BufferGeometry; rubber: THREE.MeshStandardMaterial; still: THREE.Matrix4[]; /** Ramps of the low loader: paint, parts, pictures, seen from their hinge */ ramps: THREE.BufferGeometry[] }
 const shapes = new Map<TrailerId, Shape>();
 
 /** Square bar from a to b */
@@ -155,6 +155,7 @@ function build(kind: TrailerKind, ball: number): Shape {
   const D = DESIGN[kind.id], { long, deck, half, wheel: R, axles, length: L, id } = kind, low = id === 'lowbed', off = id === 'trail', twin = id === 'twin';
   const S: Sinks = { paint: new Sink({ prm: true }), parts: new Sink({ color: true, prm: true }), skin: new Sink({ uv: true, color: true, prm: true }), lamp: new Sink({}) };
   const k = new Kit([S.paint, S.parts, S.skin, S.lamp]), P = S.parts, X = half + D.out, E = L / 2, y0 = deck - 0.028, rail = low ? 0.16 : off ? 0.13 : 0.115, yr = y0 - rail / 2, side = 0.868, F = D.frame;
+  const ramp = { paint: new Sink({ prm: true }), parts: new Sink({ color: true, prm: true }), skin: new Sink({ uv: true, color: true, prm: true }) }, q2 = new Kit([ramp.paint, ramp.parts, ramp.skin]);
   k.to(P, F);
   k.push(new THREE.Matrix4().makeTranslation(0, -ball, -long), () => {
     // Frame: rails, cross members, two inner beams
@@ -239,7 +240,7 @@ function build(kind: TrailerKind, ball: number): Shape {
     }
     if (low) {
       // Front wall with lattice, stake pockets, lashing rings
-      const h = 0.42;
+      const h = 0.27;
       k.to(S.paint).box(side * 2, 0.05, 0.06, 0, deck + h, E - 0.03, 0.012);
       k.sym(() => k.box(0.06, h, 0.06, side - 0.03, deck + h / 2, E - 0.03, 0.012));
       for (const x of [-0.42, 0, 0.42]) k.box(0.045, h, 0.04, x, deck + h / 2, E - 0.03, 0.008);
@@ -250,10 +251,11 @@ function build(kind: TrailerKind, ball: number): Shape {
         k.use(SATIN); ring(k, e * (side + 0.034), yr - 0.03, z, 0.036, 0.0075, 0.25 * e, Math.PI / 2);
       }
       // Ramps folded up at the tail: two rails, rungs, spring, hinge
-      for (const e of [-1, 1]) k.at(e * 0.55, deck + 0.01, -E - 0.035, () => {
-        const H = 0.98;
-        k.to(S.paint); for (const s of [-1, 1]) k.box(0.035, H, 0.07, s * 0.215, H / 2, 0, 0.007);
-        k.to(P, SATIN); for (let i = 0; i < 10; i++) k.box(0.4, 0.016, 0.055, 0, 0.06 + i * 0.096, 0, 0.004, 0.5);
+      for (const e of [-1, 1]) q2.at(e * 0.64, 0, 0, () => {
+        const H = 0.98, k = q2;
+        k.to(ramp.paint); for (const s of [-1, 1]) k.box(0.035, H, 0.07, s * 0.215, H / 2, 0, 0.007);
+        k.to(ramp.skin, PICTURE); sign(k, 0, 0.61, -0.08, 0.4, 0.13, Math.PI, SKIN.chevron);
+        k.to(ramp.parts, SATIN); for (let i = 0; i < 10; i++) k.box(0.4, 0.016, 0.055, 0, 0.06 + i * 0.096, 0, 0.004, 0.5);
         k.use(CAST).cyl(0.02, 0.52, 0, -0.005, 0.005, 'x', 12);
         k.use(BLACK); for (const s of [-1, 1]) k.tube(Array.from({ length: 41 }, (_, i): V3 => [s * 0.13 + i * 0.0025 * s, -0.005 + Math.cos(i * 1.2) * 0.03, 0.005 + Math.sin(i * 1.2) * 0.03]), 0.0045, 4);
       }, 0.06);
@@ -336,7 +338,6 @@ function build(kind: TrailerKind, ball: number): Shape {
     sign(k, 0, yl - 0.022, zt - 0.0075, 0.47, 0.104, Math.PI, SKIN.plate);
     const nr = ['single', 'twin', 'trail', 'lowbed'].indexOf(id);
     if (low) {
-      for (const e of [-1, 1]) sign(k, e * 0.55, deck + 0.62, -E - 0.115, 0.4, 0.13, Math.PI, SKIN.chevron);
       for (const e of [-1, 1]) sign(k, e * (side + 0.003), yr + 0.035, 0.0, 0.42, 0.07, (e * Math.PI) / 2, SKIN.dealer);
       sign(k, 0.63, deck + 0.085, E - 0.0135, 0.36, 0.066, 0, SKIN.kg[nr]);
     } else {
@@ -369,9 +370,9 @@ function build(kind: TrailerKind, ball: number): Shape {
     }
     if (off) { k.to(P, BLACK).box(0.1, 0.36, 0.06, 0, deck + 0.24, E + 0.02, 0.008); k.use(CAST).cyl(0.02, 0.2, 0, deck + 0.36, E + 0.12, 'z', 10); }
     if (low) { // Hand winch on the front wall
-      k.to(P, CAST).box(0.2, 0.012, 0.18, 0, deck + 0.47, E - 0.03, 0.004); for (const e of [-1, 1]) k.box(0.008, 0.13, 0.15, e * 0.075, deck + 0.53, E - 0.03, 0.003);
-      k.use({ color: 0xc9b13a, rough: 0.7, metal: 0, dirt: 0.4 }).cyl(0.045, 0.12, 0, deck + 0.54, E - 0.03, 'x', 16);
-      k.use(SATIN).tube([[0.08, deck + 0.54, E - 0.03], [0.12, deck + 0.54, E - 0.03], [0.13, deck + 0.68, E - 0.09]], 0.008, 7); k.use(PLASTIC).cyl(0.013, 0.08, 0.17, deck + 0.68, E - 0.09, 'x', 10);
+      k.to(P, CAST).box(0.2, 0.012, 0.18, 0, yb + 0.06, E + 0.72, 0.004); for (const e of [-1, 1]) k.box(0.008, 0.13, 0.15, e * 0.075, yb + 0.12, E + 0.72, 0.003);
+      k.use({ color: 0xc9b13a, rough: 0.7, metal: 0, dirt: 0.4 }).cyl(0.045, 0.12, 0, yb + 0.13, E + 0.72, 'x', 16);
+      k.use(SATIN).tube([[0.08, yb + 0.13, E + 0.72], [0.12, yb + 0.13, E + 0.72], [0.13, yb + 0.27, E + 0.66]], 0.008, 7); k.use(PLASTIC).cyl(0.013, 0.08, 0.17, yb + 0.27, E + 0.66, 'x', 10);
     }
   });
 
@@ -382,7 +383,7 @@ function build(kind: TrailerKind, ball: number): Shape {
   rubber.userData.shared = true;
   // The spare of the off-road trailer hangs on its front wall
   const still = off ? [new THREE.Matrix4().compose(new THREE.Vector3(0, deck + 0.36 - ball, E + 0.2 - long), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -Math.PI / 2, 0)), new THREE.Vector3(1, 1, 1))] : [];
-  return { paint: S.paint.toGeometry(), parts: S.parts.toGeometry(), skin: S.skin.toGeometry(), lamp: S.lamp.toGeometry(), tyre: tyreGeometry(D.tread, R, D.tyre, D.rim, false), rim: w.toGeometry(), rubber, still };
+  return { paint: S.paint.toGeometry(), parts: S.parts.toGeometry(), skin: S.skin.toGeometry(), lamp: S.lamp.toGeometry(), tyre: tyreGeometry(D.tread, R, D.tyre, D.rim, false), rim: w.toGeometry(), rubber, still, ramps: low ? [ramp.paint.toGeometry(), ramp.parts.toGeometry(), ramp.skin.toGeometry()] : [] };
 }
 
 /** Puts one store behind another, for parts that are written as paint but wear plastic */
@@ -437,6 +438,13 @@ export class TrailerModel {
     this.rubber = s.rubber.clone();
     const add = (g: THREE.BufferGeometry, m: THREE.Material, cast: boolean): void => { const o = new THREE.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; this.root.add(o); };
     add(s.paint, this.mats.paint, true); add(s.parts, this.mats.parts, true); add(s.skin, this.mats.skin, false); add(s.lamp, this.mats.lamp, false);
+    if (s.ramps.length) {
+      const g = (this.flaps = new THREE.Group()), M = [this.mats.paint, this.mats.parts, this.mats.skin];
+      s.ramps.forEach((r, i) => { const o = new THREE.Mesh(r, M[i]); o.castShadow = i < 2; o.receiveShadow = true; g.add(o); });
+      g.position.set(0, kind.deck + 0.01 - ball, z - kind.length / 2 - 0.035);
+      this.root.add(g);
+      this.ramps(0, 1);
+    }
     const n = kind.axles.length * 2 + s.still.length;
     this.wheels = [new THREE.InstancedMesh(s.tyre, this.rubber, n), new THREE.InstancedMesh(s.rim, this.mats.rim, n)];
     this.wheels[0].castShadow = true;
@@ -451,6 +459,18 @@ export class TrailerModel {
     for (const w of this.wheels) w.computeBoundingSphere();
     this.mud(0);
     this.brake(false);
+  }
+  private flaps: THREE.Group | null = null;
+  /** 0 = up, 1 = down on the ground, 2 = pushed in under the deck, because the tail of a truck hangs over them */
+  private flap = -1;
+  ramps(to: 0 | 1 | 2, k: number): void {
+    const g = this.flaps;
+    if (!g || Math.abs(this.flap - to) < 1e-3) return;
+    this.flap += (to - this.flap) * k;
+    if (Math.abs(this.flap - to) < 0.01) this.flap = to;
+    const f = this.flap, down = Math.min(1, f), away = Math.max(0, f - 1), y = this.kind.deck + 0.01 - this.ball, z = -this.kind.long - this.kind.length / 2 - 0.035;
+    g.rotation.x = -0.06 - down * 2.07 + away * 0.56;
+    g.position.set(0, y - away * 0.13, z + away * 1.05);
   }
   /** Wheels turned by this angle */
   turn(a: number): void {

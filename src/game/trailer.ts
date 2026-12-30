@@ -42,6 +42,7 @@ export class TrailerVisual {
     this.root.position.set(x, y, z);
     this.root.rotation.set(pitch, yaw, roll);
     this.model.lift(pitch < -0.4);
+    this.model.ramps(this.flaps, 0.08);
     if (!moved) return;
     this.spin = (this.spin + moved / this.kind.wheel) % (Math.PI * 2);
     this.model.turn(this.spin);
@@ -51,6 +52,8 @@ export class TrailerVisual {
     this.way = 0;
     this.model.mud(this.mud);
   }
+  /** See TrailerModel.ramps */
+  flaps: 0 | 1 | 2 = 0;
   soil(v: number): void { this.model.mud((this.mud = v)); }
   brake(on: boolean): void { this.model.brake(on); }
   /** On this floor with the middle of its deck here, for the shop */
@@ -128,6 +131,16 @@ export class Trailer {
   }
 
   get root(): THREE.Object3D { return this.visual.root; }
+  /** The truck of a friend on the deck (kg), and what the ramps do meanwhile */
+  loading = false;
+  carry(kg: number, flaps: 0 | 1 | 2): void {
+    this.loading = flaps === 1;
+    this.visual.flaps = flaps;
+    if (this.goods || kg === this.kg) return;
+    this.kg = kg;
+    this.mass = this.kind.tare + kg;
+    this.heat = 0;
+  }
   /** Where the rope of a friend is tied */
   tail(out: THREE.Vector3): THREE.Vector3 { const TAIL = tailOf(this.kind); return out.set(this.x - Math.sin(this.yaw) * TAIL, this.y + HOOK, this.z - Math.cos(this.yaw) * TAIL); }
 
@@ -227,7 +240,7 @@ export class Trailer {
 
     // Too quick round a bend or too steep a slope to the side
     const lean = Math.sin(this.roll) + (along * this.w) / 9.81;
-    this.tip = Math.abs(lean) / ((this.kind.half / (this.goods ? this.kind.high : 0.62)) * 0.72);
+    this.tip = Math.abs(lean) / ((this.kind.half / (this.kg > 0 ? this.kind.high : 0.62)) * 0.72);
     this.over = this.tip > 1 ? this.over + dt : Math.max(0, this.over - dt * 2);
     if (this.over > 0.45) this.fallen = true;
   }
@@ -285,7 +298,8 @@ export class RemoteTrailer {
   /** Looks the same as long as this is the same */
   static look(t: TrailerNetState): string { return `${t[7] ?? 'twin'}/${t[6]}`; }
   readonly look: string;
-  private readonly kind: TrailerKind;
+  readonly kind: TrailerKind;
+  set flaps(v: 0 | 1 | 2) { this.visual.flaps = v; }
 
   get root(): THREE.Object3D { return this.visual.root; }
   /** Everybody can hold it back with a rope, only its owner's game moves it */

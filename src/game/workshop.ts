@@ -161,6 +161,12 @@ export class Workshop {
     this.site = null;
   }
 
+  /** The yard in front of an open shop near here, for a truck that comes down from a trailer */
+  yard(x: number, z: number): { x: number; z: number; heading: number } | null {
+    const s = this.open.find((o) => Math.hypot(o.x - x, o.z - z) < 27);
+    return s ? { ...shopPoint(s, this.building.bay.x, 8.6), heading: s.yaw + Math.PI } : null;
+  }
+
   /** Once per frame, whether somebody is inside or not */
   update(dt: number, driving: boolean, x: number, z: number, speed: number): void {
     this.menuTick(dt);
@@ -379,9 +385,10 @@ export class Workshop {
     // He would stand between the camera and the trailer
     this.man.root.visible = id === null;
     if (!id || !s) return;
-    const at = shopPoint(s, B.bay.x, B.bay.z - 0.7);
-    this.shown = new TrailerVisual(this.d.scene, trailerKind(id)!, null);
-    this.shown.stand(at.x, at.z, s.yaw + Math.PI, (x, z) => (this.world?.sampleGround(x, z).height ?? B.root.position.y) + 0.03);
+    // Coupling to the door, the whole length in the middle of the hall
+    const k = trailerKind(id)!, at = shopPoint(s, B.bay.x, B.bay.z - (k.long - k.length / 2) / 2);
+    this.shown = new TrailerVisual(this.d.scene, k, null);
+    this.shown.stand(at.x, at.z, s.yaw, (x, z) => (this.world?.sampleGround(x, z).height ?? B.root.position.y) + 0.03);
   }
 
   private sell(): void {
@@ -453,7 +460,7 @@ export class Workshop {
     const q = shopPoint(s, a, b);
     this.wantPos.set(q.x, y0 + Math.min(3.35, Math.max(0.3, h)), q.z);
     if (close) { const t = shopPoint(s, B.bay.x - v[3], B.bay.z - v[5]); this.wantAim.set(t.x, y0 + v[4], t.z); }
-    else if (this.shown) { const t = shopPoint(s, B.bay.x, B.bay.z - 1.3); this.wantAim.set(t.x, y0 + 0.62, t.z); }
+    else if (this.shown) { const t = shopPoint(s, B.bay.x, B.bay.z); this.wantAim.set(t.x, y0 + 0.62, t.z); }
     else this.wantAim.set(truck.x, truck.y + 0.1, truck.z);
     const k = this.cut ? 1 : 1 - Math.exp(-dt * 4.5);
     this.cut = false;

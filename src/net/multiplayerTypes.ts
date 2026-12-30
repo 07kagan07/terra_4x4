@@ -55,6 +55,9 @@ export interface VehicleNetState {
   wr?: WreckNetState;
   /** Loaded trailer behind the truck */
   tl?: TrailerNetState;
+  /** On the low loader of a friend, and whom the owner of one asks to come up or down (see game/carry.ts) */
+  on?: [string, number, number];
+  ld?: string;
   /** Helicopter that carries the truck: x, y, z, yaw, pitch, metres of rope, 1 = the truck hangs on it */
   he?: [number, number, number, number, number, number, number];
   /** Forest course: metres done, seconds, 1 when finished */

@@ -14,6 +14,8 @@ import { TrackHistory } from './trackHistory';
 import { WinchAnchor } from '../world/testBenchTerrain';
 import { cargoKind, partSet, TruckExtras, type CargoId } from '../game/cargo';
 import { RemoteTrailer } from '../game/trailer';
+import { rideOf, seatOn, type RideNetState } from '../game/carry';
+import { trailerKind } from '../game/vans';
 import { Duck } from '../game/duck';
 import type { Actor } from '../game/replay';
 import type { GameWorld } from '../world/worldTypes';
@@ -482,6 +484,30 @@ export class RemotePlayerManager {
   /** The trailer of a friend: where its rope is tied, and how fast it goes */
   getTrailer(peerId: string): { tail: THREE.Vector3; v: THREE.Vector3 } | null { const t = this.peers.get(peerId)?.trailer; return t ? { tail: t.tail.position, v: t.collider.velocity } : null; }
 
+  /** Everything about trucks on trailers that the friends report */
+  riders(): Array<{ id: string; name: string; ride: RideNetState | null; ask: string; trailer: RemoteTrailer | null; pos: THREE.Vector3; speed: number; vehicle: VehicleId }> {
+    const out = [];
+    for (const [id, e] of this.peers) {
+      const s = e.snapshots[e.snapshots.length - 1]?.state;
+      if (s && e.hasPose) out.push({ id, name: e.profile.name, ride: rideOf(s.on), ask: typeof s.ld === 'string' ? s.ld : '', trailer: e.trailer ?? null, pos: e.pose.position, speed: e.velocity.length(), vehicle: e.profile.vehicleId });
+    }
+    return out;
+  }
+  /** Trucks on a trailer are drawn where that trailer is drawn, not where their own game saw it a moment ago */
+  seat(localId: string | null, own: { root: THREE.Object3D; kind: { id: string } } | null): void {
+    for (const e of this.peers.values()) {
+      const ride = rideOf(e.snapshots[e.snapshots.length - 1]?.state.on);
+      if (!ride || ride[1] !== 1 || !e.hasPose) continue;
+      const t = ride[0] === localId ? own : this.peers.get(ride[0])?.trailer, kind = t && trailerKind(t.kind.id);
+      if (!t || !kind) continue;
+      seatOn(t.root, kind, VEHICLE_SPECS[e.profile.vehicleId], ride[2] === 1, e.pose.position, e.pose.quaternion);
+      e.visual.syncFromRemotePose(e.pose);
+      e.nameplate.position.set(e.pose.position.x, e.pose.position.y + 1.78, e.pose.position.z);
+      // Right behind one's own truck it would hide the road
+      if (ride[0] === localId) e.nameplate.scale.set(0.001, 0.001, 1);
+    }
+  }
+
   /** Whoever carries the duck of shame */
   duckOn: string | null = null;
 
@@ -870,7 +896,7 @@ export class RemotePlayerManager {
       }
 
       // Expose collider for soft bumper-to-bumper physics (skip far peers)
-      if (localDistSq < 100) {
+      if (localDistSq < 100 && !rideOf(b.on)) {
         this.colliders.push(entry.collider);
       }
     }

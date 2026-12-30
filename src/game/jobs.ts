@@ -91,6 +91,8 @@ export class Jobs {
   trailer: Trailer | null = null;
   /** The goods ride on the trailer */
   hauling = false;
+  /** A friend's truck stands on the trailer */
+  rider = false;
   /** A truck that is only lent has no hook */
   lent = false;
   /** Gates this player has been warned of on the way there */
@@ -343,12 +345,12 @@ export class Jobs {
   tend(p: VehiclePhysics): void {
     const want = this.towing;
     if (want !== (this.trailer?.kind.id ?? null)) {
-      if (this.hauling) return;
+      if (this.hauling || this.rider) return;
       this.unhitch();
       if (want) this.trailer = new Trailer(this.scene, p, this.world!, trailerKind(want)!);
     }
     const t = this.trailer;
-    if (t?.fallen && !this.hauling) { t.place(); this.d.alert('🚛 Boş römork devrildi, yeniden düzeltildi', 'warn', 2600); }
+    if (t?.fallen && !this.hauling && !this.rider) { t.place(); this.d.alert('🚛 Boş römork devrildi, yeniden düzeltildi', 'warn', 2600); }
   }
 
   /** What does not fit into a bed: a trailer full, over roads that a trailer can take */
@@ -373,6 +375,7 @@ export class Jobs {
       if (q !== 'trailer') return this.guide.own(q) ? [] : [partName(q)];
       // The large machines need the low deck, whatever they weigh
       const big = isHuge(j.cargo?.id), fits = (id: TrailerId | null): boolean => id !== null && (big ? id === 'lowbed' : trailerKind(id)!.kg >= j.kg);
+      if (this.rider) return ['Boş römork (önce arkadaşını indir)'];
       if (fits(this.towing)) return [];
       const mine = this.lent ? undefined : TRAILERS.find((t) => this.career.vans.has(t.id) && fits(t.id));
       return [mine ? `${mine.name} (depoda, dükkânda tak)` : big ? 'Alçak yatak römork' : `${j.kg.toLocaleString('tr')} kg taşıyan römork`];
