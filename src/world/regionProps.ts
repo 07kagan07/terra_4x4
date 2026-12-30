@@ -128,12 +128,8 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     for (const a of [0.5, 1.8, 3.3, 4.7]) fire.push(tint(new THREE.CylinderGeometry(0.24, 0.26, 2.2, 8).rotateZ(Math.PI / 2).rotateY(-a + Math.PI / 2).translate(Math.cos(a) * 3, 0.2, Math.sin(a) * 3), WOOD[0]));
     put(p, 0.75, 17, 4.2, fire, [1, 1, 0.7]);
     put(p, 2.1, 30, 5, hut(5.4, 7, 2.6, 0x7a6046, 0x3d4a3f), [2.7, 3.5, 4]);
-    // Workshop: open front, bench, tyres
-    const shop: Geo[] = [box(8, 0.2, 6, 0, 3.4, 0, 0x5a6468), box(8, 3.4, 0.15, 0, 0, -2.9, 0x74818a), box(5, 0.12, 0.9, 0, 0.9, -2.2, 0x6a523c), box(0.1, 0.9, 0.8, -2.3, 0, -2.2, 0x33383c), box(0.1, 0.9, 0.8, 2.3, 0, -2.2, 0x33383c)];
-    for (const x of [-3.9, 3.9]) { shop.push(box(0.15, 3.4, 5.8, x, 0, 0, 0x74818a)); }
-    for (let i = 0; i < 4; i++) shop.push(tint(new THREE.TorusGeometry(0.3, 0.13, 8, 16).rotateX(Math.PI / 2).translate(3, 0.13 + i * 0.25, 1.2), 0x17191a));
-    put(p, 3.5, 32, 6, shop, null);
-    { const o = taken[taken.length - 1], yaw = Math.atan2(p.x - o[0], p.z - o[1]), y = top(o[0], o[1]); for (const e of [-1, 1]) solid(o[0] + Math.cos(yaw) * 3.9 * e, o[1] - Math.sin(yaw) * 3.9 * e, y, 3.4, 0, 0.1, 2.9, yaw); solid(o[0] - Math.sin(yaw) * 2.9, o[1] - Math.cos(yaw) * 2.9, y, 3.4, 0, 4, 0.1, yaw); }
+    // Kept open, so that the things after it stay where they are
+    spot(p, 3.5, 32, 6);
     put(p, 5.2, 31, 3, stack(3, 5, 5), [1.5, 2.6, 1.6]);
     for (let i = 0; i < 3; i++) put(p, 1.55 + i * 0.09, 37, 0.8, [rod(0.045, 6.5, 0xb9bfc2).translate(0, 3.2, 0), tint(new THREE.PlaneGeometry(1.7, 1.05, 4, 1).translate(0.87, 5.8, 0), [0xc8261d, 0xf2f2ee, 0x1f5a38][i])], [0.08, 0.08, 6], cloths);
   },
@@ -239,13 +235,11 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     for (let i = 0; i < 5; i++) { const o: Geo[] = []; for (const z of [-2, 0, 2]) o.push(box(0.12, 1.25, 0.12, 0, -0.1, z, 0x6b573f)); for (const h of [0.45, 0.85]) o.push(box(0.06, 0.1, 4.2, 0.07, h, 0, 0x7d6950)); put(p, 5.2 + i * 0.13, 34, 1.9, o.map((g) => g.rotateY(Math.PI / 2)), [2.1, 0.12, 1.2]); }
   }
   ,
-  /** The town where all roads meet: a hall, a workshop, a market and houses all around */
+  /** The town where all roads meet: a hall, a market and houses all around */
   merkez: (p) => {
     const W = S0.walls, R = S0.roofs;
     put(p, 0.8, 44, 8, [box(16, 5, 9, 0, 0, 0, 0xe4ddca), box(17, 0.5, 10, 0, 5, 0, 0x8c3b2a), box(6, 1.6, 6, 0, 5.4, 0, 0xe4ddca), box(6.6, 0.4, 6.6, 0, 7, 0, 0x8c3b2a), box(2.4, 2.8, 0.1, 0, 0.1, 4.52, 0x4a3423), ...[-6, -3.6, 3.6, 6].map((x) => box(1.3, 1.6, 0.08, x, 1.6, 4.52, 0x2a3640))], [8, 4.5, 6]);
-    const shop: Geo[] = [box(12, 0.25, 8, 0, 4, 0, 0x5a6468), box(12, 4, 0.15, 0, 0, -3.9, 0x74818a), box(6, 0.12, 0.9, 0, 0.9, -3.2, 0x6a523c), box(0.15, 4, 7.8, -5.9, 0, 0, 0x74818a), box(0.15, 4, 7.8, 5.9, 0, 0, 0x74818a)];
-    for (let i = 0; i < 5; i++) shop.push(tint(new THREE.TorusGeometry(0.34, 0.14, 8, 16).rotateX(Math.PI / 2).translate(4.6, 0.14 + i * 0.27, 1.6), 0x17191a));
-    put(p, 3.9, 46, 7.4, shop, [6, 4, 4]);
+    spot(p, 3.9, 46, 7.4);
     put(p, 5.3, 30, 2.4, [box(1.6, 0.18, 1, 0, 0, 0, 0x7c7a74), box(0.7, 1.7, 0.5, 0, 0.18, 0, 0xc8261d), box(0.5, 0.35, 0.03, 0, 1.3, 0.26, 0xe8ecef), box(0.16, 3.4, 0.16, -1.6, 0, 0, 0xb9bfc2), box(0.16, 3.4, 0.16, 1.6, 0, 0, 0xb9bfc2), box(5.4, 0.35, 3.6, 0, 3.4, 0, 0xe9e6dc)], [1.7, 0.5, 3.4]);
     for (let i = 0; i < 7; i++) { const w = 5.4 + hash(i, 4) * 2, l = 6.4 + hash(i, 5) * 2.4, h = 2.8 + (i & 1 ? 2.3 : 0); put(p, i * 0.9 + 0.35, 58, 5.6, hut(w, l, h, W[i & 3], R[i % 3]), [w / 2, l / 2, h + 2]); }
     for (let i = 0; i < 4; i++) put(p, 2.0 + i * 0.13, 33, 1.3, [rod(0.05, 8, 0xb9bfc2).translate(0, 4, 0), tint(new THREE.PlaneGeometry(2, 1.25, 4, 1).translate(1.02, 7.2, 0), [0x9fc4dd, 0x2f6a43, 0x3f8f6a, 0xb5562c][i])], [0.08, 0.08, 7], cloths);
