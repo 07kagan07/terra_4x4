@@ -562,10 +562,10 @@ export function wreckedPlane(b: Build): Build {
   return b;
 }
 /** Stones piled up as a mark */
-export function cairn(b: Build, k: number, hex: number): Build {
+export function cairn(b: Build, k: number, hex: number, snow = true): Build {
   for (let i = 0; i < 8; i++) { const r = (0.5 - i * 0.052) * k; b.at((b.rnd(i) - 0.5) * 0.14 * k, (0.08 + i * 0.255) * k, (b.rnd(i + 9) - 0.5) * 0.14 * k, i * 1.3, () => { stone(b, i * 3 + b.seed, r, new THREE.Color(hex).multiplyScalar(0.8 + 0.4 * b.rnd(i + 20)).getHex(), 0, 0, 0, 1); }, (b.rnd(i + 30) - 0.5) * 0.12); }
   for (let i = 0; i < 6; i++) { const a = i * 1.05; stone(b, i + 40, (0.2 + 0.12 * b.rnd(i + 50)) * k, hex, Math.cos(a) * 0.52 * k, 0.03, Math.sin(a) * 0.52 * k, 1); }
-  b.use('snow', SNOW).at(0, (0.08 + 7 * 0.255 + 0.1) * k, 0, 0, () => { b.turn([[0.17 * k, 0], [0.11 * k, 0.07 * k], [0, 0.09 * k]], 9, 0.2); });
+  if (snow) b.use('snow', SNOW).at(0, (0.08 + 7 * 0.255 + 0.1) * k, 0, 0, () => { b.turn([[0.17 * k, 0], [0.11 * k, 0.07 * k], [0, 0.09 * k]], 9, 0.2); });
   return b;
 }
 export function snowman(b: Build): Build {
@@ -592,5 +592,58 @@ export function gate(b: Build, W: number, H: number, y: [number, number]): Build
   b.use('wood', 0x745a40); [-1, 1].forEach((e, i) => { b.at(e * W, 0, 0, 0, () => { b.turn([[0.21, y[i] - 0.6], [0.17, H + 0.45], [0.17, H + 0.45], [0.05, H + 0.52]], 10, 0.05); }); });
   b.rod([-W - 0.6, H + 0.1, 0], [W + 0.6, H + 0.1, 0], 0.13, 0.11, 9);
   for (const e of [-1, 1]) b.at(e * W, 0, 0, 0, () => { b.rod([0, H - 0.95, 0], [-e * 0.95, H + 0.05, 0], 0.07, 0.065, 7); b.fine(() => { b.use('plain', ROPE, 0.95); for (let k = 0; k < 4; k++) b.turn([[0.185, H - 0.02 + k * 0.05], [0.2, H + 0.005 + k * 0.05], [0.185, H + 0.03 + k * 0.05]], 9); b.use('wood', 0x745a40); }); });
+  return b;
+}
+
+/** Water tank of old sheets on a timber tower, 7 m high */
+export function waterTower(b: Build): Build {
+  b.use('wood', 0x7a5e42); for (const x of [-1, 1]) for (const z of [-1, 1]) b.rod([x * 1.25, -0.3, z * 1.25], [x * 1.0, 4.25, z * 1.0], 0.11, 0.095, 8);
+  for (let k = 0; k < 4; k++) b.at(0, 0, 0, (k * Math.PI) / 2, () => { for (const y of [1.4, 3.2]) b.box(2.5, 0.12, 0.08, 0, y, 1.17 - y * 0.055); for (const e of [-1, 1]) b.rod([e * 1.12, 1.46, 1.12], [-e * 1.04, 3.26, 1.04], 0.03, 0.03, 5); });
+  for (let i = 0; i < 9; i++) b.tone(0.8 + 0.35 * b.rnd(i)).box(3.2, 0.08, 0.33, 0, 4.24, -1.42 + i * 0.355);
+  for (const e of [-1, 1]) b.tone(0.8).box(0.14, 0.18, 3.1, e * 1, 4.06, 0);
+  b.use('sheet', 0x9aa09c).turn([[1.48, 4.32], [1.5, 6.45]], 22); b.use('plain', 0x4a4038, 0.6); for (const y of [4.55, 5.4, 6.25]) b.turn([[1.5, y], [1.525, y + 0.02], [1.525, y + 0.06], [1.5, y + 0.08]], 22);
+  b.use('sheet', 0x7d5038).turn([[1.68, 6.4], [0.1, 7.15], [0, 7.18]], 22); b.use('plain', 0x8d969d, 0.45).rod([0, 4.3, 0], [0, 0, 0], 0.07, 0.07, 8);
+  b.fine(() => {
+    b.use('wood', 0x8a6e50); for (const e of [-0.2, 0.2]) b.rod([1.62, 0, e], [1.62, 6.5, e], 0.03, 0.03, 5);
+    for (let i = 1; i < 21; i++) b.rod([1.62, i * 0.3, -0.2], [1.62, i * 0.3, 0.2], 0.017, 0.017, 4);
+    b.use('plain', 0x55595c, 0.4).rod([0, 0.7, 0], [0.4, 0.7, 0.3], 0.03, 0.03, 6);
+  });
+  return b;
+}
+
+/** Railing at a viewpoint with two benches; it looks out to -z */
+export function viewpoint(b: Build): Build {
+  for (let i = -4; i <= 4; i++) b.use('wood', 0x86684a).tone(0.85 + 0.3 * b.rnd(i + 9)).rod([i * 1.5, -0.35, -2.6], [i * 1.5 + (b.rnd(i + 20) - 0.5) * 0.08, 1.16, -2.6], 0.085, 0.07, 8);
+  for (const y of [0.55, 1.0]) for (let i = -4; i < 4; i++) b.use('wood', 0x96774f).tone(0.85 + 0.3 * b.rnd(i + y * 40)).rod([i * 1.5 - 0.1, y + (b.rnd(i + 31) - 0.5) * 0.05, -2.52], [i * 1.5 + 1.6, y + (b.rnd(i + 41) - 0.5) * 0.05, -2.52], 0.05, 0.042, 6);
+  for (const x of [-3, 2.4]) {
+    b.use('wood', 0x96774f); for (let i = 0; i < 3; i++) b.tone(0.85 + 0.3 * b.rnd(i + x)).box(1.9, 0.07, 0.14, x, 0.45, -1.26 + i * 0.16, { grain: 'x' });
+    for (const e of [-0.7, 0.7]) b.log(0.44, 0.13, x + e, 0.12, -1.1).use('wood', 0x6f5338).box(0.13, 0.3, 0.38, x + e, 0.16, -1.1);
+  }
+  return b;
+}
+
+/** Old lorry left in the sand; nose to +z */
+export function oldLorry(b: Build): Build {
+  const blue = 0x55706e, rust = 0x74422a, P = (hex: number, k = 1): Build => b.use('paint', hex).tone(k), dark = (k = 1): Build => b.use('plain', 0x1c1816, 0.85).tone(k);
+  // Bonnet, cab, windows and wings, drawn as side views
+  b.at(0, 0, 0, -Math.PI / 2, () => {
+    slab(P(blue), [[2.2, 1.0], [3.7, 1.05], [3.78, 1.75], [3.6, 1.98], [2.2, 2.08]], 1.5); slab(P(blue, 0.92), [[0.75, 0.95], [2.3, 0.95], [2.3, 2.12], [2.2, 2.2], [0.75, 2.2]], 2.1);
+    slab(b.use('plain', 0x0f1416, 0.12), [[0.85, 2.2], [2.18, 2.2], [1.92, 2.86], [0.88, 2.86]], 1.85); slab(P(rust), [[0.72, 2.86], [1.98, 2.86], [1.85, 2.98], [0.85, 2.98]], 2.0);
+    for (const f of [-1, 1]) {
+      P(blue).rod([2.18, 2.2, f * 0.95], [1.92, 2.86, f * 0.95], 0.05, 0.05, 6).rod([0.85, 2.2, f * 0.95], [0.88, 2.86, f * 0.95], 0.05, 0.05, 6);
+      b.at(2.75, 0.62, f * 0.92, 0, () => { b.patch(8, 1, (u, v) => { const a = (f > 0 ? 1 - u : u) * Math.PI; return [Math.cos(a) * 0.72, Math.sin(a) * 0.66, (v - 0.5) * 0.46]; }, { both: true }); });
+      b.use('plain', 0x3a2a20).box(0.04, 1.0, 0.02, 1.45, 1.05, f * 1.056);
+    }
+  });
+  dark().box(1.12, 0.62, 0.05, 0, 1.18, 3.77); b.use('paint', 0x8a8078); for (let i = 0; i < 7; i++) b.box(0.035, 0.62, 0.05, -0.51 + i * 0.17, 1.18, 3.79);
+  P(rust, 0.8).box(2.2, 0.17, 0.14, 0, 0.78, 3.9); dark().box(0.1, 0.14, 0.7, -0.42, 0.8, 3.6).box(0.1, 0.14, 0.7, 0.42, 0.8, 3.6);
+  for (const x of [-0.78, 0.78]) b.at(x, 1.5, 3.68, 0, () => { b.use('paint', 0x7c6a5c).turn([[0.12, -0.1], [0.19, 0.08], [0.17, 0.09]], 12); b.use('plain', 0xb9b6a4, 0.15).disc(0.17, 0.085, 1, 12); }, Math.PI / 2);
+  // Flat bed: some planks gone, low sides, frame
+  dark(1.3).box(0.16, 0.24, 7.2, -0.42, 0.83, 0).box(0.16, 0.24, 7.2, 0.42, 0.83, 0);
+  for (let i = 0; i < 9; i++) if (i !== 3 && i !== 6) b.use('wood', 0x8a7458).tone(0.75 + 0.4 * b.rnd(i)).box(0.24, 0.06, 4.4, -1.02 + i * 0.255, 1.2, -1.6);
+  P(rust, 0.8); for (const z of [-3.5, -2.2, -0.9, 0.3]) b.box(2.25, 0.1, 0.1, 0, 1.1, z);
+  for (const e of [-1, 1]) { P(rust).box(0.06, 0.62, 4.4, e * 1.13, 1.26, -1.6); P(rust, 0.8); for (let i = 0; i < 5; i++) b.box(0.05, 0.66, 0.09, e * 1.18, 1.24, -3.7 + i * 1.05); }
+  P(rust).box(2.3, 0.62, 0.06, 0, 1.26, -3.8);
+  for (const z of [2.75, -2.4]) for (const x of [-1, 1]) b.at(x * 0.94, 0.6, z, 0, () => { dark(1.2).turn([[0.28, -0.16], [0.46, -0.17], [0.52, -0.1], [0.52, 0.1], [0.46, 0.17], [0.28, 0.16]], 16); P(rust).turn([[0.28, 0.1], [0.12, 0.03], [0, 0.05]], 12).turn([[0, -0.05], [0.28, -0.1]], 12); }, 0, (-x * Math.PI) / 2);
   return b;
 }

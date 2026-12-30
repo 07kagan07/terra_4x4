@@ -6,7 +6,7 @@ import { buildMaterial, make, Build, placed, raise, type P3, type Placed } from 
 import { house } from './houseKit';
 import { valueNoise } from './nearGround';
 import { cairn, campfire, domeTent, flag, groomer, iceHole, iceHut, logPile, snowman, wreckedPlane } from './propKit';
-import { clamp, hash, smooth } from './trailCourse';
+import { hash, smooth } from './trailCourse';
 import { pondSurface } from './pond';
 
 /** Everything that stands on the winter course: camp, poles, lift, hut, fishing huts, ice cliffs, boulders, wreck. */

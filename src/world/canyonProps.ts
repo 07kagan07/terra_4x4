@@ -4,7 +4,9 @@ import { weatherSurface } from '../render/atmosphere';
 import { seeThrough, type PineAssets } from '../render/foliage';
 import type { FoliageTextures } from '../render/groundLayers';
 import type { CanyonTrail } from './canyonTrail';
+import { buildMaterial, make, placed, raise, type Build, type Placed } from './buildKit';
 import { valueNoise } from './nearGround';
+import { cairn, campfire, domeTent, drum, flag, gate as banner, nomadTent, oldLorry, ridgeTent, stone, viewpoint, waterTower } from './propKit';
 import { clamp, hash, smooth } from './trailCourse';
 import { pondSurface } from './pond';
 
@@ -191,7 +193,7 @@ export function decorateCanyon(T: CanyonTrail, group: THREE.Group, top: Top, wat
   const paint = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }));
   const cloth = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }));
   const sage = leafMaterial(T.foliage!.conifer, new THREE.Color(2.5, 1.5, 2.7));
-  const mats: THREE.Material[] = [paint, cloth, sage];
+  const kit = buildMaterial(0x9a5f3c), mats: THREE.Material[] = [paint, cloth, sage, kit];
   // The same rock as the cliffs
   const rock = ((group.getObjectByName('PoolKarstCrags') ?? group.parent!.getObjectByName('PoolKarstCrags')) as THREE.Mesh).material as THREE.Material;
   // Straw instead of green grass
@@ -208,6 +210,7 @@ export function decorateCanyon(T: CanyonTrail, group: THREE.Group, top: Top, wat
     group.add(m);
     return m;
   };
+  const stand: Stand = (list, name) => { const m = raise(list, kit, name); geos.push(m.geometry); group.add(m); return m; };
   const solid = (x: number, z: number, h: number, r: number, hx = 0, hz = 0, yaw = 0) => {
     const y = T.height(x, z);
     T.obstacles.push({ x, z, yMin: y - 1, yMax: y + h, radius: r, hx, hz, cos: Math.cos(yaw), sin: Math.sin(yaw) });
@@ -287,8 +290,8 @@ export function decorateCanyon(T: CanyonTrail, group: THREE.Group, top: Top, wat
     add([boulder(r, 4, 0.85).scale(r * 1.35, r * 0.8, r * 0.8)], rock, 'Chockstone', p.x, p.y + 10.6, p.z, p.h + 0.2);
   }
   bones(T, spot('Kemik Vadisi', 0.42, 0).s, top, paint, add, solid);
-  boat(spot('Tuz Gölü', 0.5, 17), paint, add, solid);
-  wreck(spot('Kum Denizi', 0.48, 11), paint, add, solid);
+  boat(spot('Tuz Gölü', 0.5, 17), stand, solid);
+  wreck(spot('Kum Denizi', 0.48, 11), stand, solid);
 
   // Oasis
   {
@@ -312,21 +315,16 @@ export function decorateCanyon(T: CanyonTrail, group: THREE.Group, top: Top, wat
     add(wood, paint, 'PalmTrunks', pool.x, pool.level, pool.z);
     add(green, cloth, 'PalmLeaves', pool.x, pool.level, pool.z);
     // Tents in the shade
-    const tents: Parts = [], p = spot('Vaha', 0.8, -17);
-    for (const [dx, dz, w] of [[0, 0, 5], [7, -3, 4]] as Array<[number, number, number]>) tents.push(...nomadTent(w).map((g) => g.translate(dx, top(p.x + dx, p.z + dz) - p.y, dz)));
-    add(tents, cloth, 'Tents', p.x, p.y, p.z);
+    const p = spot('Vaha', 0.8, -17);
+    stand(([[0, 0, 5], [7, -3, 4]] as Array<[number, number, number]>).map(([dx, dz, w]) => placed(make(w * 10, (b) => nomadTent(b, w)), p.x + dx, top(p.x + dx, p.z + dz), p.z + dz)), 'Tents');
     solid(p.x, p.z, 2, 0, 2.6, 1.6); solid(p.x + 7, p.z - 3, 2, 0, 2.1, 1.5);
   }
   // Viewing terrace at the edge of the plateau
   {
-    const p = spot('Yayla Düzü', 0.22, 6.8), parts: Parts = [];
-    for (let i = -4; i <= 4; i++) parts.push(tint(new THREE.CylinderGeometry(0.06, 0.07, 1.15, 6).translate(i * 1.5, 0.5, -2.6), 0x8a6a48));
-    for (const y of [0.55, 1.0]) parts.push(tint(new THREE.CylinderGeometry(0.035, 0.035, 12.2, 5).rotateZ(Math.PI / 2).translate(0, y, -2.6), 0x9c7a54));
-    for (const x of [-3, 2.4]) { parts.push(tint(new THREE.BoxGeometry(1.9, 0.09, 0.42).translate(x, 0.48, -1.1), 0x9c7a54)); for (const e of [-0.7, 0.7]) parts.push(tint(new THREE.BoxGeometry(0.12, 0.5, 0.36).translate(x + e, 0.23, -1.1), 0x6f5338)); }
-    for (let i = 0; i < 9; i++) parts.push(tint(boulder(i + 60, 1).scale(0.62 - i * 0.055, 0.34, 0.6 - i * 0.05).translate(5.6 + (hash(i, 4) - 0.5) * 0.1, 0.12 + i * 0.31, -0.4), 0xa8603e, 0.2));
-    add(parts, paint, 'Terrace', p.x, p.y, p.z, p.h + Math.PI / 2);
+    const p = spot('Yayla Düzü', 0.22, 6.8), yaw = p.h + Math.PI / 2, c = Math.cos(yaw), n = Math.sin(yaw);
+    stand([placed(make(3, viewpoint), p.x, p.y, p.z, yaw), placed(make(4, (b) => cairn(b, 1.25, 0xa8603e, false)), p.x + c * 5.6 - n * 0.4, p.y, p.z - n * 5.6 - c * 0.4)], 'Terrace');
   }
-  camp(T, group, add, solid, top, paint, cloth, textures, mats);
+  camp(T, group, stand, solid, top, textures, mats);
   return { geos, mats, textures };
 }
 
@@ -432,6 +430,7 @@ function markers(T: CanyonTrail, group: THREE.Group, top: Top, paint: THREE.Mate
 }
 
 type Add = (parts: Parts, mat: THREE.Material, name: string, x: number, y: number, z: number, yaw?: number) => THREE.Mesh;
+type Stand = (list: Placed[], name: string) => THREE.Mesh;
 type Solid = (x: number, z: number, h: number, r: number, hx?: number, hz?: number, yaw?: number) => void;
 
 /** Ribs of a giant that the way leads through */
@@ -462,72 +461,53 @@ function bones(T: CanyonTrail, s0: number, top: Top, paint: THREE.Material, add:
 }
 
 /** A fishing boat on a lake that has been dry for a long time */
-function boat(p: { x: number; z: number; y: number; h: number }, paint: THREE.Material, add: Add, solid: Solid): void {
-  const L = 11, B = 1.75, parts: Parts = [], pos: number[] = [], rows = 14, ring: Array<[number, number]> = [[1, 1.9], [0.93, 1.05], [0.62, 0.35], [0, 0]];
-  const pt = (i: number, k: number): number[] => { const t = i / rows, w = Math.sin(Math.PI * (0.10 + 0.86 * Math.min(1, t * 1.02))) ** 0.7 * (t > 0.96 ? 0.12 : 1), sheer = 0.55 * (t - 0.35) ** 2 * 3, side = k <= 3 ? 1 : -1, [a, b] = ring[k <= 3 ? k : 6 - k]; return [side * a * B * w, b * (1 + sheer * 0.35) + (k === 3 ? 0.5 * Math.max(0, t - 0.7) : 0), (t - 0.45) * L]; };
-  const quad = (a: number[], b: number[], c: number[], d: number[]) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
-  for (let i = 0; i < rows; i++) for (let k = 0; k < 6; k++) { quad(pt(i, k), pt(i, k + 1), pt(i + 1, k + 1), pt(i + 1, k)); }
-  const hull = new THREE.BufferGeometry();
-  hull.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  hull.computeVertexNormals();
-  const h = tint(hull, 0xffffff), col = h.attributes.color, hp = h.attributes.position, blue = new THREE.Color(0x2f6d86), rust = new THREE.Color(0x7c4326), white = new THREE.Color(0xd8d0bf), c = new THREE.Color();
-  for (let i = 0; i < hp.count; i++) { const y = hp.getY(i), n = valueNoise(hp.getX(i) * 1.3 + 9, hp.getZ(i) * 1.1 + y * 2); c.copy(y > 1.5 ? white : blue).lerp(rust, smooth(0.45, 0.75, n + (y < 0.6 ? 0.25 : 0))); col.setXYZ(i, c.r, c.g, c.b); }
-  // Two shells back to back, so that the inside is drawn as well
-  const inner = h.clone(), ip = inner.attributes.position;
-  for (let i = 0; i < ip.count; i += 3) { const a = [ip.getX(i), ip.getY(i), ip.getZ(i)]; ip.setXYZ(i, ip.getX(i + 1), ip.getY(i + 1), ip.getZ(i + 1)); ip.setXYZ(i + 1, a[0], a[1], a[2]); }
-  inner.scale(0.97, 1, 0.99).computeVertexNormals();
-  parts.push(h, inner);
-  parts.push(tint(new THREE.BoxGeometry(2.7, 0.1, 6.5).translate(0, 1.35, -0.6), 0x8a7357, 0.25));
-  parts.push(tint(new THREE.BoxGeometry(1.9, 1.7, 2.1).translate(0, 2.2, -2.0), 0xd8d0bf, 0.18), tint(new THREE.BoxGeometry(2.3, 0.12, 2.6).translate(0, 3.1, -2.0), 0x7c4326, 0.2));
-  for (const x of [-0.55, 0.55]) parts.push(tint(new THREE.BoxGeometry(0.7, 0.55, 0.06).translate(x, 2.55, -0.93), 0x22282b));
-  parts.push(tint(new THREE.CylinderGeometry(0.05, 0.08, 5, 6).translate(0, 3.8, 0.6), 0x6f5338), tint(new THREE.CylinderGeometry(0.03, 0.04, 3.4, 5).rotateX(1.1).translate(0, 3.9, 2), 0x6f5338));
-  const m = add(parts, paint, 'Boat', p.x, p.y - 0.35, p.z, p.h + 0.7);
+function boat(p: { x: number; z: number; y: number; h: number }, stand: Stand, solid: Solid): void {
+  const L = 11, B = 1.75;
+  // Hull: `t` runs from stern to bow, `v` from the rail down to the keel
+  const hull = (side: number, t: number, v: number, out = 0): [number, number, number] => { const w = Math.sin(Math.PI * (0.10 + 0.89 * t)) ** 0.7, sheer = 1.65 * (t - 0.35) ** 2; return [side * ((1 - v ** 2.6) ** 0.6 * B * w + out), 1.9 * (1 - v) * (1 + sheer * 0.35) + 0.5 * Math.max(0, t - 0.7) * v, (t - 0.45) * L]; };
+  const m = stand([placed(make(2, (b) => {
+    for (const [v0, v1, hex, rows] of [[0, 0.17, 0xc9c1ae, 2], [0.17, 0.6, 0x3d7186, 5], [0.6, 1, 0x74402a, 5]]) {
+      for (const e of [-1, 1]) b.use('boards', hex).patch(26, rows, (u, v) => hull(e, u, v0 + (v1 - v0) * v), { both: true, shade: (u, v) => 0.8 + 0.4 * valueNoise(u * 9 + e * 3 + 20, (v0 + (v1 - v0) * v) * 5 + 4) });
+      b.patch(6, rows, (u, v) => hull(u * 2 - 1, 0, v0 + (v1 - v0) * v), { both: true });
+    }
+    b.use('wood', 0x6b4f38); for (const e of [-1, 1]) for (let i = 0; i < 26; i++) for (const v of [0, 0.17]) b.rod(hull(e, i / 26, v, 0.02), hull(e, (i + 1) / 26, v, 0.02), v ? 0.03 : 0.055, v ? 0.03 : 0.055, 6, false);
+    for (let i = 0; i < 11; i++) if (i !== 2 && i !== 7) b.use('wood', 0x8a7357).tone(0.75 + b.rnd(i) * 0.4).box(0.2, 0.07, 5.4, -1.1 + i * 0.22, 1.33, -0.3);
+    b.use('boards', 0xcdc4b0).box(1.9, 1.7, 2.1, 0, 1.38, -2.0, { grain: 'y', shade: [0.8, 0.95] }).use('boards', 0x7c5038).box(2.3, 0.1, 2.6, 0, 3.06, -2.0, { grain: 'z' });
+    // Windows of the wheelhouse
+    for (const [x, z, yaw] of [[-0.45, -0.95, 0], [0.45, -0.95, 0], [0.95, -2, Math.PI / 2], [-0.95, -2, -Math.PI / 2]]) b.at(x, 0, z, yaw, () => {
+      b.use('plain', 0x11181b, 0.12).box(0.62, 0.55, 0.03, 0, 2.28, 0.01); b.use('wood', 0x7a5c3e);
+      for (const y of [2.22, 2.83]) b.box(0.76, 0.06, 0.06, 0, y, 0.02);
+      for (const e of [-0.35, 0, 0.35]) b.box(0.06, 0.6, 0.05, e, 2.25, 0.02);
+    });
+    b.use('wood', 0x7a5e42).rod([0, 1.3, 0.6], [0, 6.3, 0.6], 0.085, 0.05, 8).rod([0, 2.6, 0.65], [0, 4.6, 3.7], 0.045, 0.035, 6); b.use('plain', 0xb8a684, 0.9);
+    for (const q of [[0, 2.2, 5], [1.4, 1.9, -0.6], [-1.4, 1.9, -0.6]] as Array<[number, number, number]>) b.rod([0, 6.2, 0.6], q, 0.012, 0.012, 4, false);
+  }), 0, 0, 0)], 'Boat');
+  m.position.set(p.x, p.y - 0.5, p.z);
+  m.rotation.y = p.h + 0.7;
   m.rotation.z = 0.24;
   for (const e of [-3, 0, 3]) solid(p.x + Math.sin(p.h + 0.7) * e, p.z + Math.cos(p.h + 0.7) * e, 2.4, 1.8);
 }
 
 /** An old lorry, half swallowed by a dune */
-function wreck(p: { x: number; z: number; y: number; h: number }, paint: THREE.Material, add: Add, solid: Solid): void {
-  const rust = 0x7a4327, dark = 0x2c2320, blue = 0x55706e, box = (w: number, h: number, l: number, x: number, y: number, z: number, hex: number): THREE.BufferGeometry => tint(new THREE.BoxGeometry(w, h, l, 3, 3, 3).translate(x, y, z), hex, 0.35);
-  const parts = [
-    box(2.1, 1.0, 1.5, 0, 1.45, 3.0, blue), box(2.2, 1.15, 1.6, 0, 1.6, 1.55, blue), box(1.95, 0.72, 1.35, 0, 2.5, 1.45, blue), box(2.05, 0.10, 1.5, 0, 2.9, 1.45, rust),
-    box(1.75, 0.5, 0.05, 0, 2.5, 2.15, dark), box(0.05, 0.45, 0.8, 0.99, 2.5, 1.45, dark), box(0.05, 0.45, 0.8, -0.99, 2.5, 1.45, dark), box(1.5, 0.55, 0.06, 0, 1.5, 3.77, dark),
-    box(2.3, 0.14, 4.4, 0, 1.25, -1.6, rust), box(0.08, 0.7, 4.4, 1.12, 1.65, -1.6, rust), box(0.08, 0.7, 4.4, -1.12, 1.65, -1.6, rust), box(2.3, 0.7, 0.08, 0, 1.65, -3.8, rust), box(0.9, 0.24, 7.2, 0, 0.95, 0, dark)
-  ];
-  for (const z of [2.7, -2.4]) for (const x of [-1.0, 1.0]) parts.push(tint(new THREE.CylinderGeometry(0.5, 0.5, 0.3, 14).rotateZ(Math.PI / 2).translate(x, 0.6, z), 0x241f1d), tint(new THREE.CylinderGeometry(0.26, 0.26, 0.32, 10).rotateZ(Math.PI / 2).translate(x, 0.6, z), rust, 0.3));
-  for (const x of [-0.72, 0.72]) parts.push(tint(new THREE.SphereGeometry(0.17, 8, 6).translate(x, 1.65, 3.75), 0xcfc9b4));
-  const m = add(parts, paint, 'Wreck', p.x, p.y - 0.9, p.z, p.h + 2.5);
+function wreck(p: { x: number; z: number; y: number; h: number }, stand: Stand, solid: Solid): void {
+  const m = stand([placed(make(4, oldLorry), 0, 0, 0)], 'Wreck');
+  m.position.set(p.x, p.y - 0.9, p.z);
+  m.rotation.y = p.h + 2.5;
   m.rotation.order = 'YXZ';
   m.rotation.x = 0.17;
   m.rotation.z = 0.13;
   solid(p.x, p.z, 2, 0, 1.2, 3.8, p.h + 2.5);
 }
 
-/** Low dark tent of woven goat hair with striped sides */
-export function nomadTent(w: number): Parts {
-  const parts: Parts = [], roof = new THREE.PlaneGeometry(w * 1.25, 4.2, 10, 8).rotateX(-Math.PI / 2), p = roof.attributes.position;
-  for (let i = 0; i < p.count; i++) { const x = p.getX(i) / (w * 0.625), z = p.getZ(i) / 2.1; p.setY(i, 2.05 - 0.75 * Math.abs(z) ** 1.4 - 0.28 * Math.abs(x) ** 2 + 0.16 * Math.cos(x * 9.4) * (1 - Math.abs(z))); }
-  roof.computeVertexNormals();
-  parts.push(tint(roof, 0x3b2c25, 0.2));
-  for (let i = 0; i < 8; i++) parts.push(tint(new THREE.PlaneGeometry((w * 1.2) / 8, 1.25).translate((i - 3.5) * ((w * 1.2) / 8), 0.6, -1.95), i & 1 ? 0xb8442c : 0xe0cda6));
-  for (const e of [-1, 1]) parts.push(tint(new THREE.PlaneGeometry(3.8, 1.2).rotateY(Math.PI / 2).translate(e * w * 0.6, 0.55, 0), 0x5a4030, 0.2));
-  for (const x of [-0.8, 0, 0.8]) parts.push(tint(new THREE.CylinderGeometry(0.045, 0.05, 1.5, 6).translate(x * w * 0.6, 0.75, 1.9), 0x8a6a48));
-  parts.push(tint(new THREE.PlaneGeometry(w * 0.95, 2.6).rotateX(-Math.PI / 2).translate(0, 0.05, 0.1), 0x9c3527, 0.25));
-  return parts;
-}
-
 /** Start and finish, tents, fire, flags and barrels */
-function camp(T: CanyonTrail, group: THREE.Group, add: Add, solid: Solid, top: Top, paint: THREE.Material, cloth: THREE.Material, textures: THREE.Texture[], mats: THREE.Material[]): void {
+function camp(T: CanyonTrail, group: THREE.Group, stand: Stand, solid: Solid, top: Top, textures: THREE.Texture[], mats: THREE.Material[]): void {
   const gate = (s: number, text: string, sub: string, color: string) => {
-    const p = T.pointAt(s), H = 5.2, W = T.widthAt(s) + 1.5, rx = -Math.cos(p.heading), rz = Math.sin(p.heading), parts: Parts = [];
-    for (const e of [-1, 1]) {
-      const x = p.x + rx * W * e, z = p.z + rz * W * e;
-      parts.push(tint(new THREE.CylinderGeometry(0.17, 0.2, H + 1, 9).translate(x - p.x, top(x, z) - p.y + H / 2 - 0.4, z - p.z), 0x7a5a3c, 0.15));
-      for (let i = 0; i < 6; i++) parts.push(tint(boulder(i + 50, 1).scale(0.42, 0.32, 0.42).translate(x - p.x + Math.cos(i * 1.05) * 0.45, top(x, z) - p.y + 0.1, z - p.z + Math.sin(i * 1.05) * 0.45), 0xa8603e, 0.2));
-      solid(x, z, H, 0.5);
-    }
-    parts.push(tint(new THREE.BoxGeometry(W * 2 + 1.2, 0.22, 0.26).translate(0, H + 0.1, 0).rotateY(p.heading), 0x8a6644, 0.15));
-    add(parts, paint, 'Gate', p.x, p.y, p.z);
+    const p = T.pointAt(s), H = 5.2, W = T.widthAt(s) + 1.5, rx = -Math.cos(p.heading), rz = Math.sin(p.heading), foot = (e: number): number => top(p.x - rx * W * e, p.z - rz * W * e) - p.y;
+    for (const e of [-1, 1]) solid(p.x + rx * W * e, p.z + rz * W * e, H, 0.5);
+    stand([placed(make(s | 0, (b) => {
+      banner(b, W, H, [foot(-1), foot(1)]);
+      for (const e of [-1, 1]) for (let i = 0; i < 7; i++) stone(b, i + 50, 0.2 + b.rnd(i + e) * 0.14, 0x9a5a3a, e * W + Math.cos(i * 0.9) * 0.42, foot(e) + 0.08, Math.sin(i * 0.9) * 0.42, 1);
+    }), p.x, p.y, p.z, p.heading)], 'Gate');
     const c = document.createElement('canvas');
     c.width = 1024; c.height = 160;
     const g = c.getContext('2d')!;
@@ -552,33 +532,20 @@ function camp(T: CanyonTrail, group: THREE.Group, add: Add, solid: Solid, top: T
   gate(14, 'BAŞLANGIÇ', `KIZIL KANYON  •  ${(T.length / 1000).toFixed(1)} KM`, '#a63d1c');
   gate(T.length - 12, 'FİNİŞ', 'KUM • KAYA • KANYON', '#1d5a63');
 
-  const cx = 60, cz = 56, y0 = top(cx, cz), wood: Parts = [], cloths: Parts = [], at = (a: number, r: number): [number, number] => [cx + Math.cos(a) * r, cz + Math.sin(a) * r];
-  const place = (list: Parts, parts: Parts, x: number, z: number, yaw: number) => { const y = top(x, z) - y0; for (const g of parts) list.push(g.rotateY(yaw).translate(x - cx, y, z - cz)); };
+  const cx = 60, cz = 56, list: Placed[] = [], at = (a: number, r: number): [number, number] => [cx + Math.cos(a) * r, cz + Math.sin(a) * r];
+  const place = (x: number, z: number, yaw: number, seed: number, draw: (b: Build) => unknown) => { list.push(placed(make(seed, draw), x, top(x, z), z, yaw)); };
   // Big tents, open towards the fire
-  for (const [a, w] of [[0.15, 6], [1.0, 5], [1.85, 5.5]]) { const [x, z] = at(a, 17), yaw = -a - Math.PI / 2; place(cloths, nomadTent(w), x, z, yaw); solid(x, z, 2, 0, w * 0.6, 2, yaw); }
-  for (const [a, hex] of [[2.7, 0xb5672a], [3.15, 0x2f6d86]]) {
-    const [x, z] = at(a, 16), s = new THREE.Shape([new THREE.Vector2(-1.5, 0), new THREE.Vector2(0, 1.75), new THREE.Vector2(1.5, 0)]);
-    place(cloths, [tint(new THREE.ExtrudeGeometry(s, { depth: 3.2, bevelEnabled: false }).translate(0, 0, -1.6), hex)], x, z, -a + Math.PI / 2);
+  for (const [a, w] of [[0.15, 6], [1.0, 5], [1.85, 5.5]]) { const [x, z] = at(a, 17), yaw = -a - Math.PI / 2; place(x, z, yaw, w * 10, (b) => nomadTent(b, w)); solid(x, z, 2, 0, w * 0.6, 2, yaw); }
+  for (const [a, hex] of [[2.7, 0x9c5a28], [3.15, 0x94835f]]) {
+    const [x, z] = at(a, 16);
+    place(x, z, Math.atan2(cx - x, cz - z), hex & 31, (b) => (a < 3 ? domeTent(b, hex, { r: 1.6, h: 1.55 }) : ridgeTent(b, hex)));
     solid(x, z, 1.6, 1.4);
   }
-  for (let i = 0; i < 11; i++) wood.push(tint(boulder(i + 80, 0).scale(0.24, 0.2, 0.22).translate(Math.cos(i * 0.571) * 0.9, 0.06, Math.sin(i * 0.571) * 0.9), 0x8d4a2e, 0.2));
-  for (let i = 0; i < 6; i++) wood.push(tint(new THREE.CylinderGeometry(0.06, 0.07, 1.1, 6).rotateX(0.9).rotateY(i * 1.05).translate(0, 0.3, 0), 0x3a2a1f));
-  for (const a of [0.5, 1.8, 3.3, 4.7]) { const [x, z] = at(a, 3.4); place(wood, [tint(new THREE.CylinderGeometry(0.2, 0.22, 2.2, 8).rotateZ(Math.PI / 2).translate(0, 0.2, 0), 0x8a7357, 0.15)], x, z, -a + Math.PI / 2); solid(x, z, 0.5, 0.5); }
+  place(cx, cz, 0, 7, (b) => campfire(b, [0.5, 1.8, 3.3, 4.7], true, 0x9a5a3a, 3.4));
+  for (const a of [0.5, 1.8, 3.3, 4.7]) { const [x, z] = at(a, 3.4); solid(x, z, 0.5, 0.5); }
   // Fuel drums and a water tank on legs
-  for (let i = 0; i < 7; i++) { const [x, z] = at(-1.2 + (i % 4) * 0.055, 19 + (i > 3 ? 0.75 : 0)); place(wood, [tint(new THREE.CylinderGeometry(0.29, 0.29, 0.88, 12).translate(0, 0.44, 0), [0xb5442a, 0x2f6d86, 0xd1a23a][i % 3], 0.15)], x, z, 0); solid(x, z, 0.9, 0.3); }
-  {
-    const [x, z] = at(-1.75, 21), legs: Parts = [tint(new THREE.CylinderGeometry(1.5, 1.5, 2.1, 16).translate(0, 5.4, 0), 0x9aa3a0, 0.2), tint(new THREE.ConeGeometry(1.7, 0.7, 16).translate(0, 6.8, 0), 0x7a4327, 0.2)];
-    for (const [ex, ez] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) legs.push(tint(new THREE.CylinderGeometry(0.09, 0.11, 4.6, 6).translate(ex * 1.05, 2.1, ez * 1.05), 0x7a5a3c));
-    for (const y of [1.6, 3.4]) for (const e of [-1, 1]) legs.push(tint(new THREE.BoxGeometry(2.2, 0.1, 0.1).translate(0, y, e * 1.05), 0x7a5a3c), tint(new THREE.BoxGeometry(0.1, 0.1, 2.2).translate(e * 1.05, y, 0), 0x7a5a3c));
-    place(wood, legs, x, z, 0.3);
-    solid(x, z, 6, 1.4);
-  }
-  for (const [i, hex] of [0xc8261d, 0xf2f2ee, 0x1d5a63].entries()) {
-    const [x, z] = at(-2.6 + i * 0.16, 20);
-    place(wood, [tint(new THREE.CylinderGeometry(0.04, 0.05, 6.5, 6).translate(0, 3.2, 0), 0xb9bfc2)], x, z, 0);
-    place(cloths, [tint(new THREE.PlaneGeometry(1.7, 1.05, 4, 1).translate(0.87, 5.8, 0), hex)], x, z, 0.4 + i * 0.2);
-    solid(x, z, 6, 0.08);
-  }
-  add(wood, paint, 'CanyonCamp', cx, y0, cz);
-  add(cloths, cloth, 'CanyonCampCloth', cx, y0, cz);
+  for (let i = 0; i < 7; i++) { const [x, z] = at(-1.2 + (i % 4) * 0.055, 19 + (i > 3 ? 0.75 : 0)); place(x, z, i, i, (b) => drum(b, 0, 0, 0, [0xa8432b, 0x2f6d86, 0xb58a30][i % 3])); solid(x, z, 0.9, 0.3); }
+  { const [x, z] = at(-1.75, 21); place(x, z, 0.3, 5, waterTower); solid(x, z, 6, 1.4); }
+  for (const [i, hex] of [0xb3231b, 0xdedcd2, 0x1d5a63].entries()) { const [x, z] = at(-2.6 + i * 0.16, 20); place(x, z, 0.4 + i * 0.2, i + 40, (b) => flag(b, hex, 6.4, 1.7, 1.05)); solid(x, z, 6, 0.08); }
+  stand(list, 'CanyonCamp');
 }
