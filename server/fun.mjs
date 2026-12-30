@@ -115,7 +115,7 @@ export function onFun(room, client, msg, say) {
     // Tells how far the way still is; the first in the crew who has something on board
     case 'storm': {
       const job = [...(room.work?.jobs.values() ?? [])].find((j) => j.members.has(client.id) && j.carry.has(client.id));
-      if (F.storm || room.sos || Date.now() < F.rest || (room.work && !job) || !num(msg.s, 60, 1500) || !['kar', 'yagmur'].includes(msg.kind) || !['acik', 'bulutlu', 'sis', 'yagmur', 'kar'].includes(msg.sky)) return;
+      if (F.storm || room.sos || room.quest || room.wild?.ev || Date.now() < F.rest || (room.work && !job) || !num(msg.s, 60, 1500) || !['kar', 'yagmur'].includes(msg.kind) || !['acik', 'bulutlu', 'sis', 'yagmur', 'kar'].includes(msg.sky)) return;
       const now = Date.now(), S = F.storm = { id: ++F.seq, at: now + msg.s * 1000, end: now + msg.s * 1000 + STORM_BLOWS_MS, kind: msg.kind, sky: msg.sky, job: job?.id ?? null };
       later(() => { if (F.storm === S && room.peers.size) endStorm(room, say); }, S.end - now);
       return say({ t: 'storm', s: stormView(room) });

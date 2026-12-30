@@ -451,13 +451,13 @@ export class Radio {
    * A recorded line, over the radio or from the seat beside. A new line cuts off the old one. Tells how long it is (s);
    * 0 = there is no recording, or sound is not allowed yet.
    */
-  async speak(key: string, cab = false): Promise<number> {
+  async speak(key: string, cab = false, quality = 1): Promise<number> {
     this.wake();
     const ctx = this.ctx!, turn = ++this.lines, b = await loadVoice(ctx, key);
     if (!b || turn !== this.lines || ctx.state !== 'running') return 0;
     this.hush();
     if (!cab) {
-      const stop = onAir(ctx, b, this.told, () => { if (this.line === stop) this.line = null; });
+      const stop = onAir(ctx, b, this.told, () => { if (this.line === stop) this.line = null; }, quality);
       this.line = stop;
       return b.duration;
     }

@@ -2040,8 +2040,9 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
     return b;
   }
 
+  patch: GameWorld['patch'] = null;
   sampleGround(x: number, z: number, outNormal?: THREE.Vector3): GroundSample {
-    if (this.near.contains(x, z)) return this.near.sample(x, z, outNormal);
+    if (this.near.contains(x, z)) { const s = this.near.sample(x, z, outNormal); this.patch?.(x, z, s); return s; }
     const cx = clamp(x, this.bounds.minX, this.bounds.maxX);
     const cz = clamp(z, this.bounds.minZ, this.bounds.maxZ);
     const s = this.evalHeightAndSurface(cx, cz);

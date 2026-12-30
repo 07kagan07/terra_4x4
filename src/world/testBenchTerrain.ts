@@ -43,6 +43,8 @@ export interface WinchAnchor {
   id: string;
   position: THREE.Vector3;
   kind: 'tree' | 'rock' | 'post';
+  /** What the winch calls it */
+  label?: string;
 }
 
 export type RockShapeKind = 'dome' | 'ridge' | 'slab';

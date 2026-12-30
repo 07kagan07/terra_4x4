@@ -87,7 +87,7 @@ export function onSos(room, client, msg, say) {
   switch (msg.a) {
     case 'call': {
       // Only while nobody has other work
-      if (S || room.hostId !== client.id || room.work?.jobs.size || !onRoad(client)) break;
+      if (S || room.quest || room.hostId !== client.id || room.work?.jobs.size || !onRoad(client)) break;
       if (typeof msg.to !== 'string' || !/^[a-z_]{2,20}$/.test(msg.to) || !Array.isArray(msg.trees) || !msg.trees.length || msg.trees.length > MAX_TREES) break;
       if (!msg.trees.every(isTree)) break;
       const next = { id: Date.now() % 1e6 * 100 + (seq++ % 100), to: msg.to, phase: 'call', trees: msg.trees.map((t) => t.slice()), ang: msg.trees.map(() => 0), first: 0, tw: plot(msg.twist), crew: new Map() };

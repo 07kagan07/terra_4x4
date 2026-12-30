@@ -100,7 +100,7 @@ export function onWork(room, client, msg, say) {
     case 'take': {
       const m = typeof msg.id === 'string' && ID.exec(msg.id);
       // The emergency comes first
-      if (!m || job?.id === msg.id || room.sos) break;
+      if (!m || job?.id === msg.id || room.sos || room.quest) break;
       const there = W.jobs.get(msg.id), [, slot, kind, gen] = m, crew = CREWS.includes(kind) ? drivers(room).length : 0;
       if (there ? places(there) <= 0 : crew === 1 || (PAIRS.includes(kind) && drivers(room).length < 2)) break;
       if (!there) {

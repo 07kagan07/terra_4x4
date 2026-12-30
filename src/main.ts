@@ -15,6 +15,8 @@ import { regionPage } from './ui/regionPage';
 import { StoryRadio, storyPage } from './ui/storyRadio';
 import type { RegionNet } from './world/regionNet';
 import { Emergency } from './game/emergency';
+import { Wild } from './game/wild';
+import type { Obstacle } from './physics/tireContactTypes';
 import type { SosState } from '../server/sos.mjs';
 import { DEEP, SosFilm } from './ui/sosFilm';
 import { Fun } from './game/fun';
@@ -325,7 +327,13 @@ class OffroadProvingGroundApp {
   /** What the room last said about the emergency; the map may still be loading then */
   private roomSos: SosState | null = null;
   private calmSky: string | null = null;
-  private get goal(): { x: number; z: number } | null { return this.sos.target ?? this.jobs.target; }
+  private readonly wild: Wild;
+  private roomWild: Record<string, unknown> | null = null;
+  /** Sky before the fog of a search */
+  private fogSky: string | null = null;
+  /** Everything solid that is not always in its place */
+  private readonly movers: Obstacle[] = [];
+  private get goal(): { x: number; z: number } | null { return this.sos.target ?? this.wild.target ?? this.jobs.target; }
   /** The region when it is the one with a story */
   private get tale(): RegionNet | null { const R = this.jobs.region; return R?.plan ? R : null; }
   /** The host's choice counts for everybody in the room. */
@@ -334,7 +342,7 @@ class OffroadProvingGroundApp {
   private toldHard = -1;
   /** Ropes of friends on the stranded truck this game looks after */
   private readonly wreckRopes: ExternalWinchConstraint[] = [];
-  private readonly friend: { d: number; name: string } = { d: Infinity, name: '' };
+  private readonly friend: { d: number; name: string; id: string } = { d: Infinity, name: '', id: '' };
   private readonly truckList: TrafficTruck[] = [];
 
   /** Cars of the town: they watch every truck, one's own first. */
@@ -354,11 +362,13 @@ class OffroadProvingGroundApp {
     t.update(simDt, this.mp.isConnected() && Math.abs(simDt - rawDt) < 1e-4 ? (Date.now() + this.mp.clockOffset) / 1000 : null, list);
   }
 
-  private readonly nearestFriend = (): { d: number; name: string } | null => (this.friend.d < Infinity ? this.friend : null);
+  private readonly nearestFriend = (): { d: number; name: string; id?: string } | null => (this.friend.d < Infinity ? this.friend : null);
   private readonly care = new CareWatch(document.getElementById('status-stack')!, this.condition, this.career, {
     alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
     sound: (k) => this.audio.playAxle(k === 'bang' ? 'snap' : 'repair', 0),
-    friend: this.nearestFriend
+    friend: this.nearestFriend,
+    ask: (id) => this.mp.sendWild({ a: 'ask', to: id }),
+    give: (id, l) => this.mp.sendWild({ a: 'fuel', to: id, l })
   });
   private readonly stats = new SessionStats((n) => { this.mp.sendStats(n); this.fun?.counted(n); });
   private readonly board = new SessionBoard();
@@ -426,7 +436,7 @@ class OffroadProvingGroundApp {
       this._fwd.set(0, 0, 1).applyQuaternion(this.interpQuat);
       return {
         x: p.x, z: p.z, heading: Math.atan2(this._fwd.x, this._fwd.z), friends: this._gpsFriends.filter((f) => f.name !== 'Hedef'),
-        stops: this.sos.busy ? this.sos.stops() : this.jobs.stops(), trips: this.trips(), shops: Object.values(this.shop.doors), path: goal ? this.jobs.guide.path(p, goal) : [], left: goal ? this.jobs.guide.distance(p, goal) : 0
+        stops: [...(this.sos.busy ? this.sos.stops() : this.jobs.stops()), ...this.wild.stops()], trips: this.trips(), shops: Object.values(this.shop.doors), path: goal ? this.jobs.guide.path(p, goal) : [], left: goal ? this.jobs.guide.distance(p, goal) : 0
       };
     }, () => this.workPanel.toggle(true, 'jobs'), (id) => this.callHelicopter(id));
     document.getElementById('gps-panel')?.addEventListener('click', () => this.toggleMap());
@@ -518,13 +528,37 @@ class OffroadProvingGroundApp {
       others: () => this.remotePlayers.getPeerSummaries(this.interpPos).filter((p) => p.driving).map((p) => ({ id: p.id, name: p.name, d: p.distanceM })),
       weather: () => this.env.weather.kind,
       setWeather: (kind) => { const w = this.env.weather; w.applyState({ kind }); w.onChange?.(); this.shareRoomSettings(); },
-      free: () => !this.sos.running,
+      free: () => !this.sos.running && !this.wild.running,
       clock: () => (this.mp.isConnected() ? this.mp.clockOffset : 0),
       say: (who, text, voice) => { if (!this.tale) return false; this.story.say(who, text, voice, false); return true; },
       moment: (m) => this.replay.mark(m, this.elapsed),
       duck: (id) => { this.remotePlayers.duckOn = id; },
       money: (n) => { if (n > 0) this.career.earn(n); else this.career.pay(-n); this.workPanel.refresh(); },
       sound: (k) => (k === 'good' ? this.audio.playAxle('repair', 0) : this.audio.playMechanicalClunk(k === 'bad' ? 90 : 220))
+    });
+    this.wild = new Wild(this.scene, document.getElementById('status-stack')!, this.jobs, {
+      alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
+      me: () => (this.mp.getStatus() === 'offline' ? null : this.mp.localId ?? ''),
+      leads: () => this.driving && this.mp.mayControlRoom(),
+      send: (msg) => this.mp.sendWild(msg),
+      nameOf: (id) => (id === this.mp.localId ? 'Sen' : this.remotePlayers.getPeerName(id) ?? 'Arkadaşın'),
+      where: (id) => (id === this.mp.localId ? this.physics.position : this.remotePlayers.getPeerPosition(id)),
+      others: () => this.remotePlayers.getColliders(),
+      free: () => !this.sos.running && !this.fun.storm,
+      frozen: () => this.env.weather.kind === 'kar',
+      clock: () => (this.mp.isConnected() ? this.mp.clockOffset : 0),
+      say: (who, text, voice) => { if (!this.tale) return false; this.story.say(who, text, voice, false); return true; },
+      voice: (key, q) => this.radio.speak(key, false, q),
+      busy: () => this.radio.telling || !this.story.quiet,
+      weather: (fog) => {
+        const w = this.env.weather;
+        if (fog) { if (w.kind !== 'acik' && w.kind !== 'bulutlu') return; this.fogSky = w.kind; w.applyState({ kind: 'sis' }); }
+        else { if (this.fogSky === null || w.kind !== 'sis') { this.fogSky = null; return; } w.applyState({ kind: this.fogSky as typeof w.kind }); this.fogSky = null; }
+        w.onChange?.();
+        this.shareRoomSettings();
+      },
+      earn: (n) => { this.career.earn(n); this.workPanel.refresh(); },
+      sound: (k) => { if (k === 'pebble') this.audio.playMechanicalClunk('tap'); else if (k === 'bang') this.audio.playImpact(7); else if (k === 'crack') this.audio.playAxle('snap', 12); else if (k === 'good') this.audio.playAxle('repair', 0); else this.audio.playMechanicalClunk(220); }
     });
     document.getElementById('btn-dare')?.addEventListener('click', () => { document.getElementById('more-menu')?.classList.add('hidden'); if (!this.garageOpen) this.fun.choose(); });
     this.jobs.guide.own = (q) => this.career.owns(this.activeVehicleId, q);
@@ -616,7 +650,7 @@ class OffroadProvingGroundApp {
     this.mp = new MultiplayerClient({
       onStatusChange: (status, room) => {
         this.hud.setMpStatus(status, room, this.remotePlayers.getCount());
-        if (status === 'offline') { this.jobs.sync(null, this.physics); this.roomSos = null; this.sos.reset(); this.fun.reset(); }
+        if (status === 'offline') { this.jobs.sync(null, this.physics); this.roomSos = null; this.sos.reset(); this.fun.reset(); this.wild.reset(); this.roomWild = null; }
         if (status !== 'connected' && this.radio.online) this.radio.setOnline(false);
         this.syncRoomControl();
         this.syncLobby();
@@ -806,6 +840,13 @@ class OffroadProvingGroundApp {
       onWorkPaid: (id, q, n, extra, why) => this.jobs.paid(this.physics, id, q, n, extra, why),
       onWorkGive: (from, to, h) => this.jobs.given(from, to, h, this.physics),
       onFun: (msg, joined) => this.fun.hear(msg, joined),
+      onWild: (msg, joined) => {
+        if (msg.t === 'wild_ask') { if (msg.to === this.mp.localId) this.care.wants(String(msg.from), this.peerName(String(msg.from))); return; }
+        if (msg.t === 'wild_fuel') { if (msg.to === this.mp.localId) this.care.got(this.peerName(String(msg.from)), Number(msg.l)); return; }
+        if (msg.t === 'wild') this.roomWild = msg.e as Record<string, unknown> | null;
+        this.wild.hear(msg, joined);
+      },
+      onQuest: () => undefined,
       onSos: (msg, joined) => {
         if (msg.t === 'sos') this.roomSos = msg.s as SosState | null;
         this.sos.hear(msg, joined);
@@ -1312,6 +1353,7 @@ class OffroadProvingGroundApp {
       this.sos.reset();
       this.replay.clear();
       this.fun.reset(false);
+      this.wild.reset();
       this.jobs.setWorld(this.world, null, this.physics);
       this.shop.setWorld(this.world, mapId);
       this.ghost.load(null);
@@ -1374,10 +1416,12 @@ class OffroadProvingGroundApp {
       this.sos.reset();
       this.replay.clear();
       this.fun.reset(false);
+      this.wild.reset();
       this.jobs.setWorld(this.world, course ? this.trailRun!.trail : null, this.physics);
-      this.world.moving = this.sos.solid;
+      this.world.moving = this.movers;
       this.shop.setWorld(this.world, mapId);
       if (this.roomSos) this.sos.sync(this.roomSos, true);
+      if (this.roomWild) this.wild.hear({ t: 'wild', e: this.roomWild }, true);
       await this.warmUpShaders();
       this.gpsMiniMap.setNavData(next.getMapNavData());
       this.bigMap.setNavData(next.getMapNavData());
@@ -2159,6 +2203,7 @@ class OffroadProvingGroundApp {
   private handleHorn(): void {
     if (this.audio.enabled) this.audio.unlock();
     this.audio.playHorn(0);
+    this.wild.horn(this.physics.position);
     if (this.mp.isConnected()) {
       this.mp.sendHorn();
     }
@@ -2239,7 +2284,8 @@ class OffroadProvingGroundApp {
     this.syncWinchStripHud();
   }
 
-  private formatWorldAnchorLabel(kind: WinchAnchor['kind'], id = ''): string {
+  private formatWorldAnchorLabel(kind: WinchAnchor['kind'], id = '', label = ''): string {
+    if (label) return label;
     if (id.startsWith('trail@')) return `Römork: ${this.peerName(id.slice(6))}`;
     if (id.startsWith('wreck')) return id.endsWith(':front') ? 'Mahsur araç • Ön' : 'Mahsur araç • Arka';
     return kind === 'tree' ? 'Ağaç' : kind === 'post' ? 'Direk' : 'Kaya';
@@ -2261,7 +2307,7 @@ class OffroadProvingGroundApp {
         this.hud.showAlert('Bağlantı noktası bulunamadı.', 'warn', 1800);
         return;
       }
-      const label = this.formatWorldAnchorLabel(found.kind, found.id);
+      const label = this.formatWorldAnchorLabel(found.kind, found.id, found.label);
       const res = this.physics.attachWinchToAnchor(
         found,
         this.winchSelectedHook,
@@ -2360,7 +2406,7 @@ class OffroadProvingGroundApp {
     let isPeer = false;
     let peerId = '';
     let peerHook: HookEnd = 'rear';
-    let label = this.formatWorldAnchorLabel(attached.kind, attached.id);
+    let label = this.formatWorldAnchorLabel(attached.kind, attached.id, attached.label);
     if (attached.id.startsWith('player:')) {
       const metas = this.remotePlayers.getPeerHookAnchors();
       for (let i = 0; i < metas.length; i++) {
@@ -2516,7 +2562,7 @@ class OffroadProvingGroundApp {
       mv.key = `world:${a.id}`;
       mv.screenX = sx;
       mv.screenY = sy;
-      mv.label = this.formatWorldAnchorLabel(a.kind, a.id);
+      mv.label = this.formatWorldAnchorLabel(a.kind, a.id, a.label);
       mv.distM = dist;
       mv.isPeer = false;
       mv.color = '#22c55e';
@@ -2989,7 +3035,7 @@ class OffroadProvingGroundApp {
         { throttle: 0, brake: this.physics.forwardSpeedMs > 0.5 ? 1 : 0, steer: 0, handbrake: true }
       : this.input.sample();
     // The truck holds still by itself while it pulls the fallen tree
-    if ((this.sos.pulling || this.turnsFriend()) && Math.abs(ctrl.throttle) < 0.05) ctrl.handbrake = true;
+    if ((this.sos.pulling || this.wild.pulling || this.turnsFriend()) && Math.abs(ctrl.throttle) < 0.05) ctrl.handbrake = true;
     if (modalOpen) this.input.pads.poll(true); // the menu button still works
 
     this.remotePlayers.onAxles ??= (name, broken, added, dist) => {
@@ -3131,7 +3177,7 @@ class OffroadProvingGroundApp {
     f.d = Infinity;
     if (this.mp.isConnected()) for (const q of this.remotePlayers.getPeerSummaries(this.interpPos)) {
       const at2 = this.remotePlayers.getPeerPosition(q.id), d = at2 ? Math.hypot(at2.x - at.x, at2.z - at.z) : Infinity;
-      if (d < f.d) { f.d = d; f.name = q.name; }
+      if (d < f.d) { f.d = d; f.name = q.name; f.id = q.id; }
     }
     const hard = !this.mp.mayControlRoom() && this.roomHard !== null ? this.roomHard : this.input.settings.hard;
     if (hard !== this.toldHard) {
@@ -3146,6 +3192,9 @@ class OffroadProvingGroundApp {
     if (!busy && !onRope) this.jobs.update(simDt, this.physics, this.activeVehicleId, this.physics.impactSpeed, at.heading);
     this.story.update(rawDt);
     if (this.driving && !busy && !onRope && !this.stage) this.sos.update(simDt, this.physics, at.heading, this.physics.impactSpeed);
+    if (this.inRegion) this.wild.update(simDt, this.physics, at.heading, this.driving && !busy && !onRope && !this.stage);
+    this.movers.length = 0;
+    this.movers.push(...this.sos.solid, ...this.wild.solid);
     if (this.inRegion && this.driving && !this.garageOpen && !onRope) this.jobs.watchGates(at.x, at.z, this.physics.velocity.x, this.physics.velocity.z);
     if (!busy && this.driving && simDt > 0 && !onRope) this.stats.update(simDt, this.physics, this.condition, this.jobs);
     this.impactFelt = Math.max(this.impactFelt * Math.exp(-rawDt * 14), this.physics.impactSpeed);

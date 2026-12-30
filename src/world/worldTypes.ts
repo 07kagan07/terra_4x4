@@ -86,6 +86,8 @@ export interface GameWorld extends HeightQueryWorld {
   updateWater?(timeSec: number, sunDir: THREE.Vector3): void;
   /** Solid things that somebody moves about */
   moving?: ReadonlyArray<import('../physics/tireContactTypes').Obstacle>;
+  /** Changes what wheels find for a while: a hole in the ice, a river over its banks */
+  patch?: ((x: number, z: number, s: import('../physics/tireContactTypes').GroundSample) => void) | null;
   /** Walls of the workshops */
   walls?: ReadonlyArray<import('../physics/tireContactTypes').Obstacle>;
   /** Moving cars of the town */

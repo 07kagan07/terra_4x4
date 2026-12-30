@@ -9,6 +9,7 @@ import type { Biome, KonyaaltiMapJson, WorldTheme } from './konyaaltiMapWorld';
 import { valueNoise, type NearBase } from './nearGround';
 import { layGround, layNet, type Built, type Gate, type Place, type Project, type RegionGround, type RegionNet, type RegionWay } from './regionNet';
 import { RiverRegion } from './riverRegion';
+import type { StreamFix } from './riverValley';
 import { TrailCourse, smooth, type Station, type TrailSection } from './trailCourse';
 import type { MapId, NavWay } from './worldTypes';
 
@@ -180,6 +181,7 @@ export class GrandTrail extends TrailCourse {
     this.fineWhere = parts.map((p) => `(${p.net.fineWhere.replace(/p - vec2\(/g, `p - vec2(${f(p.x)}, ${f(p.z)}) - vec2(`)})`).join(' && ');
   }
 
+  override waterAt(x: number, z: number): StreamFix | null { const p = this.own(x, z), f = p.net.river.fix(x - p.x, z - p.z); if (f) f.level += p.y; return f; }
   get ways(): NavWay[] { return this.whole.ways; }
   stations(): string[] { return this.whole.stations(); }
   override open(s: number): boolean { return this.whole.open(s); }

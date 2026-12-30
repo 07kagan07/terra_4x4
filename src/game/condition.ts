@@ -1,6 +1,8 @@
 import type { VehiclePhysics } from '../physics/vehiclePhysics';
 
 export const TANK_L = 70;
+/** One small canister: enough to reach a friend or the next workshop */
+export const CAN_L = 8;
 /** Minutes of play should count, so the engine drinks several times what a real one does. */
 const THIRST = 4;
 /** kWh of shaft work out of one litre of diesel */
@@ -16,6 +18,8 @@ export class TruckCondition {
   /** Bit i = tyre i has no air. */
   flats = 0;
   spare = 1;
+  /** Litres in the canister on the back */
+  can = CAN_L;
   /** 0 = nothing breaks and the tank never empties, 1 = realistic, 2 = delicate */
   level = 1;
   skid = false;
@@ -30,6 +34,7 @@ export class TruckCondition {
     this.tyre.fill(0);
     this.flats = 0;
     this.spare = 1;
+    this.can = CAN_L;
     this.fuel = this.lastFuel = this.tank;
     this.event = null;
   }
@@ -42,6 +47,8 @@ export class TruckCondition {
   }
 
   get broken(): boolean { return this.flats !== 0 || this.engine > 0.25 || this.fuel < this.tank * 0.12; }
+
+  pourCan(): void { this.fuel = Math.min(this.tank, this.fuel + this.can); this.can = 0; }
 
   changeWheel(): boolean {
     if (!this.flats || this.spare < 1) return false;

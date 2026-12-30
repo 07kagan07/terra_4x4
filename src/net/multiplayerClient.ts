@@ -61,6 +61,10 @@ export interface MultiplayerClientEvents {
   onWorkGive: (from: string, to: string, health: number) => void;
   /** Storm, duck, dares and moments worth seeing again */
   onFun: (msg: Record<string, unknown>, joined: boolean) => void;
+  /** A mission told over the radio */
+  onQuest: (msg: Record<string, unknown>, joined: boolean) => void;
+  /** Rock, river, ice, somebody lost, and fuel from a friend */
+  onWild: (msg: Record<string, unknown>, joined: boolean) => void;
   /** Emergency call: where it stands, a tree that moves, the end */
   onSos: (msg: Record<string, unknown>, joined: boolean) => void;
   /** The founder has started the room, or a player is ready */
@@ -289,6 +293,8 @@ export class MultiplayerClient {
 
   sendSos(msg: Record<string, unknown>): void { this.sendRaw({ t: 'sos', ...msg }); }
   sendWork(msg: Record<string, unknown>): void { this.sendRaw({ t: 'work', ...msg }); }
+  sendQuest(msg: Record<string, unknown>): void { this.sendRaw({ t: 'quest', ...msg }); }
+  sendWild(msg: Record<string, unknown>): void { this.sendRaw({ t: 'wild', ...msg }); }
   sendFun(msg: Record<string, unknown>): void { this.sendRaw({ t: 'fun', ...msg }); }
 
   sendStats(n: number[]): void { if (this.isConnected()) this.sendRaw({ t: 'stats', n }); }
@@ -532,6 +538,8 @@ export class MultiplayerClient {
         this.events.onStatsJoin(room, Array.isArray(msg.stats) ? (msg.stats as StatRow[]) : [], Number(msg.statId) || 0);
         if (msg.work) this.events.onWork(msg.work as RoomWork, true);
         this.events.onSos({ t: 'sos', s: msg.sos ?? null }, true);
+        this.events.onWild({ t: 'wild', e: msg.wild ?? null }, true);
+        this.events.onQuest({ t: 'quest', q: msg.quest ?? null }, true);
         const fun = (msg.fun ?? {}) as Record<string, unknown>;
         for (const [t, k] of [['storm', 's'], ['duck', 'd'], ['dare', 'd']]) this.events.onFun({ t, [k]: fun[t] ?? null }, true);
         this.sendRaw({ t: 'ping', ct: performance.now() });
@@ -561,6 +569,22 @@ export class MultiplayerClient {
       }
       case 'work_give': {
         this.events.onWorkGive(String(msg.from), String(msg.to), Number(msg.h) || 0.8);
+        break;
+      }
+      case 'quest':
+      case 'quest_v':
+      case 'quest_run':
+      case 'quest_pull':
+      case 'quest_paid': {
+        this.events.onQuest(msg as unknown as Record<string, unknown>, false);
+        break;
+      }
+      case 'wild':
+      case 'wild_rock':
+      case 'wild_paid':
+      case 'wild_fuel':
+      case 'wild_ask': {
+        this.events.onWild(msg as unknown as Record<string, unknown>, false);
         break;
       }
       case 'storm':

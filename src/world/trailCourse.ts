@@ -4,6 +4,7 @@ import { valueNoise, type NearBase } from './nearGround';
 import type { WinchAnchor } from './testBenchTerrain';
 import type { RegionNet } from './regionNet';
 import type { MapId } from './worldTypes';
+import type { StreamFix } from './riverValley';
 import type * as THREE from 'three';
 
 /** What every course laid out in code has in common: the way itself and where on it a point lies. */
@@ -272,6 +273,8 @@ export abstract class TrailCourse<K extends string = string> implements WorldThe
   abstract campGap(x: number, z: number): number;
   abstract decorate(group: THREE.Group, top: (x: number, z: number) => number, water: THREE.Material): { geos: THREE.BufferGeometry[]; mats: THREE.Material[]; textures: THREE.Texture[] };
 
+  /** The river next to this place; the result is reused by the next call */
+  waterAt(x: number, z: number): StreamFix | null { return this.net?.river?.fix(x, z) ?? null; }
   /** Room beside the way for several trucks */
   open(s: number): boolean { return s < 60; }
 

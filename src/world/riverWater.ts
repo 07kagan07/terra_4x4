@@ -13,7 +13,7 @@ float vn(vec2 p) { vec2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f); re
 ${HAZE_GLSL}
 vec3 haze(vec3 c, vec3 p) { return airHaze(c, p - cameraPosition, 0.00022 + uFogA.x, mix(vec3(0.745, 0.815, 0.875) * uLit, uFogC, uFogA.y)); }`;
 
-function waterMaterial(): THREE.ShaderMaterial {
+export function waterMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { ...WATER_LIGHT, ...HAZE, uSunW: ATMO.uSunW, uWx2: ATMO.uWx2 },
     transparent: true, depthWrite: false,
