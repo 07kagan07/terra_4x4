@@ -333,7 +333,7 @@ export function cabin(b: Build, hex: number, snow = false): Build {
 
 /** Dome of triangular panels, 8 m across, with a lobby */
 export function geoDome(b: Build, hex = 0xd9ddda, edge = 0xb8531f, snow = false): Build {
-  const g = new THREE.IcosahedronGeometry(4, 3).toNonIndexed(), p = g.attributes.position, keep: number[] = [];
+  const g = new THREE.IcosahedronGeometry(4, 3), p = g.attributes.position, keep: number[] = [];
   for (let i = 0; i < p.count; i += 3) { const y = [0, 1, 2].map((k) => p.getY(i + k)); if (Math.max(...y) > 0.05) for (let k = 0; k < 3; k++) keep.push(p.getX(i + k), Math.max(-0.3, y[k]), p.getZ(i + k)); }
   const d = new THREE.BufferGeometry(); d.setAttribute('position', new THREE.Float32BufferAttribute(keep, 3)); d.computeVertexNormals(); g.dispose();
   const seen = new Set<string>(), lines: Array<[P3, P3]> = [];
