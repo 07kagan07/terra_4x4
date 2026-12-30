@@ -600,3 +600,33 @@ export function getTruckAtlas(key: VehicleId): TruckAtlas {
   atlases.set(key, a);
   return a;
 }
+
+export interface TrailerMaterials { paint: THREE.MeshPhysicalMaterial; parts: THREE.MeshStandardMaterial; skin: THREE.MeshStandardMaterial; rim: THREE.MeshStandardMaterial; lamp: THREE.MeshStandardMaterial; uniforms: TruckUniforms }
+
+/** The finish of the trucks for a trailer. `skin` is the parts material with a picture on it: deck, plates, stickers. */
+export function createTrailerMaterials(color: number, map: THREE.Texture, normalMap: THREE.Texture, sill: number, zFront: number, zRear: number): TrailerMaterials {
+  const uniforms: TruckUniforms = { uMud: { value: 0 } };
+  const all = { ...uniforms, uSill: { value: sill }, uWheels: { value: new THREE.Vector2(zFront, zRear) }, uNoise: { value: truckNoise() } };
+  const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.12, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.06 });
+  patchMaterial(paint, all, { key: 'paint', paint: true });
+  const plain = { color: 0xffffff, vertexColors: true, roughness: 1, metalness: 1 };
+  const parts = new THREE.MeshStandardMaterial(plain);
+  patchMaterial(parts, all, { key: 'parts', parts: true });
+  const skin = new THREE.MeshStandardMaterial({ ...plain, map, normalMap, alphaTest: 0.5 });
+  patchMaterial(skin, all, { key: 'parts', parts: true });
+  // Wheels turn, so height says nothing there: dirt all over
+  const rim = new THREE.MeshStandardMaterial(plain);
+  patchMaterial(rim, { ...all, uSill: { value: 9 } }, { key: 'parts', parts: true });
+  const lamp = new THREE.MeshStandardMaterial({ color: 0x520204, emissive: 0xff0600, emissiveIntensity: 0.4, roughness: 0.2 });
+  return { paint, parts, skin, rim, lamp, uniforms };
+}
+
+let goods: THREE.MeshStandardMaterial | null = null;
+/** One clean material for everything that is carried: finish in the vertices, like the small parts of the trucks */
+export function goodsMaterial(): THREE.MeshStandardMaterial {
+  if (goods) return goods;
+  goods = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, metalness: 1, side: THREE.DoubleSide });
+  patchMaterial(goods, { uMud: { value: 0 }, uSill: { value: -50 }, uWheels: { value: new THREE.Vector2() }, uNoise: { value: truckNoise() } }, { key: 'parts', parts: true });
+  goods.userData.shared = true;
+  return goods;
+}

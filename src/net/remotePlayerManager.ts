@@ -580,7 +580,7 @@ export class RemotePlayerManager {
     if (entry.trailer && (!t || entry.trailer.look !== RemoteTrailer.look(t))) { entry.trailer.dispose(); entry.trailer = undefined; }
     if (!t) return;
     entry.trailer ??= new RemoteTrailer(this.scene, entry.profile.id, t, this.world);
-    entry.trailer.update(dt, t, entry.rearAnchor.position);
+    entry.trailer.update(dt, t, entry.rearAnchor.position, entry.pose.braking);
     this.colliders.push(entry.trailer.collider);
   }
 

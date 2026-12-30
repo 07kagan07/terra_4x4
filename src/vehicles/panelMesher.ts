@@ -801,6 +801,25 @@ export class Kit {
     }
   }
 
+  /** Rough-hewn block: broken faces, chipped edges */
+  patchStone(w: number, h: number, l: number): void {
+    const H: V3 = [w / 2, h / 2, l / 2], r = 0.035, seed = w * 31 + l * 17;
+    const rough = (x: number, y: number, z: number): number => {
+      const a = Math.sin(x * 9 + y * 14 + seed) * Math.sin(z * 8 - y * 11 + seed * 2), b = Math.sin(x * 23 - z * 19 + y * 27 + seed), c = Math.sin(x * 47 + z * 53) * Math.sin(y * 61 + seed);
+      return a * 0.02 + Math.abs(b) * 0.012 + c * 0.005 - 0.02;
+    };
+    for (let ax = 0; ax < 3; ax++) for (const s of [-1, 1]) {
+      const b = (ax + 1) % 3, d = (ax + 2) % 3, out: V3 = [0, 0, 0];
+      out[ax] = s;
+      this.patch(Math.ceil(H[b] * 22), Math.ceil(H[d] * 22), (u, v, o) => {
+        const p: V3 = [0, 0, 0];
+        p[ax] = s * H[ax]; p[b] = (2 * u - 1) * H[b]; p[d] = (2 * v - 1) * H[d];
+        const q = p.map((e, i) => clamp(e, r - H[i], H[i] - r)), m = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) || 1, t = r + rough(q[0], q[1], q[2]);
+        for (let i = 0; i < 3; i++) o[i] = q[i] + ((p[i] - q[i]) / m) * t;
+      }, out);
+    }
+  }
+
   /** Turned part along +Z: profile points are [radius, z]. Hard edges where a point is repeated. */
   lathe(prof: V2[], seg = 20, a0 = 0, a1 = TAU): void {
     const K = prof.length;

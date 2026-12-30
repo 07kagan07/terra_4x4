@@ -3,7 +3,8 @@ import type { Obstacle } from '../physics/tireContactTypes';
 import type { RemoteVehicleCollider, VehiclePhysics } from '../physics/vehiclePhysics';
 import type { GameWorld } from '../world/worldTypes';
 import type { WinchAnchor } from '../world/testBenchTerrain';
-import { cargoKind, isHeavy, trailerMesh, type CargoId } from './cargo';
+import { TrailerModel } from '../vehicles/trailerModel';
+import { cargoKind, cargoMesh, isHeavy, type CargoId } from './cargo';
 import { trailerKind, TRAILERS, type TrailerKind } from './vans';
 
 /** Position of the ball on the truck [x, y, z], yaw, pitch, roll, goods ('' = empty), kind */
@@ -20,27 +21,58 @@ const K = 260000, C = 21000, MOST = 70000;
 const ROLL: Record<string, number> = { asphalt: 0.014, rock: 0.025, packed_dirt: 0.03, gravel: 0.035, forest_soil: 0.05, grass: 0.05, snow: 0.04, sand: 0.06, mud: 0.055, soupy_bog: 0.08 };
 const Y = new THREE.Vector3(0, 1, 0);
 
-/** Axles close together, drawbar, wheels that turn, goods on the deck. Origin: the ball on the truck. */
+/** How fast the ground makes it dirty per metre, and how dirty at most. Hard ground shakes the mud off again. */
+const DIRT: Record<string, [number, number]> = { mud: [0.05, 1], soupy_bog: [0.09, 1], forest_soil: [0.006, 0.4], grass: [0.004, 0.3], packed_dirt: [0.004, 0.35], gravel: [0.003, 0.25], sand: [0.004, 0.2] };
+
+/** The model with its goods and the mud of the way. Origin: the ball on the truck. */
 export class TrailerVisual {
   readonly root = new THREE.Group();
-  private readonly wheels: THREE.Object3D[] = [];
+  private readonly model: TrailerModel;
   private spin = 0;
-  constructor(private readonly scene: THREE.Scene, private readonly kind: TrailerKind, goods: CargoId | null) {
-    const m = trailerMesh(kind, goods, BALL);
-    this.root.add(m.body);
-    for (const w of m.wheels) { this.root.add(w); this.wheels.push(w); }
+  private way = 0;
+  constructor(private readonly scene: THREE.Scene, private readonly kind: TrailerKind, goods: CargoId | null, private readonly world: GameWorld | null = null, public mud = 0) {
+    this.model = new TrailerModel(kind, BALL);
+    this.root.add(this.model.root);
+    if (goods) { const m = cargoMesh(goods); m.position.set(0, kind.deck - BALL, -kind.long); this.root.add(m); }
     this.root.rotation.order = 'YXZ';
+    if (mud) this.model.mud(mud);
     scene.add(this.root);
   }
   set(x: number, y: number, z: number, yaw: number, pitch: number, roll: number, moved: number): void {
     this.root.position.set(x, y, z);
     this.root.rotation.set(pitch, yaw, roll);
-    this.spin += moved / this.kind.wheel;
-    for (const w of this.wheels) w.rotation.x = this.spin;
+    this.model.lift(pitch < -0.4);
+    if (!moved) return;
+    this.spin = (this.spin + moved / this.kind.wheel) % (Math.PI * 2);
+    this.model.turn(this.spin);
+    if (!this.world || (this.way += Math.abs(moved)) < 0.7) return;
+    const L = this.kind.long, tx = x - Math.sin(yaw) * L, tz = z - Math.cos(yaw) * L, g = this.world.sampleGround(tx, tz), [per, most] = (this.world.mireAt?.(tx, tz) ?? 0) > 0.2 ? DIRT.mud : DIRT[g.surface] ?? [0, 0];
+    this.mud = g.waterDepth > 0.15 ? Math.max(0, this.mud - this.way * 0.08) : this.mud < most ? Math.min(most, this.mud + this.way * per) : this.mud - (this.mud - most) * this.way * 0.0015;
+    this.way = 0;
+    this.model.mud(this.mud);
   }
-  /** On level ground with the middle of its deck here, for the shop */
-  stand(x: number, y: number, z: number, yaw: number): void { const l = this.kind.long; this.set(x + Math.sin(yaw) * l, y + BALL, z + Math.cos(yaw) * l, yaw, 0, 0, 0); }
-  dispose(): void { this.scene.remove(this.root); }
+  soil(v: number): void { this.model.mud((this.mud = v)); }
+  brake(on: boolean): void { this.model.brake(on); }
+  /** On this floor with the middle of its deck here, for the shop */
+  stand(x: number, z: number, yaw: number, floor: (x: number, z: number) => number): void {
+    const s = Math.sin(yaw), c = Math.cos(yaw), L = this.kind.long, H = this.kind.half, f = floor(x + s * 0.8, z + c * 0.8), b = floor(x - s * 0.8, z - c * 0.8), l = floor(x + c * H, z - s * H), r = floor(x - c * H, z + s * H), pitch = -Math.atan2(f - b, 1.6);
+    this.set(x + s * L, (f + b + l + r) / 4 + BALL - Math.sin(pitch) * L, z + c * L, yaw, pitch, Math.atan2(l - r, 2 * H), 0);
+  }
+  dispose(): void { this.scene.remove(this.root); this.model.dispose(); }
+}
+
+let sample: THREE.Object3D | null = null;
+/**
+ * Draws up all trailers behind the loading picture and gives one to be compiled with the map: otherwise the game stood
+ * still for two seconds when the first one came into sight, say behind the truck of a friend.
+ */
+export async function trailerSample(): Promise<THREE.Object3D> {
+  if (sample) return sample;
+  const g = new THREE.Group();
+  for (const k of TRAILERS) { g.add(new TrailerModel(k, BALL).root); await new Promise((r) => setTimeout(r, 0)); }
+  g.add(cargoMesh('tank'));
+  g.visible = false;
+  return (sample = g);
 }
 
 /** The trailer behind the player's truck: a body of its own on wheels, tied to the truck by the ball. */
@@ -77,17 +109,17 @@ export class Trailer {
   constructor(scene: THREE.Scene, private readonly truck: VehiclePhysics, private readonly world: GameWorld, readonly kind: TrailerKind) {
     this.scene = scene;
     this.mass = kind.tare;
-    this.visual = new TrailerVisual(scene, kind, null);
+    this.visual = new TrailerVisual(scene, kind, null, world);
     this.place();
   }
 
   /** Goods go onto the deck, or off it */
   fill(goods: CargoId | null, kg = 0): void {
     if (goods !== this.goods) {
-      const on = this.visual.root.visible;
-      this.visual.dispose();
-      this.visual = new TrailerVisual(this.scene, this.kind, goods);
-      this.visual.root.visible = on;
+      const was = this.visual;
+      this.visual = new TrailerVisual(this.scene, this.kind, goods, this.world, was.mud);
+      this.visual.root.visible = was.root.visible;
+      was.dispose();
     }
     this.goods = goods;
     this.kg = kg;
@@ -227,6 +259,7 @@ export class Trailer {
   draw(pos: THREE.Vector3, quat: THREE.Quaternion, dt: number): void {
     const p = this.truck, b = this.back.copy(p.getRearHookWorldPos(this.back)).sub(p.position).applyQuaternion(this.inv.copy(p.quaternion).invert()).applyQuaternion(quat).add(pos);
     this.visual.set(b.x, b.y, b.z, this.yaw, this.pitch, this.roll, (this.vx * Math.sin(this.yaw) + this.vz * Math.cos(this.yaw)) * dt);
+    this.visual.brake(p.brakeHeatW > 800);
   }
 
   /** For the other players */
@@ -263,12 +296,16 @@ export class RemoteTrailer {
     this.kind = trailerKind(t[7]) ?? TRAILERS[1];
     this.tail = { id: `trail@${id}`, position: new THREE.Vector3(0, -100, 0), kind: 'post' };
     world?.winchAnchors.push(this.tail);
-    this.visual = new TrailerVisual(scene, this.kind, (t[6] || null) as CargoId | null);
+    this.visual = new TrailerVisual(scene, this.kind, (t[6] || null) as CargoId | null, world);
     this.collider = { id: `trailer:${id}`, position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), velocity: new THREE.Vector3(), halfLength: this.kind.length / 2 + 0.25, halfWidth: this.kind.half + 0.08 };
   }
 
+  /** As dirty as this from the start, for the replay */
+  soil(v: number): void { this.visual.soil(v); }
+
   /** `ball`: where the hook of the friend's truck is drawn, so that both stay together */
-  update(dt: number, t: TrailerNetState, ball: THREE.Vector3): void {
+  update(dt: number, t: TrailerNetState, ball: THREE.Vector3, braking = false): void {
+    this.visual.brake(braking);
     const LONG = this.kind.long, TAIL = tailOf(this.kind), a = this.at, c = this.collider;
     if (!a || Math.hypot(ball.x - this.was.x, ball.z - this.was.z) > 6) this.at = [t[3], t[4], t[5]];
     else for (let i = 0; i < 3; i++) { const e = (t[3 + i] as number) - a[i]; a[i] += Math.atan2(Math.sin(e), Math.cos(e)) * (1 - Math.exp(-dt * 10)); }

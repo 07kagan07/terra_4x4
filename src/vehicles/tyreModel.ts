@@ -136,10 +136,10 @@ const skins = new Map<string, TyreSkin>();
 const NAMES: Record<TreadKind, string> = { 0: 'TERRA  H/T', 1: 'TERRA  A/T', 2: 'TERRA  M/T' };
 
 /** Colour, relief and roughness of the whole tyre; u once round, v from the +X bead to the other one */
-export function tyreSkin(kind: TreadKind, R: number, size: string): TyreSkin {
-  const T = TREADS[kind], N = repeatsOf(kind, R), key = `${kind}/${N}/${size}`, hit = skins.get(key);
+export function tyreSkin(kind: TreadKind, R: number, size: string, plain = false): TyreSkin {
+  const T = TREADS[kind], N = repeatsOf(kind, R), key = `${kind}/${N}/${size}/${plain}`, hit = skins.get(key);
   if (hit) return hit;
-  const small = matchMedia('(pointer: coarse)').matches, W = small ? 1024 : 2048, H = small ? 512 : 1024, K = H / 1024;
+  const small = plain || matchMedia('(pointer: coarse)').matches, W = small ? 1024 : 2048, H = small ? 512 : 1024, K = H / 1024;
   const make = (fill: string): CanvasRenderingContext2D => {
     const c = document.createElement('canvas');
     c.width = W; c.height = H;

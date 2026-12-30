@@ -19,6 +19,7 @@ import { Wild } from './game/wild';
 import type { Obstacle } from './physics/tireContactTypes';
 import type { SosState } from '../server/sos.mjs';
 import { bedOf } from './game/cargo';
+import { trailerSample } from './game/trailer';
 import { Quest } from './game/quest';
 import { AMBULANCE_PAINT } from './game/questRopes';
 import type { Loan } from './game/questKeys';
@@ -1354,6 +1355,11 @@ class OffroadProvingGroundApp {
     // Not compileAsync(): it throws inside a timer and never resolves when a material is disposed while compiling
     // (picking another truck during startup), which left the screen black.
     const pending = this.renderer.compile(this.scene, this.camera) as unknown as Set<THREE.Material>;
+    // The trailers get ready while the driving begins. Only who has one on the hook waits for it
+    if (this.jobs?.region) {
+      const van = trailerSample().then((v) => this.renderer.compile(v, this.camera, this.scene) as unknown as Set<THREE.Material>);
+      if (this.jobs.towing) for (const m of await van) pending.add(m);
+    }
     const deadline = performance.now() + 8000;
     while (pending.size > 0 && performance.now() < deadline) {
       for (const m of pending) {

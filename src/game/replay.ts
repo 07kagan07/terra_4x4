@@ -246,9 +246,9 @@ export class Replay {
       const t = RemoteTrailer.valid(a.trailer);
       if (!t || (P.trailer && P.trailer.look !== RemoteTrailer.look(t))) { P.trailer?.dispose(); P.trailer = null; }
       if (t) {
-        P.trailer ??= new RemoteTrailer(this.d.scene, `replay-${a.id}`, t);
+        if (!P.trailer) { P.trailer = new RemoteTrailer(this.d.scene, `replay-${a.id}`, t); P.trailer.soil((a.mc[2] + a.mc[3]) / 2); }
         const rear = -spec.wheelbase * spec.frontWeightBias - spec.rearOverhang;
-        P.trailer.update(dt, t, new THREE.Vector3(0, -spec.cgHeight + spec.groundClearance + 0.25, rear).applyQuaternion(s.quaternion).add(s.position));
+        P.trailer.update(dt, t, new THREE.Vector3(0, -spec.cgHeight + spec.groundClearance + 0.25, rear).applyQuaternion(s.quaternion).add(s.position), s.braking);
       }
     }
     for (const [id, P] of this.cast) { P.rig.root.visible = seen.has(id); }
