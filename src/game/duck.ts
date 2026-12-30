@@ -39,6 +39,7 @@ export class Duck {
   readonly mesh: THREE.Mesh;
   private sway = 0;
   private speed = 0;
+  private readonly floor: number;
   constructor(body: THREE.Group, vehicle: VehicleId) {
     shape ??= build();
     shape.userData.shared = true;
@@ -48,11 +49,14 @@ export class Duck {
     this.mesh.castShadow = true;
     const s = VEHICLE_SPECS[vehicle], T = truckShape(s), at = new Float64Array(3) as unknown as Parameters<typeof T.roof>[2], z = (T.zA(T.roofH) + T.zC(T.roofH)) / 2 + 0.25;
     T.roof(0, z, at);
-    this.mesh.position.set(0, (at as unknown as number[])[1] - s.cgHeight - 0.004, z);
+    this.floor = (at as unknown as number[])[1] - s.cgHeight - 0.004;
+    this.mesh.position.set(0, this.floor, z);
     body.add(this.mesh);
   }
   /** Wobbles after a knock */
   update(dt: number, knock: number): void {
+    // A basket or a tent on the roof lifts it, see truckDress
+    this.mesh.position.y = this.floor + ((this.mesh.parent?.userData.roofTop as number | undefined) ?? 0);
     this.speed += knock * 0.5 - (this.sway * 160 + this.speed * 5) * dt;
     this.speed = Math.max(-6, Math.min(6, this.speed));
     this.sway = Math.max(-0.35, Math.min(0.35, this.sway + this.speed * dt));

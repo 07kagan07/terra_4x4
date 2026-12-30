@@ -3,6 +3,9 @@ import { VehicleSpec } from './specs';
 import { ROAD, type TreadKind } from './treads';
 import { tyreGeometry, tyreSkin, type TyreSkin } from './tyreModel';
 import { mergeStaticChildrenByMaterial } from './meshBatcher';
+import { rimGeometry } from './rims';
+import { goodsMaterial } from './truckMaterials';
+import { RIM_COLORS, TYRE_GROWTH, type TyreSize } from '../game/style';
 import {
   TIRE_ARC_MAX_RAD,
   TIRE_ARC_SAMPLES,
@@ -448,9 +451,15 @@ export function createDeformableTireMesh(
 
   const tireMat = createDeformableTireMaterial(tyreSkin(ROAD, r, sizeLabel), uniforms);
   const tireMesh = new THREE.Mesh(tyreGeometry(ROAD, r, w, rimR, !isRemote), tireMat);
-  tireMesh.userData.setTread = (kind: TreadKind): void => {
-    tireMesh.geometry = tyreGeometry(kind, r, w, rimR, !isRemote);
-    Object.assign(tireMat, tyreSkin(kind, r, sizeLabel));
+  tireMesh.userData.setTread = (kind: TreadKind, size: TyreSize): void => {
+    const g = TYRE_GROWTH[size], R = r * (1 + g.r), W = w * (1 + g.w);
+    tireMesh.geometry = tyreGeometry(kind, R, W, rimR, !isRemote);
+    // Big tyres carry their size in inches
+    Object.assign(tireMat, tyreSkin(kind, R, size ? `${Math.round((R * 2) / 0.0254)}x${(W / 0.0254).toFixed(1)}${sizeLabel.slice(sizeLabel.indexOf('R'))}` : sizeLabel));
+    uniforms.uTireRadius.value = R;
+    uniforms.uHalfWidth.value = W * 0.5;
+    // The rim fills the wider tyre
+    for (const o of spinGroup.children) if (o !== tireMesh && !isRotor(o)) o.scale.x = 1 + g.w;
   };
   tireMesh.customDepthMaterial = createDeformableTireDepthMaterial(uniforms);
   tireMesh.castShadow = true;
@@ -642,6 +651,32 @@ export function createDeformableTireMesh(
     defaultCastShadow: false,
     defaultReceiveShadow: false
   });
+
+  // Another rim takes the place of all of this but the brake disc
+  const isRotor = (o: THREE.Object3D): boolean => (o as THREE.Mesh).material === rotorFaceMat;
+  const stock = spinGroup.children.filter((o) => o !== tireMesh && !isRotor(o)), painted = [rimFaceMat, rimAccentMat].map((m) => ({ m, color: m.color.getHex(), rough: m.roughness, metal: m.metalness }));
+  let rim: THREE.Mesh | null = null;
+  tireMesh.userData.setRim = (kind: number, color: number): void => {
+    for (const o of stock) o.visible = !kind;
+    if (rim) rim.visible = kind > 0;
+    for (const [i, p] of painted.entries()) {
+      const c = color ? RIM_COLORS[color] : p;
+      p.m.color.setHex(c.color);
+      if (color && i && p.color !== painted[0].color) p.m.color.multiplyScalar(0.45); // the flanks of machined spokes stay darker
+      p.m.roughness = c.rough;
+      p.m.metalness = c.metal;
+    }
+    if (!kind) return;
+    if (!rim) {
+      rim = new THREE.Mesh(undefined, goodsMaterial());
+      rim.rotation.y = isLeft ? 0 : Math.PI;
+      rim.scale.x = stock[0]?.scale.x ?? 1;
+      rim.receiveShadow = true;
+      rim.renderOrder = -8;
+      spinGroup.add(rim);
+    }
+    rim.geometry = rimGeometry(kind, color, rimR, halfW);
+  };
 
   return {
     spinGroup,

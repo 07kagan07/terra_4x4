@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 import { truckShape } from '../vehicles/truckShape';
 import { TruckParts } from '../vehicles/truckParts';
+import { TruckDress } from '../vehicles/truckDress';
+import type { VehicleVisualRig } from '../vehicles/vehicleModels';
 import { Kit, smooth, Sink, type Look, type V3 } from '../vehicles/panelMesher';
 import { goodsMaterial } from '../vehicles/truckMaterials';
 import { hasBit, packUpgrades, UPGRADES, type UpgradeId } from './upgrades';
@@ -276,11 +278,16 @@ export class TruckExtras {
   private cargoId: string | null = null;
   private mask = 0;
   private readonly parts: TruckParts;
-  constructor(private readonly body: THREE.Group, private readonly vehicle: VehicleId, wheels?: { wheelSpins: THREE.Object3D[] }) {
-    this.parts = new TruckParts(body, vehicle, wheels?.wheelSpins);
+  private readonly dress: TruckDress;
+  private look = '';
+  constructor(private readonly body: THREE.Group, private readonly vehicle: VehicleId, rig?: Pick<VehicleVisualRig, 'wheelSpins' | 'setPaint' | 'setFilm'>) {
+    this.parts = new TruckParts(body, vehicle, rig?.wheelSpins);
+    this.dress = new TruckDress(body, vehicle, rig, this.parts.tyres);
   }
 
-  set(cargo: CargoId | null, parts: ReadonlySet<UpgradeId>): void {
+  set(cargo: CargoId | null, parts: ReadonlySet<UpgradeId>, style = ''): void {
+    const look = style && cargo && onRoof(this.vehicle) ? `${style}+` : style;
+    if (look !== this.look) { this.look = look; this.dress.set(style, look !== style); }
     if (cargo !== this.cargoId) {
       if (this.cargo) this.body.remove(this.cargo);
       this.cargo = null;

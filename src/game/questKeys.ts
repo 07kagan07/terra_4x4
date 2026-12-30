@@ -5,7 +5,7 @@ import { far, Mission, places, r2, type Host, type Say, type Spot } from './ques
 import type { Plan } from './questRopes';
 import type { UpgradeId } from './upgrades';
 
-export interface Loan { vehicle: VehicleId; color: string; own: ReadonlySet<UpgradeId>; at?: { x: number; z: number; h: number } }
+export interface Loan { vehicle: VehicleId; color: string; own: ReadonlySet<UpgradeId>; look?: string; at?: { x: number; z: number; h: number } }
 
 /** Every truck has a whim that only its owner knows: what makes it run again */
 export const WHIMS = ['kornaya üç kez bas', 'farları iki kez yakıp söndür', 'dur, biraz geri git', 'el frenini iki kez çek'];

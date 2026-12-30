@@ -3,6 +3,7 @@ import type { UpgradeId } from '../game/upgrades';
 import { Kit, lerp, Look, Sink, smooth, V2, V3 } from './panelMesher';
 import { VEHICLE_SPECS, type VehicleId } from './specs';
 import { treadOf, type TreadKind } from './treads';
+import { sizeOf, type TyreSize } from '../game/style';
 import { truckShape } from './truckShape';
 import { BEAM } from './truckChassis';
 
@@ -12,7 +13,7 @@ import { BEAM } from './truckChassis';
  * mesh for what moves with the suspension. They borrow the materials of the truck, so mud and X-ray work on them as well.
  */
 
-const BLACK: Look = { color: 0x15171a, rough: 0.5, metal: 0.35, dirt: 0.5 };
+export const BLACK: Look = { color: 0x15171a, rough: 0.5, metal: 0.35, dirt: 0.5 };
 const RUBBER: Look = { color: 0x0e0f11, rough: 0.85, metal: 0, dirt: 0.6 };
 const ALLOY: Look = { color: 0xb9bfc5, rough: 0.34, metal: 0.9, dirt: 0.5 };
 const STEEL: Look = { color: 0x8a9198, rough: 0.36, metal: 0.9, dirt: 0.5 };
@@ -32,9 +33,9 @@ type Range = [number, number];
 interface PartSet { solid: THREE.BufferGeometry; moving: THREE.BufferGeometry; lens: THREE.BufferGeometry; at: Map<UpgradeId, [Range, Range, Range]> }
 
 /** Outermost point of the body along an axis: `side` +1 / -1, (u, v) = the two other coordinates in the order x, y, z. */
-type Feel = (axis: 0 | 1 | 2, side: 1 | -1, u: number, v: number, none: number) => number;
+export type Feel = (axis: 0 | 1 | 2, side: 1 | -1, u: number, v: number, none: number) => number;
 
-function feeler(meshes: THREE.Mesh[]): Feel {
+export function feeler(meshes: THREE.Mesh[]): Feel {
   const soup = meshes.map((m) => ({ p: m.geometry.attributes.position.array as Float32Array, i: m.geometry.index!.array }));
   // Triangles sorted into 5 cm slices across, one set of slices per direction, made when first asked for
   const slices: Array<Map<number, number[]> | undefined> = [];
@@ -378,18 +379,18 @@ function cut(id: VehicleId, which: 0 | 1 | 2, own: ReadonlySet<UpgradeId>): THRE
 /** Parts that are meshes on the body; the tyres are another matter. */
 export class TruckParts {
   private readonly meshes: Array<THREE.Mesh | null> = [null, null, null];
-  private readonly tyres: THREE.Mesh[] = [];
+  readonly tyres: THREE.Mesh[] = [];
   constructor(private readonly body: THREE.Group, private readonly id: VehicleId, wheels: readonly THREE.Object3D[] = []) {
     // The rubber is the mesh with a shadow of its own, see deformableTire
     for (const w of wheels) { const mesh = w.children.find((o) => (o as THREE.Mesh).customDepthMaterial) as THREE.Mesh | undefined; if (mesh) this.tyres.push(mesh); }
   }
 
   set(own: ReadonlySet<UpgradeId>): void {
-    for (const t of this.tyres) (t.userData.setTread as (k: TreadKind) => void)(treadOf(own));
+    for (const t of this.tyres) (t.userData.setTread as (k: TreadKind, s: TyreSize) => void)(treadOf(own), sizeOf(own));
     const kids = this.body.children as THREE.Mesh[], mech = kids.find((m) => (m as THREE.SkinnedMesh).isSkinnedMesh) as THREE.SkinnedMesh | undefined;
     if (!mech) return;
     if (!sets.has(this.id)) {
-      if (![...own].some((u) => u !== 'mudTires' && u !== 'atTires')) return;
+      if (![...own].some((u) => !/^(mudTires|atTires|big2?)$/.test(u))) return;
       sets.set(this.id, build(this.id, feeler(kids.filter((m) => m.isMesh && (m.renderOrder === -10 || m.renderOrder === -9)))));
     }
     for (const i of [0, 1, 2] as const) {

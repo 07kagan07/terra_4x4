@@ -50,6 +50,8 @@ export interface VehicleNetState {
   ax?: number;
   /** Fitted parts, bit by bit (see game/upgrades.ts), and goods in the bed */
   up?: number;
+  /** How the truck looks, one letter per place (see game/style.ts) */
+  lk?: string;
   cg?: string;
   /** The stranded truck of a rescue job */
   wr?: WreckNetState;

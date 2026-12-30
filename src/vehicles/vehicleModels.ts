@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PAINTS } from '../game/style';
 import { VEHICLE_SPECS, VehicleSpec } from './specs';
 import { VehiclePhysics } from '../physics/vehiclePhysics';
 import { TireDeformationTelemetry } from '../physics/tireContactTypes';
@@ -68,6 +69,9 @@ export interface VehicleVisualRig {
   /** Swaps the interior seen through the glass for the detailed one around the driver. */
   setCockpitView: (on: boolean) => void;
   setColor: (hex: string) => void;
+  /** A paint of the shop over the chosen colour, 0 = none; and a film on the windows */
+  setPaint: (n: number) => void;
+  setFilm: (n: number) => void;
   setLights: (on: boolean) => void;
   setXRay: (enabled: boolean) => void;
   dispose: () => void;
@@ -280,6 +284,16 @@ export function createVehicleVisual(
     { mat: mats.decal, transparent: true, depthWrite: true, opacity: 1, xray: 0.25 },
     { mat: mats.glass, transparent: true, depthWrite: false, opacity: 1, xray: 0.25 }
   ];
+  const baseColor = paintMaterial.color.clone();
+  let coatNow = 0;
+  const coat = (n: number): void => {
+    const p = PAINTS[n] ?? PAINTS[0];
+    coatNow = n;
+    if (n) paintMaterial.color.setHex(p.color); else paintMaterial.color.copy(baseColor);
+    paintMaterial.metalness = p.metal;
+    paintMaterial.roughness = p.rough;
+    paintMaterial.clearcoat = p.coat;
+  };
   let xrayActive = false;
   let lightsOn = false;
   const applyLights = (on: boolean): void => {
@@ -537,8 +551,11 @@ export function createVehicleVisual(
       glassMesh.visible = !on;
     },
     setColor(hex: string) {
-      paintMaterial.color.set(hex);
+      baseColor.set(hex);
+      coat(coatNow);
     },
+    setPaint: coat,
+    setFilm(n: number) { mats.film.value = [0, 0.62, 0.93][n] ?? 0; },
     setLights(on: boolean) {
       applyLights(on);
       for (const s of spotLights) s.intensity = on ? 170 : 0;

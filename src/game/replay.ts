@@ -13,7 +13,7 @@ export interface Actor {
   id: string; name: string; v: VehicleId; color: string;
   p: number[]; q: number[]; h: number[]; sp: number[]; mc: number[];
   st: number; psi: number; brake: boolean; rev: boolean; lights: boolean; axles: number;
-  cargo: string | null; parts: number; trailer: unknown;
+  cargo: string | null; parts: number; look?: string; trailer: unknown;
 }
 interface Frame { t: number; a: Actor[]; ropes: number[] }
 export interface Moment { n: number; id: string; name: string; k: string; v: number; who?: string }
@@ -303,7 +303,7 @@ export class Replay {
       s.tirePsi = a.psi; s.braking = a.brake; s.inReverse = a.rev; s.lightsOn = a.lights; s.brokenAxles = a.axles;
       s.groundY = w.sampleGround(s.position.x, s.position.z).height;
       s.driveshaftAngle = 0.5 * (s.spinAngle[2] + s.spinAngle[3]) * spec.finalDriveRatio;
-      P.extras.set(cargoKind(a.cargo)?.id ?? null, partSet(a.parts));
+      P.extras.set(cargoKind(a.cargo)?.id ?? null, partSet(a.parts), a.look);
       P.rig.syncFromRemotePose(s);
       const t = RemoteTrailer.valid(a.trailer);
       if (!t || (P.trailer && P.trailer.look !== RemoteTrailer.look(t))) { P.trailer?.dispose(); P.trailer = null; }

@@ -1,5 +1,6 @@
 import type { VehicleId } from '../vehicles/specs';
-import { inSlot, SELL_BACK, SLOTS, swapCost, UPGRADES, withPart, type Slot, type UpgradeId } from './upgrades';
+import { cleanStyle, STYLES, styleSlot, withStyle } from './style';
+import { blocked, inSlot, SELL_BACK, SLOTS, swapCost, UPGRADES, withPart, type Slot, type UpgradeId } from './upgrades';
 
 import { trailerKind, TRAILERS, type TrailerId } from './vans';
 
@@ -14,6 +15,9 @@ export class Career {
   readonly vans = new Set<TrailerId>();
   hitched: TrailerId | null = null;
   private parts: Partial<Record<VehicleId, UpgradeId[]>> = {};
+  /** How each truck looks, and everything of that kind that was ever bought: it fits all trucks and can be changed at will */
+  private looks: Partial<Record<VehicleId, string>> = {};
+  readonly wardrobe = new Set<string>();
   onChange: (() => void) | null = null;
 
   constructor() {
@@ -32,10 +36,24 @@ export class Career {
         const own = new Set(UPGRADES.map((u) => u.id).filter((id) => l.includes(id)));
         this.parts[v as VehicleId] = [...SLOTS.reduce<ReadonlySet<UpgradeId>>((s, q) => withPart(s, q, inSlot(s, q)), own)];
       }
+      if (Array.isArray(r.wardrobe)) for (const q of STYLES) q.list.forEach((_, i) => { if ((r.wardrobe as unknown[]).includes(`${q.id}${i + 1}`)) this.wardrobe.add(`${q.id}${i + 1}`); });
+      if (r.looks && typeof r.looks === 'object') for (const [v, s] of Object.entries(r.looks as object)) this.looks[v as VehicleId] = cleanStyle(s);
     } catch { /* damaged or no storage: a fresh start */ }
   }
 
   has(v: VehicleId): ReadonlySet<UpgradeId> { return new Set(this.parts[v] ?? []); }
+
+  look(v: VehicleId): string { return this.looks[v] ?? ''; }
+
+  /** Puts a choice on; the first time it is paid. 0 = as from the factory, always free */
+  dress(v: VehicleId, id: string, n: number): boolean {
+    const c = styleSlot(id)?.list[n - 1], key = `${id}${n}`;
+    if (n && (!c || (!this.wardrobe.has(key) && c.price > this.money))) return false;
+    if (c && !this.wardrobe.has(key)) { this.money -= c.price; this.wardrobe.add(key); }
+    this.looks[v] = withStyle(this.look(v), id, n);
+    this.save();
+    return true;
+  }
 
   earn(sum: number, job = false): void {
     this.money += Math.round(sum);
@@ -55,7 +73,7 @@ export class Career {
   /** Another part, or the one from the factory (null), in one place; the old part is taken in exchange */
   fit(v: VehicleId, slot: Slot, id: UpgradeId | null): boolean {
     const own = this.has(v), was = inSlot(own, slot), cost = swapCost(was, id);
-    if (was === id || cost > this.money) return false;
+    if (was === id || cost > this.money || blocked(own, slot, id)) return false;
     this.money -= cost;
     this.parts[v] = [...withPart(own, slot, id)];
     this.save();
@@ -93,7 +111,7 @@ export class Career {
   }
 
   private save(): void {
-    try { localStorage.setItem(KEY, JSON.stringify({ money: this.money, jobs: this.jobs, earned: this.earned, vans: [...this.vans], hitched: this.hitched, parts: this.parts })); } catch { /* private window */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ money: this.money, jobs: this.jobs, earned: this.earned, vans: [...this.vans], hitched: this.hitched, parts: this.parts, looks: this.looks, wardrobe: [...this.wardrobe] })); } catch { /* private window */ }
     this.onChange?.();
   }
 }

@@ -264,11 +264,13 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, u: TruckUniforms & Recor
         .replace(
           '#include <opaque_fragment>',
           `float rim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 4.0);
+           // Windows are nearly black, the glass of the lamps is not: only they get the film
+           diffuseColor.a = max(diffuseColor.a, uFilm * opacity * step(vColor.b, 0.35));
            diffuseColor.a = mix(diffuseColor.a, 1.0, rim * 0.6);
            gl_FragColor = vec4(totalDiffuse * diffuseColor.a + totalSpecular * uGloss, diffuseColor.a);`
         )
         .replace('#include <premultiplied_alpha_fragment>', '')
-        .replace('float gDirt', 'uniform float uGloss; float gDirt');
+        .replace('float gDirt', 'uniform float uGloss, uFilm; float gDirt');
     }
     sh.fragmentShader = f;
   };
@@ -295,12 +297,14 @@ export interface TruckMaterials {
   reverse: THREE.MeshStandardMaterial;
   uniforms: TruckUniforms;
   gloss: { value: number };
+  /** how dark the film on the windows is */
+  film: { value: number };
 }
 
 export function createTruckMaterials(color: THREE.ColorRepresentation, atlas: THREE.Texture, sill: number, zFront: number, zRear: number): TruckMaterials {
   const uniforms: TruckUniforms = { uMud: { value: 0 } };
-  const gloss = { value: 1 };
-  const all = { ...uniforms, uSill: { value: sill }, uWheels: { value: new THREE.Vector2(zFront, zRear) }, uGloss: gloss, uNoise: { value: truckNoise() } };
+  const gloss = { value: 1 }, film = { value: 0 };
+  const all = { ...uniforms, uSill: { value: sill }, uWheels: { value: new THREE.Vector2(zFront, zRear) }, uGloss: gloss, uFilm: film, uNoise: { value: truckNoise() } };
 
   const paint = new THREE.MeshPhysicalMaterial({
     color,
@@ -359,7 +363,8 @@ export function createTruckMaterials(color: THREE.ColorRepresentation, atlas: TH
     brake: lamp(0x520204, 0xff0600, 0.4),
     reverse: lamp(0x8b9096, 0xffffff, 0.05),
     uniforms,
-    gloss
+    gloss,
+    film
   };
 }
 

@@ -20,6 +20,7 @@ import { RemoteTrailer } from '../game/trailer';
 import { rideOf, seatOn, type RideNetState } from '../game/carry';
 import { trailerKind } from '../game/vans';
 import { Duck } from '../game/duck';
+import { cleanStyle, sizeBits, TYRE_GROWTH } from '../game/style';
 import type { Actor } from '../game/replay';
 import type { GameWorld } from '../world/worldTypes';
 import { RemoteWreck, type WreckNetState } from './remoteWreck';
@@ -534,7 +535,7 @@ export class RemotePlayerManager {
     for (const { profile: o, pose: p, hasPose, snapshots, wreck } of this.peers.values()) {
       if (!hasPose) continue;
       const s = snapshots[snapshots.length - 1].state;
-      out.push({ id: o.id, name: o.name, v: o.vehicleId, color: o.color, p: three(p.position), q: p.quaternion.toArray(), h: [...p.hubLocalY], sp: [...p.spinAngle], mc: [...p.mudCoat], st: p.steerAngle, psi: p.tirePsi, brake: p.braking, rev: p.inReverse, lights: p.lightsOn, axles: p.brokenAxles ?? 0, cargo: s.cg ?? null, parts: Number(s.up) || 0, trailer: s.tl ? [...s.tl] : null });
+      out.push({ id: o.id, name: o.name, v: o.vehicleId, color: o.color, p: three(p.position), q: p.quaternion.toArray(), h: [...p.hubLocalY], sp: [...p.spinAngle], mc: [...p.mudCoat], st: p.steerAngle, psi: p.tirePsi, brake: p.braking, rev: p.inReverse, lights: p.lightsOn, axles: p.brokenAxles ?? 0, cargo: s.cg ?? null, parts: Number(s.up) || 0, look: this.lookOf(o.id, s.lk), trailer: s.tl ? [...s.tl] : null });
       if (wreck) out.push(wreck.actor(o.id));
     }
     return out;
@@ -595,9 +596,16 @@ export class RemotePlayerManager {
   wreckPaint = '#b9a13a';
   /** Where a truck is drawn; the objects are the live ones */
   getPose(id: string): { position: THREE.Vector3; quaternion: THREE.Quaternion } | null { const e = this.peers.get(id); return e?.hasPose ? e.pose : null; }
-  truckOf(id: string): { vehicle: VehicleId; color: string; own: ReturnType<typeof partSet> } | null {
+  truckOf(id: string): { vehicle: VehicleId; color: string; own: ReturnType<typeof partSet>; look: string } | null {
     const e = this.peers.get(id);
-    return e ? { vehicle: e.profile.vehicleId, color: e.profile.color, own: partSet(Number(e.snapshots[e.snapshots.length - 1]?.state.up) || 0) } : null;
+    return e ? { vehicle: e.profile.vehicleId, color: e.profile.color, own: partSet(Number(e.snapshots[e.snapshots.length - 1]?.state.up) || 0), look: this.lookOf(id, e.snapshots[e.snapshots.length - 1]?.state.lk) } : null;
+  }
+  /** Checked once, when it changes */
+  private readonly looks = new Map<string, { raw: unknown; clean: string }>();
+  private lookOf(id: string, raw: unknown): string {
+    let l = this.looks.get(id);
+    if (!l || l.raw !== raw) this.looks.set(id, (l = { raw, clean: cleanStyle(raw) }));
+    return l.clean;
   }
   /** The broken-down truck that a friend's game moves, as it is drawn here */
   wreckSeen(id: string): { root: THREE.Object3D; x: number; z: number; heading: number; v: number } | null {
@@ -777,7 +785,7 @@ export class RemotePlayerManager {
           entry.nameplateTex.needsUpdate = true;
         }
       }
-      entry.extras.set(cargoKind(b.cg)?.id ?? null, partSet(Number(b.up) || 0));
+      entry.extras.set(cargoKind(b.cg)?.id ?? null, partSet(Number(b.up) || 0), this.lookOf(entry.profile.id, b.lk));
       if (this.duckOn === entry.profile.id) (entry.duck ??= new Duck(entry.visual.bodyGroup, entry.profile.vehicleId)).update(dt, 0);
       else if (entry.duck) { entry.duck.dispose(); entry.duck = undefined; }
       const axles = Number.isInteger(b.ax) ? b.ax! & 15 : 0;
@@ -834,15 +842,15 @@ export class RemotePlayerManager {
         const fZ = this._fwd.z / fwdLen;
         const speedMs = Math.hypot(entry.velocity.x, entry.velocity.z);
 
-        const tread = treadOf(partSet(Number(b.up) || 0)), repeats = repeatsOf(tread, spec.tireRadius);
+        const tread = treadOf(partSet(Number(b.up) || 0)), grow = TYRE_GROWTH[sizeBits(Number(b.up) || 0)], radius = spec.tireRadius * (1 + grow.r), tyreW = spec.tireWidth * (1 + grow.w), repeats = repeatsOf(tread, radius);
         this._stamp.tread = tread;
-        this._stamp.repeatM = (Math.PI * 2 * spec.tireRadius) / repeats;
+        this._stamp.repeatM = (Math.PI * 2 * radius) / repeats;
         for (let w = 0; w < 4; w++) {
           const isFront = w < 2;
           const sideX = w % 2 === 0 ? 1 : -1;
           this._wheelLocal.set(
             sideX * (isFront ? halfTrackF : halfTrackR),
-            pose.hubLocalY[w] - spec.tireRadius,
+            pose.hubLocalY[w] - radius,
             isFront ? zFront : zRear
           );
           this._wheelWorld.copy(this._wheelLocal).applyQuaternion(pose.quaternion).add(pose.position);
@@ -861,7 +869,7 @@ export class RemotePlayerManager {
           if (holds && Number.isFinite(da) && Number.isFinite(db)) {
             const from = entry.hasWheelStamp[w];
             const depth = da! < 0 || db! < 0 ? -1 : Math.min(0.6, da! + (db! - da!) * alpha);
-            this.history.wheel(`${entry.profile.id}/${w}`, wx, wz, fX, fZ, depth, spec.tireWidth, mudCoat, tread);
+            this.history.wheel(`${entry.profile.id}/${w}`, wx, wz, fX, fZ, depth, tyreW, mudCoat, tread);
             if (depth < 0) { entry.hasWheelStamp[w] = false; continue; }
             const near = holds(wx, wz), moved = from ? Math.hypot(wx - entry.prevWheelX[w], wz - entry.prevWheelZ[w]) : 1;
             // Standing still counts too while the hole gets deeper
@@ -870,7 +878,7 @@ export class RemotePlayerManager {
             st.x = wx; st.z = wz;
             st.prevX = on ? entry.prevWheelX[w] : wx; st.prevZ = on ? entry.prevWheelZ[w] : wz;
             st.fwdX = fX; st.fwdZ = fZ;
-            st.tireWidthM = spec.tireWidth;
+            st.tireWidthM = tyreW;
             st.sinkageM = depth;
             st.mudCoat = mudCoat;
             entry.prevWheelX[w] = wx; entry.prevWheelZ[w] = wz; entry.prevDepth[w] = depth;
@@ -902,7 +910,7 @@ export class RemotePlayerManager {
           st.prevZ = entry.hasWheelStamp[w] ? entry.prevWheelZ[w] : wz;
           st.fwdX = fX;
           st.fwdZ = fZ;
-          st.tireWidthM = spec.tireWidth;
+          st.tireWidthM = tyreW;
           st.normalLoadN = spec.massKg * 9.81 * 0.25;
           st.sinkageM =
             sample.surface === 'soupy_bog'

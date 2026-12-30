@@ -30,6 +30,7 @@ import { Fun } from './game/fun';
 import { Replay, titleOf, type Actor, type Clip } from './game/replay';
 import { Righting } from './game/flip';
 import { Duck } from './game/duck';
+import { styleAt } from './game/style';
 import { Career } from './game/career';
 import { CareWatch } from './game/care';
 import { TruckExtras } from './game/cargo';
@@ -614,7 +615,7 @@ class OffroadProvingGroundApp {
       pose: (id) => (this.isMe(id) ? { position: this.interpPos, quaternion: this.interpQuat } : this.remotePlayers.getPose(id)),
       bed: (id) => bedOf(this.isMe(id) ? this.activeVehicleId : this.remotePlayers.truckOf(id)?.vehicle ?? 'ranger'),
       wreckOf: (id) => this.remotePlayers.wreckSeen(id),
-      truckOf: (id) => (this.isMe(id) ? { vehicle: this.activeVehicleId, color: this.activeColorHex, own: this.worn(this.activeVehicleId) } : this.remotePlayers.truckOf(id)),
+      truckOf: (id) => (this.isMe(id) ? { vehicle: this.activeVehicleId, color: this.activeColorHex, own: this.worn(this.activeVehicleId), look: this.wornLook(this.activeVehicleId) } : this.remotePlayers.truckOf(id)),
       lend: (l) => this.lend(l),
       hand: () => this.handHeld,
       say: (who, text, voice, cab) => this.story.say(who, text, voice, cab),
@@ -1322,6 +1323,7 @@ class OffroadProvingGroundApp {
 
   /** The parts on the truck: its owner's, or those tried on in the workshop */
   private worn(vid: VehicleId): ReadonlySet<UpgradeId> { return this.shop?.trying ?? this.loan?.own ?? this.career.has(vid); }
+  private wornLook(vid: VehicleId): string { return this.shop?.tryingLook ?? (this.loan ? this.loan.look ?? '' : this.career.look(vid)); }
   private isMe(id: string): boolean { return id === 'ben' || id === this.mp.localId; }
 
   /** Changes into the truck of a friend, or back into the own one. Parts and money of the garage stay as they are. */
@@ -1390,7 +1392,7 @@ class OffroadProvingGroundApp {
   private syncExtras(): void {
     if (!this.extras || !this.physics) return;
     const own = this.worn(this.activeVehicleId);
-    this.extras.set(this.jobs.cargoOnBoard?.id ?? null, own);
+    this.extras.set(this.jobs.cargoOnBoard?.id ?? null, own, this.wornLook(this.activeVehicleId));
     this.physics.tyreGrip = own.has('atTires') || own.has('mudTires') ? (s) => tyreGrip(own, s) : null;
     this.physics.claws = own.has('mudTires');
     this.physics.tread = treadOf(own);
@@ -1727,7 +1729,7 @@ class OffroadProvingGroundApp {
     const me: Actor = {
       id: this.mp.localId ?? 'ben', name: this.hud.getLocalPlayerName(), v: this.activeVehicleId, color: this.activeColorHex, p: three(this.interpPos), q: this.interpQuat.toArray(),
       h: this.interpHubPos.map((h) => this._netLocalHub.copy(h).sub(this.interpPos).applyQuaternion(inv).y), sp: [...this.interpSpin], mc: p.wheels.map((w) => w.mudCoat), st: 0.5 * (this.interpSteer[0] + this.interpSteer[1]), psi: p.tirePsi,
-      brake: Boolean((p as ExtendedVehiclePhysics).isBraking), rev: p.gear === -1, lights: this.lightsOn, axles: p.axles.broken, cargo: j.cargoOnBoard?.id ?? null, parts: packUpgrades(this.career.has(this.activeVehicleId)), trailer: j.trailer?.report() ?? null
+      brake: Boolean((p as ExtendedVehiclePhysics).isBraking), rev: p.gear === -1, lights: this.lightsOn, axles: p.axles.broken, cargo: j.cargoOnBoard?.id ?? null, parts: packUpgrades(this.loan?.own ?? this.career.has(this.activeVehicleId)), look: this.loan ? this.loan.look : this.career.look(this.activeVehicleId), trailer: j.trailer?.report() ?? null
     }, out = [me, ...this.remotePlayers.actors()], w = j.wreck?.physics;
     if (w) { const at = inv.copy(w.quaternion).invert(); out.push({ id: 'wreck', name: '', v: w.spec.id as VehicleId, color: '#b9a13a', p: three(w.position), q: w.quaternion.toArray(), h: w.wheels.map((o) => this._netLocalHub.copy(o.worldHubPos).sub(w.position).applyQuaternion(at).y), sp: w.wheels.map((o) => o.spinAngle), mc: [0.4, 0.4, 0.4, 0.4], st: 0, psi: 12, brake: false, rev: false, lights: true, axles: 3, cargo: null, parts: 0, trailer: null }); }
     return out;
@@ -2216,6 +2218,8 @@ class OffroadProvingGroundApp {
     if (this.loan) this.lend(null);
     const spec = VEHICLE_SPECS[vid];
     const currentPsi = this.physics.tirePsi;
+    // Whoever picks another colour wants to see it, not the paint from the shop over it
+    if (this.activeVehicleId === vid && this.activeColorHex !== colorHex && styleAt(this.career.look(vid), 'paint')) { this.career.dress(vid, 'paint', 0); this.syncExtras(); }
     this.activeColorHex = colorHex;
     if (this.activeVehicleId !== vid) {
       (this.visual as DisposableVisualRig).dispose?.();
@@ -3672,6 +3676,7 @@ class OffroadProvingGroundApp {
         ns.he = [f(h.x), f(h.y), f(h.z), f(h.yaw), f(h.pitch), f(h.rope), this.lift.holds ? 1 : 0];
       } else delete ns.he;
       ns.up = packUpgrades(this.loan?.own ?? this.career.has(this.activeVehicleId));
+      ns.lk = (this.loan ? this.loan.look : this.career.look(this.activeVehicleId)) || undefined;
       ns.cg = this.jobs.cargoOnBoard?.id;
       ns.wr = this.jobs.wreck?.report();
       ns.tl = this.jobs.trailer?.report();

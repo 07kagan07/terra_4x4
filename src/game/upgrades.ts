@@ -1,7 +1,8 @@
 import type { VehicleSpec } from '../vehicles/specs';
+import { sizeOf, TYRE_GROWTH } from './style';
 
 export type UpgradeId = 'mudTires' | 'lift' | 'snorkel' | 'winch' | 'shafts' | 'chip' | 'springs' | 'tank' | 'skid' | 'lamps' |
-  'atTires' | 'lift2' | 'snorkel2' | 'winch2' | 'shafts2' | 'chip2' | 'springs2' | 'tank2' | 'skid2' | 'lamps2';
+  'atTires' | 'lift2' | 'snorkel2' | 'winch2' | 'shafts2' | 'chip2' | 'springs2' | 'tank2' | 'skid2' | 'lamps2' | 'big' | 'big2';
 export interface Upgrade { id: UpgradeId; icon: string; name: string; text: string; price: number }
 
 /** Order matters: the place in this list is the bit other players receive. */
@@ -25,13 +26,16 @@ export const UPGRADES: Upgrade[] = [
   { id: 'springs2', icon: '🏋️', name: 'Ağır yük yayları', text: 'Yarı yarıya daha sert. En ağır römorkta bile arka dimdik durur, boşken biraz zıplatır.', price: 6500 },
   { id: 'tank2', icon: '⛽', name: 'Sefer deposu', text: 'Depo iki katına çıkar.', price: 4500 },
   { id: 'skid2', icon: '🛡️', name: 'Tam alt koruma', text: 'Tampondan şanzımana kadar çelik. Taş darbelerinin dörtte üçünü yutar.', price: 5500 },
-  { id: 'lamps2', icon: '🔦', name: 'LED tepe barı', text: 'Tavan boyunca tek ışık: gece en uzağı bununla görürsün.', price: 4000 }
+  { id: 'lamps2', icon: '🔦', name: 'LED tepe barı', text: 'Tavan boyunca tek ışık: gece en uzağı bununla görürsün.', price: 4000 },
+  { id: 'big', icon: '⭕', name: 'Büyük lastik (+%7)', text: 'Araç yükselir, izlerden ve taşlardan daha rahat geçer. Motor biraz daha çok zorlanır.', price: 3000 },
+  { id: 'big2', icon: '⭕', name: 'Dev lastik (+%13)', text: 'Herkes dönüp bakar, çukurlar küçülür. Kalkışta ağırlaşır, yan eğimde dikkat ister. Yükseltme kiti olmadan çamurluğa sürter.', price: 7500 }
 ];
 
 /** One place on the truck and what fits there: first what it left the factory with, then the parts from weaker to stronger */
 export interface Slot { id: string; icon: string; name: string; stock: { name: string; text: string }; parts: UpgradeId[] }
 export const SLOTS: Slot[] = [
   { id: 'tyres', icon: '🛞', name: 'Lastikler', stock: { name: 'Standart lastik', text: 'Fabrika çıkışı. Asfaltta iyi, çamurda dişleri çabuk dolar.' }, parts: ['atTires', 'mudTires'] },
+  { id: 'size', icon: '⭕', name: 'Lastik boyu', stock: { name: 'Standart boy', text: 'Fabrika çıkışı lastik ölçüsü. Takılı lastik çeşidi ne olursa olsun boyu buradan seçilir.' }, parts: ['big', 'big2'] },
   { id: 'height', icon: '⬆️', name: 'Yükseklik', stock: { name: 'Standart yükseklik', text: 'Fabrika çıkışı amortisör ve yaylar.' }, parts: ['lift', 'lift2'] },
   { id: 'air', icon: '🤿', name: 'Şnorkel', stock: { name: 'Şnorkelsiz', text: 'Motor çamurluğun içinden nefes alır, derin suda stop eder.' }, parts: ['snorkel', 'snorkel2'] },
   { id: 'pull', icon: '🪝', name: 'Vinç', stock: { name: 'Standart vinç', text: 'Tamponun içinde gizli duran küçük vinç.' }, parts: ['winch', 'winch2'] },
@@ -57,6 +61,13 @@ export const priceOf = (id: UpgradeId | null): number => UPGRADES.find((u) => u.
 /** What a change costs; the old part is taken back for half its price. Below zero = money back */
 export const swapCost = (from: UpgradeId | null, to: UpgradeId | null): number => (from === to ? 0 : priceOf(to) - Math.round(priceOf(from) * SELL_BACK));
 
+/** Why this part cannot go on, or come off, by itself: the biggest tyres need the room of a lift */
+export function blocked(own: UpgradeSet, slot: Slot, id: UpgradeId | null): string | null {
+  const now = withPart(own, slot, id);
+  if (!now.has('big2') || now.has('lift')) return null;
+  return slot.id === 'height' ? 'Önce dev lastikleri sök' : 'Önce yükseltme kiti gerekir';
+}
+
 /** Share of the price that comes back */
 export const SELL_BACK = 0.5;
 export const partName = (id: string): string => (id === 'trailer' ? 'Römork' : UPGRADES.find((u) => u.id === id)?.name ?? id);
@@ -73,6 +84,11 @@ export function tuned(spec: VehicleSpec, s: UpgradeSet): VehicleSpec {
   const up = by('lift', 'lift2', 0, 0.05, 0.09), shaft = by('shafts', 'shafts2', 1, 1.45, 1.9), torque = by('chip', 'chip2', 1, 1.12, 1.22), damp = by('springs', 'springs2', 1, 1.12, 1.24);
   o.cgHeight += up; o.height += up; o.groundClearance += up; o.wadingDepth += up;
   o.frontRestLength += up; o.rearRestLength += up;
+  // Bigger tyres carry the whole truck higher. The same torque pushes less on them, and they are heavier
+  const grow = TYRE_GROWTH[sizeOf(s)], more = spec.tireRadius * grow.r;
+  o.tireRadius += more; o.tireWidth *= 1 + grow.w;
+  o.cgHeight += more; o.height += more; o.groundClearance += more; o.wadingDepth += more;
+  o.frontUnsprungKg += grow.r * 130; o.rearUnsprungKg += grow.r * 130;
   o.wadingDepth = Math.max(o.wadingDepth, by('snorkel', 'snorkel2', 0, 1.1, 1.4));
   o.winchStallN *= by('winch', 'winch2', 1, 1.5, 2); o.winchLineSpeed *= by('winch', 'winch2', 1, 1.35, 1.7);
   o.frontShaftNm *= shaft; o.rearShaftNm *= shaft;
