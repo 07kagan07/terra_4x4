@@ -6,6 +6,7 @@ import {
   VehicleVisualRig
 } from '../vehicles/vehicleModels';
 import { RemoteVehicleCollider } from '../physics/vehiclePhysics';
+import { repeatsOf, treadOf } from '../vehicles/treads';
 import { WheelSoilStamp } from '../physics/soilDeformationTypes';
 import { BELLY, Helicopter, RING, slingPoints, type HeliPose } from '../vehicles/helicopter';
 import { FarTracks } from './farTracks';
@@ -218,7 +219,7 @@ export class RemotePlayerManager {
   takeTracks(data: string): void {
     if (!this.world.holdsTracks) return;
     TrackHistory.unpack(data, this._stamp, (s) => {
-      this.history.put(s.x, s.z, s.prevX, s.prevZ, s.fwdX, s.fwdZ, s.sinkageM, s.tireWidthM, s.mudCoat);
+      this.history.put(s.x, s.z, s.prevX, s.prevZ, s.fwdX, s.fwdZ, s.sinkageM, s.tireWidthM, s.mudCoat, s.tread);
       this.farTracks.add(s);
       this.world.markTrack?.(s);
     });
@@ -773,6 +774,9 @@ export class RemotePlayerManager {
         const fZ = this._fwd.z / fwdLen;
         const speedMs = Math.hypot(entry.velocity.x, entry.velocity.z);
 
+        const tread = treadOf(partSet(Number(b.up) || 0)), repeats = repeatsOf(tread, spec.tireRadius);
+        this._stamp.tread = tread;
+        this._stamp.repeatM = (Math.PI * 2 * spec.tireRadius) / repeats;
         for (let w = 0; w < 4; w++) {
           const isFront = w < 2;
           const sideX = w % 2 === 0 ? 1 : -1;
@@ -797,7 +801,7 @@ export class RemotePlayerManager {
           if (holds && Number.isFinite(da) && Number.isFinite(db)) {
             const from = entry.hasWheelStamp[w];
             const depth = da! < 0 || db! < 0 ? -1 : Math.min(0.6, da! + (db! - da!) * alpha);
-            this.history.wheel(`${entry.profile.id}/${w}`, wx, wz, fX, fZ, depth, spec.tireWidth, mudCoat);
+            this.history.wheel(`${entry.profile.id}/${w}`, wx, wz, fX, fZ, depth, spec.tireWidth, mudCoat, tread);
             if (depth < 0) { entry.hasWheelStamp[w] = false; continue; }
             const near = holds(wx, wz), moved = from ? Math.hypot(wx - entry.prevWheelX[w], wz - entry.prevWheelZ[w]) : 1;
             // Standing still counts too while the hole gets deeper

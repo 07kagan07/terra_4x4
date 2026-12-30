@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { VehicleSpec } from './specs';
+import { ROAD, type TreadKind } from './treads';
+import { tyreGeometry, tyreSkin, type TyreSkin } from './tyreModel';
 import { mergeStaticChildrenByMaterial } from './meshBatcher';
 import {
   TIRE_ARC_MAX_RAD,
@@ -31,351 +33,7 @@ export interface DeformableTireRig {
   updateDeformation: (spinAngle: number, telemetry: TireDeformationTelemetry, mudCoat?: number) => void;
 }
 
-interface TireTextureSet {
-  map: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-}
-
-const cachedTireTextures = new Map<string, TireTextureSet>();
-const cachedTireGeos = new Map<string, THREE.BufferGeometry>();
 let cachedRotorTexture: THREE.CanvasTexture | null = null;
-
-/**
- * Converts a grayscale heightfield canvas into a crisp tangent-space RGB normal map via Sobel gradients.
- */
-function buildNormalMapFromHeight(heightCanvas: HTMLCanvasElement, strength: number): THREE.CanvasTexture {
-  const w = heightCanvas.width;
-  const h = heightCanvas.height;
-  const srcCtx = heightCanvas.getContext('2d')!;
-  const srcData = srcCtx.getImageData(0, 0, w, h).data;
-
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = w;
-  outCanvas.height = h;
-  const outCtx = outCanvas.getContext('2d')!;
-  const outImg = outCtx.createImageData(w, h);
-  const dst = outImg.data;
-
-  const sampleH = (x: number, y: number): number => {
-    const wx = ((x % w) + w) % w; // tile seamlessly around circumference U
-    const cy = Math.max(0, Math.min(h - 1, y));
-    return srcData[(cy * w + wx) * 4] / 255;
-  };
-
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const tl = sampleH(x - 1, y - 1);
-      const t = sampleH(x, y - 1);
-      const tr = sampleH(x + 1, y - 1);
-      const l = sampleH(x - 1, y);
-      const r = sampleH(x + 1, y);
-      const bl = sampleH(x - 1, y + 1);
-      const b = sampleH(x, y + 1);
-      const br = sampleH(x + 1, y + 1);
-
-      const dX = (tr + 2 * r + br) - (tl + 2 * l + bl);
-      const dY = (bl + 2 * b + br) - (tl + 2 * t + tr);
-
-      let nx = -dX * strength;
-      let ny = dY * strength; // canvas Y down -> UV V up
-      let nz = 1.0;
-      const invLen = 1 / Math.hypot(nx, ny, nz);
-      nx *= invLen;
-      ny *= invLen;
-      nz *= invLen;
-
-      const idx = (y * w + x) * 4;
-      dst[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-      dst[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      dst[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-      dst[idx + 3] = 255;
-    }
-  }
-
-  outCtx.putImageData(outImg, 0, 0);
-  const tex = new THREE.CanvasTexture(outCanvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-/**
- * Generates unified high-res Albedo, Tangent-Space Normal & Roughness maps for the full LatheGeometry tire:
- *  - Bottom canvas band (v = 0.00..0.28): +X sidewall (Left wheel outer face) — upright BFG KO2 raised white lettering + armor claws
- *  - Center canvas band (v = 0.28..0.72): Deep interlocking BFG All-Terrain T/A KO2 tread lugs, zigzag sipes & mud grooves
- *  - Top canvas band    (v = 0.72..1.00): -X sidewall (Right wheel outer face) — 180-deg oriented so it reads upright on Right wheels!
- */
-function getSharedTireTextures(sizeLabel: string, blackout = false): TireTextureSet {
-  const cacheKey = `${sizeLabel}-${blackout ? 'blk' : 'wht'}`;
-  const existing = cachedTireTextures.get(cacheKey);
-  if (existing) return existing;
-
-  const W = 1024;
-  const H = 1024;
-  const albedoC = document.createElement('canvas');
-  albedoC.width = W;
-  albedoC.height = H;
-  const ctx = albedoC.getContext('2d')!;
-
-  const hW = 512;
-  const hH = 512;
-  const heightC = document.createElement('canvas');
-  heightC.width = hW;
-  heightC.height = hH;
-  const hctx = heightC.getContext('2d')!;
-
-  const roughC = document.createElement('canvas');
-  roughC.width = 512;
-  roughC.height = 512;
-  const rctx = roughC.getContext('2d')!;
-
-  // Base vulcanized dark charcoal rubber
-  ctx.fillStyle = '#181b20';
-  ctx.fillRect(0, 0, W, H);
-  hctx.fillStyle = '#303030';
-  hctx.fillRect(0, 0, hW, hH);
-  rctx.fillStyle = '#d4d4d4'; // ~0.83 base matte rubber roughness
-  rctx.fillRect(0, 0, 512, 512);
-
-  // Subtle dusty groove background in tread band (canvasY: 280..744)
-  const treadY0 = Math.round(H * 0.275);
-  const treadY1 = Math.round(H * 0.725);
-  const treadH = treadY1 - treadY0;
-
-  ctx.fillStyle = '#14161a';
-  ctx.fillRect(0, treadY0, W, treadH);
-  // Subtle trail dust inside deep tread valleys
-  const dustGrad = ctx.createLinearGradient(0, treadY0, 0, treadY1);
-  dustGrad.addColorStop(0.0, 'rgba(84, 71, 56, 0.34)');
-  dustGrad.addColorStop(0.18, 'rgba(66, 56, 45, 0.22)');
-  dustGrad.addColorStop(0.5, 'rgba(54, 46, 38, 0.16)');
-  dustGrad.addColorStop(0.82, 'rgba(66, 56, 45, 0.22)');
-  dustGrad.addColorStop(1.0, 'rgba(84, 71, 56, 0.34)');
-  ctx.fillStyle = dustGrad;
-  ctx.fillRect(0, treadY0, W, treadH);
-
-  hctx.fillStyle = '#141414'; // deep groove valleys
-  hctx.fillRect(0, Math.round(hH * 0.275), hW, Math.round(hH * 0.45));
-  rctx.fillStyle = '#efefef'; // rough dusty valleys
-  rctx.fillRect(0, Math.round(512 * 0.275), 512, Math.round(512 * 0.45));
-
-  // === AGGRESSIVE INTERLOCKING BFG KO2 ALL-TERRAIN TREAD BLOCKS (24 pitches around circumference) ===
-  const pitches = 24;
-  const pitchW = W / pitches;
-
-  const drawLugPoly = (
-    targetCtx: CanvasRenderingContext2D,
-    pts: Array<[number, number]>,
-    scale: number,
-    fill: string
-  ) => {
-    targetCtx.fillStyle = fill;
-    targetCtx.beginPath();
-    pts.forEach(([x, y], i) => {
-      if (i === 0) targetCtx.moveTo(x * scale, y * scale);
-      else targetCtx.lineTo(x * scale, y * scale);
-    });
-    targetCtx.closePath();
-    targetCtx.fill();
-  };
-
-  for (let i = -1; i <= pitches; i++) {
-    const x0 = i * pitchW;
-    const alt = i % 2 === 0;
-    const sOff = alt ? 0 : pitchW * 0.14;
-
-    // 1. Upper Shoulder Claw Lug (-X shoulder)
-    const shTop: Array<[number, number]> = [
-      [x0 + 3, treadY0 - 12],
-      [x0 + pitchW * (alt ? 0.72 : 0.56), treadY0 - 12],
-      [x0 + pitchW * (alt ? 0.66 : 0.52), treadY0 + treadH * 0.21],
-      [x0 + 6, treadY0 + treadH * 0.23]
-    ];
-    // 2. Lower Shoulder Claw Lug (+X shoulder, staggered half pitch)
-    const x0b = x0 + pitchW * 0.5;
-    const shBot: Array<[number, number]> = [
-      [x0b + 6, treadY1 - treadH * 0.23],
-      [x0b + pitchW * (alt ? 0.56 : 0.72), treadY1 - treadH * 0.21],
-      [x0b + pitchW * (alt ? 0.62 : 0.76), treadY1 + 12],
-      [x0b + 3, treadY1 + 12]
-    ];
-
-    // 3. Upper Intermediate Interlocking Z-Lug
-    const midTop: Array<[number, number]> = [
-      [x0 + sOff + 5, treadY0 + treadH * 0.26],
-      [x0 + sOff + pitchW * 0.76, treadY0 + treadH * 0.25],
-      [x0 + sOff + pitchW * 0.88, treadY0 + treadH * 0.47],
-      [x0 + sOff + pitchW * 0.16, treadY0 + treadH * 0.48]
-    ];
-
-    // 4. Lower Intermediate Interlocking Z-Lug
-    const midBot: Array<[number, number]> = [
-      [x0 + pitchW * 0.36 - sOff, treadY0 + treadH * 0.52],
-      [x0 + pitchW * 1.08 - sOff, treadY0 + treadH * 0.53],
-      [x0 + pitchW * 0.96 - sOff, treadY0 + treadH * 0.75],
-      [x0 + pitchW * 0.22 - sOff, treadY0 + treadH * 0.74]
-    ];
-
-    for (const poly of [shTop, shBot, midTop, midBot]) {
-      drawLugPoly(ctx, poly, 1, '#272b32');
-      drawLugPoly(hctx, poly, 0.5, '#e8e8e8');
-      drawLugPoly(rctx, poly, 0.5, '#bcbcbc');
-    }
-
-    // Crisp zigzag traction sipes cut across the tread blocks
-    const drawSipe = (sx1: number, sy1: number, sx2: number, sy2: number) => {
-      const mx = (sx1 + sx2) * 0.5 + 3;
-      const my = (sy1 + sy2) * 0.5;
-      for (const [c2, sc, col, lw] of [
-        [ctx, 1, '#121418', 2.4] as const,
-        [hctx, 0.5, '#424242', 1.6] as const
-      ]) {
-        c2.strokeStyle = col;
-        c2.lineWidth = lw;
-        c2.beginPath();
-        c2.moveTo(sx1 * sc, sy1 * sc);
-        c2.lineTo(mx * sc, my * sc);
-        c2.lineTo(sx2 * sc, sy2 * sc);
-        c2.stroke();
-      }
-    };
-    drawSipe(x0 + 10, treadY0 + treadH * 0.11, x0 + pitchW * 0.56, treadY0 + treadH * 0.11);
-    drawSipe(x0b + 10, treadY1 - treadH * 0.11, x0b + pitchW * 0.56, treadY1 - treadH * 0.11);
-    drawSipe(x0 + sOff + 14, treadY0 + treadH * 0.36, x0 + sOff + pitchW * 0.72, treadY0 + treadH * 0.37);
-    drawSipe(x0 + pitchW * 0.36 - sOff, treadY0 + treadH * 0.63, x0 + pitchW * 0.94 - sOff, treadY0 + treadH * 0.64);
-  }
-
-  // === SIDEWALL ARMOR BITE LUGS, MOLDED RIBS & RAISED WHITE BFG KO2 LETTERING ===
-  const drawSidewallBand = (isTopBand: boolean) => {
-    // Top band (canvasY 0..275): -X sidewall (Right wheel outer face -> rotate 180°!)
-    // Bottom band (canvasY 748..1024): +X sidewall (Left wheel outer face -> upright!)
-    const bandY0 = isTopBand ? 0 : treadY1;
-    const bandH = isTopBand ? treadY0 : H - treadY1;
-    const shoulderEdgeY = isTopBand ? treadY0 : treadY1;
-    const towardRimSign = isTopBand ? -1 : 1;
-
-    // 1. Molded sidewall concentric protector ribs
-    for (const frac of [0.22, 0.32, 0.78, 0.86]) {
-      const y = shoulderEdgeY + towardRimSign * bandH * frac;
-      ctx.strokeStyle = '#242830';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(W, y);
-      ctx.stroke();
-
-      hctx.strokeStyle = '#808080';
-      hctx.lineWidth = 2.5;
-      hctx.beginPath();
-      hctx.moveTo(0, y * 0.5);
-      hctx.lineTo(hW, y * 0.5);
-      hctx.stroke();
-    }
-
-    // 2. Aggressive KO2 CoreGard upper-sidewall triangular armor lugs radiating from shoulder!
-    for (let i = 0; i < pitches; i++) {
-      const x = i * pitchW;
-      const lenFrac = i % 2 === 0 ? 0.28 : 0.21;
-      const tipY = shoulderEdgeY + towardRimSign * bandH * lenFrac;
-      const armorPoly: Array<[number, number]> = [
-        [x + 4, shoulderEdgeY],
-        [x + pitchW * 0.68, shoulderEdgeY],
-        [x + pitchW * 0.52, tipY],
-        [x + pitchW * 0.16, tipY]
-      ];
-      drawLugPoly(ctx, armorPoly, 1, '#262a31');
-      drawLugPoly(hctx, armorPoly, 0.5, '#c4c4c4');
-      drawLugPoly(rctx, armorPoly, 0.5, '#c4c4c4');
-    }
-
-    // 3. Subtle rubber sidewall dust weathering near tread shoulder
-    const swDust = ctx.createLinearGradient(
-      0,
-      shoulderEdgeY,
-      0,
-      shoulderEdgeY + towardRimSign * bandH * 0.55
-    );
-    swDust.addColorStop(0.0, 'rgba(82, 70, 56, 0.36)');
-    swDust.addColorStop(0.55, 'rgba(65, 56, 46, 0.12)');
-    swDust.addColorStop(1.0, 'rgba(50, 44, 38, 0.0)');
-    ctx.fillStyle = swDust;
-    ctx.fillRect(0, bandY0, W, bandH);
-
-    // 4. Crisp Raised White BFG ALL-TERRAIN T/A KO2 Sidewall Lettering!
-    const textCenterY = shoulderEdgeY + towardRimSign * bandH * 0.54;
-
-    const renderLetters = (
-      targetCtx: CanvasRenderingContext2D,
-      scale: number,
-      fillStyle: string,
-      strokeStyle: string
-    ) => {
-      targetCtx.save();
-      if (isTopBand) {
-        // Rotate 180 deg around band center so -X face reads upright & left-to-right!
-        targetCtx.translate(W * 0.5 * scale, textCenterY * scale);
-        targetCtx.rotate(Math.PI);
-        targetCtx.translate(-W * 0.5 * scale, -textCenterY * scale);
-      }
-
-      targetCtx.textAlign = 'center';
-      targetCtx.textBaseline = 'middle';
-      targetCtx.fillStyle = fillStyle;
-      targetCtx.strokeStyle = strokeStyle;
-      targetCtx.lineWidth = 2.5 * scale;
-
-      // Each legend gets half the circumference; shrink it when it would run into the other one.
-      const fit = (str: string, px: number, fallback: string) => {
-        const k = Math.min(1, (W * 0.45 * scale) / targetCtx.measureText(str).width);
-        targetCtx.font = `900 ${Math.floor(px * scale * k)}px "Arial Black", ${fallback}, sans-serif`;
-      };
-
-      // First half-circumference: stealth blackout M/T lettering on 2017 Ranger vs raised white KO2 on Amarok
-      targetCtx.font = `900 ${Math.round(34 * scale)}px "Arial Black", Impact, sans-serif`;
-      const primaryStr = blackout ? 'MUD-TERRAIN  T/A  KM3' : 'BFG  ALL-TERRAIN  T/A  KO2';
-      fit(primaryStr, 34, 'Impact');
-      targetCtx.strokeText(primaryStr, W * 0.25 * scale, textCenterY * scale);
-      targetCtx.fillText(primaryStr, W * 0.25 * scale, textCenterY * scale);
-
-      // Opposite half-circumference: Tire size & rating
-      targetCtx.font = `900 ${Math.round(30 * scale)}px "Arial Black", Arial, sans-serif`;
-      const secondStr = blackout
-        ? `${sizeLabel}   •   4X4 OFF-ROAD`
-        : `${sizeLabel}   •   BAJA CHAMPION`;
-      fit(secondStr, 30, 'Arial');
-      targetCtx.strokeText(secondStr, W * 0.75 * scale, textCenterY * scale);
-      targetCtx.fillText(secondStr, W * 0.75 * scale, textCenterY * scale);
-
-      targetCtx.restore();
-    };
-
-    renderLetters(ctx, 1, blackout ? '#2b3038' : '#e6ebf2', blackout ? '#111317' : '#121519');
-    renderLetters(hctx, 0.5, '#d6d6d6', '#282828');
-    renderLetters(rctx, 0.5, blackout ? '#bcbcbc' : '#9e9e9e', '#d0d0d0');
-  };
-
-  drawSidewallBand(false);
-  drawSidewallBand(true);
-
-  const map = new THREE.CanvasTexture(albedoC);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.ClampToEdgeWrapping;
-  map.anisotropy = 4;
-
-  const normalMap = buildNormalMapFromHeight(heightC, 2.8);
-
-  const roughnessMap = new THREE.CanvasTexture(roughC);
-  roughnessMap.wrapS = THREE.RepeatWrapping;
-  roughnessMap.wrapT = THREE.ClampToEdgeWrapping;
-  roughnessMap.anisotropy = 4;
-
-  const set: TireTextureSet = { map, normalMap, roughnessMap };
-  cachedTireTextures.set(cacheKey, set);
-  return set;
-}
 
 /**
  * Procedural radial brushed-steel slotted & cross-drilled brake rotor face texture.
@@ -433,86 +91,6 @@ function getSharedBrakeRotorTexture(): THREE.CanvasTexture {
   tex.anisotropy = 4;
   cachedRotorTexture = tex;
   return tex;
-}
-
-/** Section of the carcass from the +X bead over the tread to the middle: texture v, share of sidewall height, x / halfW. */
-const SECTION: Array<[number, number, number]> = [
-  [0, -0.045, 0.78], [0.0526, 0.005, 0.87], [0.105, 0.2, 0.99], [0.158, 0.44, 1.055], [0.21, 0.68, 1.035],
-  [0.25, 0.82, 0.985], [0.278, 0.9, 0.93], [0.318, 0.95, 0.84], [0.366, 0.985, 0.67], [0.379, 0.987, 0.63],
-  [0.392, 0.99, 0.58], [0.44, 1, 0.32], [0.485, 1.003, 0.09], [0.5, 1.003, 0]
-];
-
-/** Height (0..1) of the moulded tread at a point of the unrolled tyre; same lug layout as the texture. */
-function treadRelief(u: number, v: number, pitches: number): number {
-  const block = (a: number, from: number, to: number) => {
-    const f = a - Math.floor(a), e = 0.055;
-    const s = (t: number) => Math.max(0, Math.min(1, t));
-    return Math.min(s((f - from) / e + 0.5), s((to - f) / e + 0.5));
-  };
-  const p = u * pitches, alt = Math.floor(p) % 2 === 0;
-  if (v < 0.373) return v > 0.255 ? block(p - 0.5, 0.05, alt ? 0.60 : 0.72) : 0;
-  if (v > 0.627) return v < 0.745 ? block(p, 0.05, alt ? 0.70 : 0.56) : 0;
-  if (Math.abs(v - 0.379) < 0.004 || Math.abs(v - 0.621) < 0.004) return 0.15; // groove between shoulder and centre blocks
-  const off = alt ? 0 : 0.14;
-  return v < 0.5 ? block(p + off, 0.3, 0.98) : block(p - off, 0.12, 0.84);
-}
-
-/**
- * Tyre carcass with moulded tread blocks. Seven vertices per tread pitch keep the lug edges sharp in the silhouette and
- * the flattened patch smooth. X = axle, -Y = down, +Z = forward.
- */
-function buildMoldedTireGeometry(
-  tireRadius: number,
-  tireWidth: number,
-  rimRadius: number,
-  radialSegments = 168
-): THREE.BufferGeometry {
-  const geoKey = `${tireRadius.toFixed(4)}_${tireWidth.toFixed(4)}_${rimRadius.toFixed(4)}_${radialSegments}`;
-  const cached = cachedTireGeos.get(geoKey);
-  if (cached) return cached;
-
-  const halfW = tireWidth * 0.5, swH = tireRadius - rimRadius, pitches = 24;
-  const rings = [...SECTION, ...SECTION.slice(0, -1).reverse().map(([v, h, x]) => [1 - v, h, -x] as [number, number, number])];
-  const n = rings.length, st = radialSegments + 1;
-  const pos = new Float32Array(st * n * 3), uv = new Float32Array(st * n * 2);
-  const idx: number[] = [];
-  for (let i = 0; i < st; i++) {
-    const u = i / radialSegments, a = u * Math.PI * 2;
-    for (let j = 0; j < n; j++) {
-      const [v, h, xs] = rings[j], o = i * n + j;
-      let r = rimRadius + swH * h, x = xs * halfW;
-      const relief = treadRelief(i === radialSegments ? 0 : u, v, pitches);
-      if (v > 0.27 && v < 0.73) r += relief * 0.0125 - 0.0075;
-      // Side biters run from the shoulder a little way down the sidewall.
-      const biter = v > 0.2 && v < 0.3 ? 1 : v > 0.7 && v < 0.8 ? 1 : 0;
-      if (biter) x += Math.sign(x) * relief * 0.007;
-      pos[o * 3] = x;
-      pos[o * 3 + 1] = Math.sin(a) * r;
-      pos[o * 3 + 2] = Math.cos(a) * r;
-      uv[o * 2] = u;
-      uv[o * 2 + 1] = v;
-      if (i < radialSegments && j < n - 1) idx.push(o, o + n, o + 1, o + 1, o + n, o + n + 1);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  // Weld the lighting across the UV seam.
-  const N = geo.attributes.normal as THREE.BufferAttribute, t = new THREE.Vector3(), w = new THREE.Vector3();
-  for (let j = 0; j < n; j++) {
-    const e = radialSegments * n + j;
-    t.fromBufferAttribute(N, j).add(w.fromBufferAttribute(N, e)).normalize();
-    N.setXYZ(j, t.x, t.y, t.z);
-    N.setXYZ(e, t.x, t.y, t.z);
-  }
-  // The bulging sidewall leaves the undeformed bounds.
-  geo.computeBoundingSphere();
-  geo.boundingSphere!.radius += 0.1;
-  geo.userData.shared = true;
-  cachedTireGeos.set(geoKey, geo);
-  return geo;
 }
 
 /** Ground this far outside the tyre (m) counts as no contact. */
@@ -608,20 +186,21 @@ function bindTireDeformUniforms(
  * see deformTire() above. The rim bead stays rigid; mud coating is painted in the fragment stage.
  */
 function createDeformableTireMaterial(
-  textures: TireTextureSet,
+  textures: TyreSkin,
   uniforms: TireShaderUniforms
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: textures.map,
     normalMap: textures.normalMap,
-    normalScale: new THREE.Vector2(1.35, 1.35),
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    vertexColors: true,
     roughnessMap: textures.roughnessMap,
     roughness: 0.92,
     metalness: 0.04
   });
 
-  mat.customProgramCacheKey = () => 'terra-gpu-deformable-tire-v5';
+  mat.customProgramCacheKey = () => 'terra-gpu-deformable-tire-v7';
 
   mat.onBeforeCompile = (shader) => {
     bindTireDeformUniforms(shader, uniforms);
@@ -714,6 +293,9 @@ float mudPeriodicNoise(vec2 uv) {
         vec3 mudBase = vec3(0.11, 0.075, 0.045);
         vec3 mudDeep = vec3(0.068, 0.045, 0.026);
         vec3 mudColor = mix(mudDeep, mudBase * (0.86 + 0.28 * mottle), 0.35 + 0.65 * (1.0 - valleyMask * 0.52));
+        #ifdef USE_COLOR
+          mudColor *= mix(0.25, 1.0, vColor.r);
+        #endif
         diffuseColor.rgb = mix(diffuseColor.rgb, mudColor, mudMask);
 
         // Subtle damp rubber transition fringe just below the caked mud line on the sidewall
@@ -853,7 +435,6 @@ export function createDeformableTireMesh(
   // L200: six straight spokes, machined faces over dark pockets
   const isL200 = spec.id === 'l200', isJimny = spec.id === 'jimny', isHilux = spec.id === 'hilux', isRubicon = spec.id === 'rubicon';
   const sizeLabel = isRanger ? 'LT285/70R17' : isL200 || isHilux ? '265/60R18' : isRubicon ? 'LT285/70R17' : isJimny ? '215/75R15' : 'LT255/60R18';
-  const tireTex = getSharedTireTextures(sizeLabel, isRanger || isRubicon);
   const uniforms: TireShaderUniforms = {
     uArcIndents: { value: new Float32Array(TIRE_ARC_SAMPLES) },
     uArc: { value: new Float32Array(TIRE_ARC_SAMPLES * 3).fill(FREE) },
@@ -865,9 +446,12 @@ export function createDeformableTireMesh(
     uMudCoat: { value: 0 }
   };
 
-  const tireGeo = buildMoldedTireGeometry(r, w, rimR, isRemote ? 72 : 168);
-  const tireMat = createDeformableTireMaterial(tireTex, uniforms);
-  const tireMesh = new THREE.Mesh(tireGeo, tireMat);
+  const tireMat = createDeformableTireMaterial(tyreSkin(ROAD, r, sizeLabel), uniforms);
+  const tireMesh = new THREE.Mesh(tyreGeometry(ROAD, r, w, rimR, !isRemote), tireMat);
+  tireMesh.userData.setTread = (kind: TreadKind): void => {
+    tireMesh.geometry = tyreGeometry(kind, r, w, rimR, !isRemote);
+    Object.assign(tireMat, tyreSkin(kind, r, sizeLabel));
+  };
   tireMesh.customDepthMaterial = createDeformableTireDepthMaterial(uniforms);
   tireMesh.castShadow = true;
   tireMesh.receiveShadow = true;

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { UpgradeId } from '../game/upgrades';
 import { Kit, lerp, Look, Sink, smooth, V2, V3 } from './panelMesher';
 import { VEHICLE_SPECS, type VehicleId } from './specs';
+import { treadOf, type TreadKind } from './treads';
 import { truckShape } from './truckShape';
 import { BEAM } from './truckChassis';
 
@@ -377,14 +378,14 @@ function cut(id: VehicleId, which: 0 | 1 | 2, own: ReadonlySet<UpgradeId>): THRE
 /** Parts that are meshes on the body; the tyres are another matter. */
 export class TruckParts {
   private readonly meshes: Array<THREE.Mesh | null> = [null, null, null];
-  private readonly tyres: Array<{ mesh: THREE.Mesh; road: THREE.BufferGeometry }> = [];
+  private readonly tyres: THREE.Mesh[] = [];
   constructor(private readonly body: THREE.Group, private readonly id: VehicleId, wheels: readonly THREE.Object3D[] = []) {
     // The rubber is the mesh with a shadow of its own, see deformableTire
-    for (const w of wheels) { const mesh = w.children.find((o) => (o as THREE.Mesh).customDepthMaterial) as THREE.Mesh | undefined; if (mesh) this.tyres.push({ mesh, road: mesh.geometry }); }
+    for (const w of wheels) { const mesh = w.children.find((o) => (o as THREE.Mesh).customDepthMaterial) as THREE.Mesh | undefined; if (mesh) this.tyres.push(mesh); }
   }
 
   set(own: ReadonlySet<UpgradeId>): void {
-    for (const t of this.tyres) t.mesh.geometry = own.has('mudTires') ? mudTyre(this.id) : own.has('atTires') ? mudTyre(this.id, true) : t.road;
+    for (const t of this.tyres) (t.userData.setTread as (k: TreadKind) => void)(treadOf(own));
     const kids = this.body.children as THREE.Mesh[], mech = kids.find((m) => (m as THREE.SkinnedMesh).isSkinnedMesh) as THREE.SkinnedMesh | undefined;
     if (!mech) return;
     if (!sets.has(this.id)) {
@@ -421,96 +422,4 @@ export class TruckParts {
 function lampMaterial(body: THREE.Group): THREE.Material {
   const glow = (body.children as THREE.Mesh[]).filter((m) => m.isMesh && m.name !== 'Parts').map((m) => m.material as THREE.MeshStandardMaterial).filter((m) => m.emissive && m.emissive.getHex() > 0);
   return glow[1] ?? glow[0];
-}
-
-const treads = new Map<string, THREE.BufferGeometry>();
-
-/**
- * Mud terrain tyre: deep open tread with separate blocks and claws over the shoulder. It takes the place of the road tyre in the same mesh, so
- * the shader that flattens the tyre, its mud and its shadow go on working. No point lies outside the original radius.
- * The all-terrain tyre is made the same way: half as deep, more and tighter blocks, small claws only.
- * X = axle, seen along the tyre from +X: tread v 0.5, see the textures in deformableTire.
- */
-export function mudTyre(id: VehicleId, allTerrain = false): THREE.BufferGeometry {
-  const key = `${id}${allTerrain}`, hit = treads.get(key), AT = allTerrain ? 0.5 : 1;
-  if (hit) return hit;
-  const { tireRadius: R, tireWidth, rimRadius: rim } = VEHICLE_SPECS[id], H = (tireWidth / 2) * 1.04, wall = R - rim;
-  const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [];
-  const put = (x: number, r: number, a: number, nx: number, nr: number, na: number, u: number, v: number): number => {
-    const s = Math.sin(a), c = Math.cos(a), l = Math.hypot(nx, nr, na) || 1;
-    pos.push(x, s * r, c * r);
-    nor.push(nx / l, (s * nr + c * na) / l, (c * nr - s * na) / l);
-    uv.push(u, v);
-    return pos.length / 3 - 1;
-  };
-  // Carcass from the +X bead over the bare tread to the other bead; [texture v, radius, x]
-  const half: Array<[number, number, number]> = [
-    [0, rim - 0.045 * wall, 0.78], [0.0526, rim + 0.005 * wall, 0.87], [0.105, rim + 0.2 * wall, 0.99], [0.158, rim + 0.44 * wall, 1.055], [0.20, rim + 0.66 * wall, 1.04],
-    [0.20, rim + 0.66 * wall, 1.04], [0.5, R - 0.052 * AT, 0.96], [0.5, R - 0.034 * AT, 0.84], [0.5, R - 0.027 * AT, 0.45], [0.5, R - 0.026 * AT, 0]
-  ];
-  const ring = [...half, ...half.slice(0, -1).reverse().map(([v, r, x]): [number, number, number] => [1 - v, r, -x])], n = ring.length, seg = 88;
-  for (let i = 0; i <= seg; i++) {
-    const t = i / seg, a = t * Math.PI * 2;
-    for (let j = 0; j < n; j++) {
-      const near = (d: number): [number, number, number] => { let q = j + d; while (ring[q] && ring[q][1] === ring[j][1] && ring[q][2] === ring[j][2]) q += d; return ring[q] ?? ring[j]; };
-      const p = near(-1), q = near(1), [v, r, x] = ring[j];
-      // Both halves of the wall show the size; the other legend names a road tyre
-      put(x * H, r, a, q[1] - p[1], (p[2] - q[2]) * H, 0, v > 0.2 && v < 0.8 ? t : (v < 0.5 ? 0.5 : 0) + (t % 0.5), v);
-      if (i < seg && j < n - 1 && !(ring[j][1] === ring[j + 1][1] && ring[j][2] === ring[j + 1][2])) { const o = i * n + j; idx.push(o, o + n, o + 1, o + 1, o + n, o + n + 1); }
-    }
-  }
-  // Blocks: stations across the tyre with [x / H, top radius, foot radius, half length, shift along the tread, x / H of the foot].
-  // Every foot lies inside the carcass: a block that stands off it is hollow and shows what is behind the tyre
-  type Station = [number, number, number, number, number, number?];
-  const block = (a0: number, st: Station[], v: number): void => {
-    const u = (Math.floor((a0 / (Math.PI * 2)) * 24) + 0.55) / 24, quad = (q: Array<[number, number, number]>, nx: number, nr: number, na: number): void => {
-      const o = q.map(([x, r, a], i) => put(x, r, a, nx, nr, na, u + (i & 1) * 0.004, v + (i >> 1) * 0.004));
-      // Wind towards the normal
-      const P = (i: number): THREE.Vector3 => new THREE.Vector3().fromArray(pos, o[i] * 3), f = P(1).sub(P(0)).cross(P(2).sub(P(0)));
-      if (f.dot(new THREE.Vector3().fromArray(nor, o[0] * 3)) > 0) idx.push(o[0], o[1], o[2], o[0], o[2], o[3]); else idx.push(o[0], o[2], o[1], o[0], o[3], o[2]);
-    };
-    // Outward is the same side all the way, also where the claw bends back in down the wall
-    const sg = Math.sign(st[1][0] - st[0][0]);
-    for (let j = 0; j < st.length; j++) {
-      const [x, top, foot, h, s, f = x] = st[j], c = a0 + s / R, X = x * H, F = f * H;
-      if (j < st.length - 1) {
-        const [x1, top1, foot1, h1, s1, f1 = x1] = st[j + 1], c1 = a0 + s1 / R, X1 = x1 * H, F1 = f1 * H, dx = X1 - X, dr = top1 - top, g = 0.004;
-        quad([[X, top, c - h / R], [X, top, c + h / R], [X1, top1, c1 + h1 / R], [X1, top1, c1 - h1 / R]], -dr * sg, dx * sg, 0);
-        for (const e of [-1, 1]) quad([[X, top, c + (e * h) / R], [X1, top1, c1 + (e * h1) / R], [F1, foot1, c1 + (e * (h1 + g)) / R], [F, foot, c + (e * (h + g)) / R]], 0, 0.25, e);
-      }
-      if (j === 0 || j === st.length - 1) {
-        const o = j ? sg : -sg, claw = F !== X, E = claw ? F : X + o * 0.003;
-        quad([[X, top, c - h / R], [X, top, c + h / R], [E, foot, c + h / R], [E, foot, c - h / R]], claw ? 0 : o, claw ? -1 : 0.2, 0);
-      }
-    }
-  };
-  const count = Math.round((Math.PI * 2 * R) / (allTerrain ? 0.092 : 0.148) / 2) * 2, step = (Math.PI * 2) / count, L = step * R;
-  for (let i = 0; i < count; i++) {
-    const long = i % 2 === 0, down = long ? 0.46 : 0.64;
-    // On a low wall the claw would fold back over itself: its end always goes below the shoulder
-    const low = Math.min(rim + wall * (down + 0.08), R - 0.068), tip = Math.min(rim + wall * down, R - 0.082);
-    for (const e of [1, -1]) {
-      const a = (i + (e > 0 ? 0 : 0.5)) * step, h = L * (allTerrain ? 0.36 : 0.27), foot = R - 0.036 * AT;
-      if (allTerrain) {
-        const end = Math.min(rim + wall * (long ? 0.62 : 0.72), R - 0.052);
-        block(a, [[e * 0.56, R - 0.0005, foot, h * 0.9, 0.008 * e], [e * 0.78, R - 0.002, foot - 0.002, h, 0], [e * 0.95, R - 0.006, R - 0.028, h, 0, e * 0.88], [e * 1.045, R - 0.020, R - 0.040, h * 0.96, 0, e * 0.92], [e * 1.085, R - 0.036, R - 0.046, h * 0.8, 0, e * 0.94], [e * 1.075, end, end - 0.004, h * 0.6, 0, e * 0.96]], e > 0 ? 0.42 : 0.575);
-        block(a + step * 0.5, [[e * 0.50, R - 0.0005, foot + 0.003, h * 0.8, -0.010 * e], [e * 0.29, R, foot + 0.003, h, 0.002 * e]], e > 0 ? 0.464 : 0.581);
-        if (e > 0) block(a + step * 0.1, [[0.23, R, foot + 0.003, h * 0.9, 0.012], [0, R, foot + 0.003, h, 0], [-0.23, R, foot + 0.003, h * 0.9, -0.012]], 0.5);
-        continue;
-      }
-      block(a, [[e * 0.47, R - 0.0005, foot + 0.004, h * 0.86, 0.012 * e], [e * 0.74, R - 0.002, foot, h, 0.004 * e], [e * 0.96, R - 0.006, R - 0.050, h, 0, e * 0.90], [e * 1.10, R - 0.022, R - 0.060, h * 0.97, 0, e * 0.92], [e * 1.17, R - 0.050, R - 0.072, h * 0.86, 0, e * 0.94], [e * 1.165, low, low - 0.004, h * 0.62, 0, e * 0.92], [e * 1.07, tip, tip - 0.004, h * 0.42, 0, e * 0.98]], e > 0 ? 0.42 : 0.575);
-      // Middle blocks lie across each other like the teeth of a zip
-      block(a + step * 0.5, [[e * 0.40, R - 0.0005, foot + 0.005, h * 0.66, -0.016 * e], [e * 0.20, R, foot + 0.006, h * 0.88, -0.002 * e], [e * -0.03, R, foot + 0.006, h * 0.62, 0.014 * e]], e > 0 ? 0.464 : 0.581);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeBoundingSphere();
-  g.boundingSphere!.radius += 0.1;
-  g.userData.shared = true;
-  treads.set(key, g);
-  return g;
 }

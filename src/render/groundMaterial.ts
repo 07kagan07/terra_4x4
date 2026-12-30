@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TREAD_PRINT_GLSL } from '../vehicles/treads';
 import { registerWeather } from './atmosphere';
 import type { GroundTextures } from './groundLayers';
 
@@ -27,6 +28,9 @@ export interface NearUniforms {
   uNB: { value: THREE.Texture };
   uNX: { value: THREE.Texture };
   uTread: { value: THREE.Texture };
+  /** Only where prints of single tyres are kept, see TREAD_PRINT_GLSL */
+  uTreadAt?: { value: THREE.Texture };
+  uPrint?: { value: THREE.Texture };
   /** xy = world centre of the near patch, z = half extent (0 disables the cut-out) */
   uNRect: { value: THREE.Vector3 };
   /** Fine displacement layer (see FineSoil) */
@@ -132,6 +136,7 @@ varying vec3 vGT; varying vec3 vGW; varying vec3 vGN;
 #endif
 #ifdef G_NEAR
   uniform sampler2D uTread;
+  ${TREAD_PRINT_GLSL}
 #endif
 #if defined(G_CUT) || defined(G_FARTRK)
   uniform vec3 uNRect;
@@ -193,6 +198,7 @@ const FRAG_MAIN = `
     if (max(cutP.x, cutP.y) < uPatchCut.z) discard;
   #endif
   vec3 gx = dFdx(vGT); vec3 gy = dFdy(vGT);
+  float gPix = max(length(gx.xz), length(gy.xz));
   float camD = length(vViewPosition);
   gVast = smoothstep(90.0, 420.0, camD);
   gFar = smoothstep(6.0, 90.0, camD);
@@ -284,7 +290,7 @@ const FRAG_MAIN = `
   #endif
   // Pressed or heaped mud is squeezed wet.
   wet = clamp(wet + smoothstep(0.25, 0.5, wet) * (carved * 0.42 + berm * 0.2), 0.0, 1.0);
-  float smear = 0.0, sheen = 0.0;
+  float smear = 0.0, sheen = 0.0, print = 0.0, lug = 0.65;
 
   #ifdef G_TRACKS
     vec2 tUV = (vGW.xz - uTrackBounds.xy) * uTrackBounds.zw;
@@ -300,11 +306,12 @@ const FRAG_MAIN = `
   #ifdef G_NEAR
     vec2 trUV = vGW.xz * ${(1 / 48).toFixed(9)};
     vec2 tr = texture2D(uTread, trUV).rg;
-    if (tr.r > 0.02) {
-      float e = 1.0 / 2048.0;
-      vec2 g = vec2(texture2D(uTread, trUV + vec2(e, 0.0)).r - texture2D(uTread, trUV - vec2(e, 0.0)).r,
-                    texture2D(uTread, trUV + vec2(0.0, e)).r - texture2D(uTread, trUV - vec2(0.0, e)).r);
-      bump += g * 1.5; col *= 1.0 - tr.r * 0.34;
+    float rub = tr.r;
+    if (max(tr.r, tr.g) > 0.02) {
+      vec3 pr = camD < 45.0 ? treadPrint(vGW.xz, gPix) : vec3(0.65, 0.0, 0.0);
+      print = tr.r; lug = pr.x;
+      rub *= mix(0.25, 1.25, pr.x); tr.g *= mix(0.3, 1.0, pr.x);
+      bump += pr.yz * tr.r * 1.1; col *= 1.0 - rub * 0.36;
     }
     smear = tr.g;
     // Tracks from further back lost their tread pattern, but not their colour.
@@ -333,7 +340,10 @@ const FRAG_MAIN = `
   gRough = mix(gRough, 0.24, clamp(pool + sheen * 0.35, 0.0, 1.0));
   col *= 1.0 - soak * wA.x * 0.34;
   gRough = mix(gRough, 0.36, soak * wA.x * 0.8);
-  bump *= 1.0 - pool * 0.8;
+  // A print stays readable in wet mud: water lies where the lugs pressed, the ribs between stand up drier.
+  bump *= 1.0 - pool * mix(0.8, 0.25, clamp(print * 1.5, 0.0, 1.0));
+  float ridge = clamp(print * 1.5, 0.0, 1.0) * (1.0 - lug) * clamp(smear + wet, 0.0, 1.0);
+  col *= 1.0 + ridge * 0.9; gRough = mix(gRough, 0.72, ridge * 0.8);
   // Standing water: fills ruts first, then the hollows of the ground.
   float pud = 0.0; vec2 ring = vec2(0.0);
   #ifdef WX_ON

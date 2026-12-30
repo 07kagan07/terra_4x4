@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SOIL_PROFILES, type SurfaceType } from '../physics/terramechanics';
 import type { GroundSample } from '../physics/tireContactTypes';
+import { LAT_RANGE, treadPrints, TREADS, type TreadKind } from '../vehicles/treads';
 import type { WheelSoilStamp } from '../physics/soilDeformationTypes';
 import { TEX_PERIOD, fineVariant, type NearUniforms } from '../render/groundMaterial';
 import { KERB } from './cityPlan';
@@ -26,6 +27,8 @@ const TILES = NG_N / TILE;
 const TREAD_N = 2048;
 const TREAD_PER_CELL = TREAD_N / NG_N;
 const TREAD_CELL = NG_CELL / TREAD_PER_CELL;
+const PLACE_N = 1024; // which part of which tread lies where, see TREAD_PRINT_GLSL
+const PLACE_CELL = (NG_N * NG_CELL) / PLACE_N;
 const MAX_RUT_TILES = 6000;
 const BLOCKS = 8;
 
@@ -187,10 +190,15 @@ export class NearGround {
   private readonly texB = byteTexture(NG_N, 4, false);
   private readonly texX = byteTexture(NG_N, 4, false); // ice, -, wet, trample
   private readonly tread = byteTexture(TREAD_N, 2, true); // imprint, mud smear
+  private readonly place = byteTexture(PLACE_N, 4, true); // cos, sin along the tread, across, tread
   private readonly dA: Uint8Array;
   private readonly dB: Uint8Array;
   private readonly dX: Uint8Array;
   private readonly dT: Uint8Array;
+  private readonly dP: Uint8Array;
+  private readonly from = { x: 0, z: 0, turn: 0 };
+  /** Where each own wheel printed last, and which place of the tread lay there */
+  private readonly printed = [0, 1, 2, 3].map(() => ({ x: 1e9, z: 1e9, turn: 0 }));
 
   private readonly latN: number;
   private readonly lattice: Float32Array;
@@ -236,6 +244,7 @@ export class NearGround {
     this.dB = this.texB.image.data as Uint8Array;
     this.dX = this.texX.image.data as Uint8Array;
     this.dT = this.tread.image.data as Uint8Array;
+    this.dP = this.place.image.data as Uint8Array;
 
     this.fine = new FineSoil(NG_CELL / FS_SUB, 0, 0, {
       heights: this.live,
@@ -263,6 +272,8 @@ export class NearGround {
       uNB: { value: this.texB },
       uNX: { value: this.texX },
       uTread: { value: this.tread },
+      uTreadAt: { value: this.place },
+      uPrint: { value: treadPrints() },
       uNRect: { value: new THREE.Vector3(0, 0, 0) }
     };
 
@@ -332,6 +343,7 @@ export class NearGround {
       this.oz = Math.round(cz / TILE) * TILE;
       for (let tz = 0; tz < TILES; tz++) for (let tx = 0; tx < TILES; tx++) this.fillTile(this.ox + tx * TILE, this.oz + tz * TILE);
       this.dT.fill(0);
+      this.dP.fill(0);
       this.fullUpload = true;
       this.ready = true;
       this.mesh.visible = true;
@@ -396,6 +408,8 @@ export class NearGround {
       const o = ((tz * n + r) * TREAD_N + tx * n) * 2;
       this.dT.fill(0, o, o + n * 2);
     }
+    const m = PLACE_N / TILES;
+    for (let r = 0; r < m; r++) { const o = ((tz * m + r) * PLACE_N + tx * m) * 4; this.dP.fill(0, o, o + m * 4); }
   }
 
   private node(lx: number, lz: number): number {
@@ -617,31 +631,61 @@ export class NearGround {
     if (imprint < 0.02 && smear < 0.04) return;
     this.onTrack?.(x0, z0, s.x, s.z, s.tireWidthM, Math.max(imprint, smear * 0.8), Math.min(s.sinkageM, this.soft[cell]));
 
+    // A crawling wheel moves less than a cell per step: it goes on from its last print
+    const last = s.wheelIndex === undefined ? null : this.printed[s.wheelIndex], from = this.from;
+    if (last) { from.x = last.x; from.z = last.z; from.turn = last.turn; }
+    if (last && Math.hypot(s.x - last.x, s.z - last.z) < 0.5) { x0 = last.x; z0 = last.z; }
     const dx = s.x - x0, dz = s.z - z0, len = Math.hypot(dx, dz);
-    if (len < TREAD_CELL * 0.5 && slip < 0.2) return;
+    if (len < TREAD_CELL * 0.5 && slip < 0.2) { if (last && last.x > 1e8) { last.x = x0; last.z = z0; } return; }
+    if (last) { last.x = s.x; last.z = s.z; }
     const steps = Math.max(1, Math.ceil(len / TREAD_CELL));
     const halfW = s.tireWidthM * 0.5, latSteps = Math.ceil(halfW / (TREAD_CELL * 0.8));
-    const lx = -s.fwdZ, lz = s.fwdX;
+    const lx = s.fwdZ, lz = -s.fwdX; // towards +X of the wheel
+    const im = Math.min(1, imprint * (paved ? 1.5 : 1)) * 255, sm = smear * 220;
     for (let k = 0; k <= steps; k++) {
       const cx = x0 + (dx * k) / steps, cz = z0 + (dz * k) / steps;
-      const along = cx * s.fwdX + cz * s.fwdZ;
       for (let j = -latSteps; j <= latSteps; j++) {
         const l = (j / latSteps) * halfW;
         const tx = Math.floor((cx + lx * l) / TREAD_CELL) & (TREAD_N - 1);
         const tz = Math.floor((cz + lz * l) / TREAD_CELL) & (TREAD_N - 1);
-        // Staggered M/T blocks: alternating shoulder lugs around a centre rib.
-        const phase = along / 0.135 + (l > 0 ? 0.5 : 0) + Math.abs(l) * 2.2;
-        const lug = phase - Math.floor(phase) < 0.56 ? 1 : 0.22;
-        const edge = Math.abs(j) === latSteps ? 0.6 : 1;
         const o = (tz * TREAD_N + tx) * 2;
-        const im = imprint * (paved ? 1 : lug) * edge * 255;
-        const sm = smear * lug * edge * 220;
         if (im > this.dT[o]) this.dT[o] = im;
         if (sm > this.dT[o + 1]) this.dT[o + 1] = sm;
         this.dirtyTread[(tz >> 6) * TILES + (tx >> 6)] = 1;
       }
     }
+
+    // Which part of the tread lay on each spot. A sliding wheel wipes its own print
+    const kind = Math.min(2, Math.max(0, s.tread ?? 0)) as TreadKind, repeat = s.repeatM ?? TREADS[kind].length, sharp = 1 - smooth(0.4, 1.0, slip) * 0.7;
+    // The pattern goes on where the print it is added to ended, so it never jumps: not in bends, not when the wheel spins
+    const on = (dx * s.fwdX + dz * s.fwdZ) / repeat, own = last && x0 === from.x && z0 === from.z;
+    const turn = own ? (from.turn + on) % 1 : (this.phaseAt(x0, z0, s, kind, repeat) ?? (this.phaseAt(s.x, s.z, s, kind, repeat) ?? on) - on) + on;
+    if (last) last.turn = turn;
+    const rim = halfW + PLACE_CELL * 1.5, C = PLACE_CELL, len2 = Math.max(1e-9, len * len);
+    const ix1 = Math.floor((Math.max(x0, s.x) + rim) / C), iz1 = Math.floor((Math.max(z0, s.z) + rim) / C);
+    for (let iz = Math.floor((Math.min(z0, s.z) - rim) / C); iz <= iz1; iz++) for (let ix = Math.floor((Math.min(x0, s.x) - rim) / C); ix <= ix1; ix++) {
+      const px = (ix + 0.5) * C, pz = (iz + 0.5) * C, q = clamp(((px - x0) * dx + (pz - z0) * dz) / len2, 0, 1);
+      const ex = px - x0 - dx * q, ez = pz - z0 - dz * q, lat = ex * lx + ez * lz, a = Math.abs(lat);
+      if (a > rim || Math.abs(ex * s.fwdX + ez * s.fwdZ) > C * 1.1) continue;
+      const tx = ix & (PLACE_N - 1), tz = iz & (PLACE_N - 1), o = (tz * PLACE_N + tx) * 4, D = this.dP;
+      // Beside the tyre only free ground is written, so that a neighbouring track keeps its print
+      if (a > halfW && D[o + 3] !== 0) continue;
+      const w = (turn + ((px - s.x) * s.fwdX + (pz - s.z) * s.fwdZ) / repeat) * Math.PI * 2;
+      D[o] = 127.5 + 127 * Math.cos(w) * sharp;
+      D[o + 1] = 127.5 + 127 * Math.sin(w) * sharp;
+      D[o + 2] = clamp(lat / halfW / LAT_RANGE * 0.5 + 0.5, 0, 1) * 255;
+      D[o + 3] = (kind + 1) * 50;
+      this.dirtyTread[(tz >> 5) * TILES + (tx >> 5)] = 1;
+    }
     this.anyDirty = true;
+  }
+
+  /** Which place of this tread is already printed here, null where there is none */
+  private phaseAt(x: number, z: number, s: WheelSoilStamp, kind: TreadKind, repeat: number): number | null {
+    const ix = Math.floor(x / PLACE_CELL), iz = Math.floor(z / PLACE_CELL), o = ((iz & (PLACE_N - 1)) * PLACE_N + (ix & (PLACE_N - 1))) * 4, D = this.dP;
+    if (D[o + 3] !== (kind + 1) * 50) return null;
+    const off = (x - (ix + 0.5) * PLACE_CELL) * s.fwdX + (z - (iz + 0.5) * PLACE_CELL) * s.fwdZ;
+    return Math.atan2(D[o + 1] - 127.5, D[o] - 127.5) / (Math.PI * 2) + off / repeat;
   }
 
   /** Forget every rut and track and rebuild the visible patch. */
@@ -651,6 +695,7 @@ export class NearGround {
     this.fine.clear();
     for (let i = 0; i < NG_N * NG_N; i++) this.dX[i * 4 + 3] = 0;
     this.dT.fill(0);
+    this.dP.fill(0);
     this.fullUpload = true;
   }
 
@@ -661,7 +706,7 @@ export class NearGround {
     this.fine.movePatch(this.ox, this.oz, NG_N - 20, NG_N - 20);
     this.fine.upload(renderer);
     if (this.fullUpload) {
-      for (const t of [this.texH, this.texA, this.texB, this.texX, this.tread]) t.needsUpdate = true;
+      for (const t of [this.texH, this.texA, this.texB, this.texX, this.tread, this.place]) t.needsUpdate = true;
       this.fullUpload = false;
       this.dirtyGround.fill(0); this.dirtyBiome.fill(0); this.dirtyTread.fill(0);
       this.anyDirty = false;
@@ -673,13 +718,13 @@ export class NearGround {
     if (!this.anyDirty || (!this.scrolled && now - this.lastFlush < 30)) return;
     this.lastFlush = now;
     this.scrolled = this.anyDirty = false;
-    this.uploadTiles(renderer, this.dirtyGround, TILE, [this.texH, this.texX]);
-    this.uploadTiles(renderer, this.dirtyBiome, TILE, [this.texA, this.texB]);
-    this.uploadTiles(renderer, this.dirtyTread, TILE * TREAD_PER_CELL, [this.tread]);
+    this.uploadTiles(renderer, this.dirtyGround, [this.texH, this.texX]);
+    this.uploadTiles(renderer, this.dirtyBiome, [this.texA, this.texB]);
+    this.uploadTiles(renderer, this.dirtyTread, [this.tread, this.place]);
   }
 
   /** Uploads dirty tiles, merged into as few rectangles as possible. */
-  private uploadTiles(renderer: THREE.WebGLRenderer, dirty: Uint8Array, px: number, textures: THREE.DataTexture[]): void {
+  private uploadTiles(renderer: THREE.WebGLRenderer, dirty: Uint8Array, textures: THREE.DataTexture[]): void {
     for (let z = 0; z < TILES; z++) {
       for (let x = 0; x < TILES; x++) {
         if (!dirty[z * TILES + x]) continue;
@@ -692,7 +737,7 @@ export class NearGround {
           if (!full) break;
         }
         for (let r = z; r < z1; r++) dirty.fill(0, r * TILES + x, r * TILES + x1);
-        for (const t of textures) uploadRect(renderer, t, x * px, z * px, (x1 - x) * px, (z1 - z) * px);
+        for (const t of textures) { const px = t.image.width / TILES; uploadRect(renderer, t, x * px, z * px, (x1 - x) * px, (z1 - z) * px); }
       }
     }
   }
@@ -700,6 +745,6 @@ export class NearGround {
   dispose(): void {
     for (const b of this.blocks) b.geometry.dispose();
     this.fine.dispose();
-    for (const t of [this.texH, this.texA, this.texB, this.texX, this.tread]) t.dispose();
+    for (const t of [this.texH, this.texA, this.texB, this.texX, this.tread, this.place]) t.dispose();
   }
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TREAD_PRINT_GLSL } from '../vehicles/treads';
 import { weatherSurface } from './atmosphere';
 import { roadStones } from './groundLayers';
 import { FAR_CUT } from './groundMaterial';
@@ -18,6 +19,8 @@ export interface RoadMaterialOptions {
   /** worn village road instead of a maintained main road */
   old?: boolean;
   tread: { value: THREE.Texture };
+  treadAt: { value: THREE.Texture };
+  print: { value: THREE.Texture };
   treadRect: { value: THREE.Vector3 };
   /** All tracks far around, see TrackMap */
   trackMap: THREE.Texture;
@@ -34,6 +37,8 @@ export function createRoadMaterial(o: RoadMaterialOptions): THREE.MeshStandardMa
   m.customProgramCacheKey = () => (o.old ? 'road-old' : 'road-main');
   m.onBeforeCompile = (s) => {
     s.uniforms.uTread = o.tread;
+    s.uniforms.uTreadAt = o.treadAt;
+    s.uniforms.uPrint = o.print;
     s.uniforms.uNRect = o.treadRect;
     s.uniforms.uTrk = { value: o.trackMap };
     s.uniforms.uFarCut = { value: o.farCut };
@@ -44,6 +49,7 @@ export function createRoadMaterial(o: RoadMaterialOptions): THREE.MeshStandardMa
       .replace('#include <common>', `#include <common>
         varying vec4 vLane; varying float vAlong; varying vec2 vRoadXZ;
         uniform sampler2D uTread; uniform sampler2D uTrk; uniform vec3 uNRect; uniform vec3 uFarCut;
+        ${TREAD_PRINT_GLSL}
         float rdRough; float rdFlat; vec3 rdStone;
         float band(float x, float w, float aa) { return 1.0 - smoothstep(w - aa, w + aa, abs(x)); }`)
       .replace('#include <map_fragment>', `
@@ -114,8 +120,9 @@ export function createRoadMaterial(o: RoadMaterialOptions): THREE.MeshStandardMa
         vec3 grit = mix(vec3(0.19, 0.150, 0.105), vec3(0.33, 0.285, 0.225), wxNoise(vRoadXZ * 9.0) * 0.6 + mid * 0.4) * (0.75 + stone.r * 2.2);
         c = mix(c, grit, verge);
         diffuseColor.rgb = c;
-        vec2 tr = texture2D(uTread, vRoadXZ / 48.0).rg, rd = abs(vRoadXZ - uNRect.xy);
+        vec2 tr = texture2D(uTread, vRoadXZ / 48.0).rg, rd = abs(vRoadXZ - uNRect.xy), rdPx = fwidth(vRoadXZ);
         if (max(rd.x, rd.y) < uNRect.z) {
+          if (max(tr.r, tr.g) > 0.02 && rdD < 45.0) { float pr = treadPrint(vRoadXZ, max(rdPx.x, rdPx.y)).x; tr *= vec2(mix(0.4, 1.0, pr), mix(0.2, 1.0, pr)); }
           diffuseColor.rgb *= 1.0 - tr.r * 0.72;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.085, 0.056, 0.032), tr.g * 0.9);
         }

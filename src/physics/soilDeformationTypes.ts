@@ -35,6 +35,10 @@ export interface WheelSoilStamp {
   mudCoat: number;
   /** Physics substep dt (s) */
   dt: number;
+  /** Which tread rolls here (see treads.ts), 0 when not told */
+  tread?: number;
+  /** How long one repeat of the tread is (m) */
+  repeatM?: number;
   // --- exact tyre geometry; only the locally simulated vehicle fills these in -----------------------------------
   wheelIndex?: number;
   hubX?: number;

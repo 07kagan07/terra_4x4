@@ -1,6 +1,6 @@
 import type { WheelSoilStamp } from '../physics/soilDeformationTypes';
 
-const CELL = 4, WIDTH = 9;
+const CELL = 4, WIDTH = 10;
 /** About a quarter of an hour of three trucks driving without a pause */
 const MOST = 150000;
 /** Cells around the truck that are looked at, and how long one frame may spend on them */
@@ -11,7 +11,7 @@ const REACH = 5, BUDGET_MS = 1.5;
  * into the ground as soon as one gets there.
  */
 export class FarTracks {
-  /** x, z, previous x, previous z, heading x, heading z, depth, tyre width, mud on the tyre in turn */
+  /** x, z, previous x, previous z, heading x, heading z, depth, tyre width, mud on the tyre, tread in turn */
   private readonly cells = new Map<string, number[]>();
   private count = 0;
 
@@ -21,7 +21,7 @@ export class FarTracks {
     const key = `${Math.floor(s.x / CELL)}/${Math.floor(s.z / CELL)}`;
     let c = this.cells.get(key);
     if (!c) this.cells.set(key, (c = []));
-    c.push(s.x, s.z, s.prevX, s.prevZ, s.fwdX, s.fwdZ, s.sinkageM, s.tireWidthM, s.mudCoat);
+    c.push(s.x, s.z, s.prevX, s.prevZ, s.fwdX, s.fwdZ, s.sinkageM, s.tireWidthM, s.mudCoat, s.tread ?? 0);
     this.count++;
     // The oldest places are forgotten first
     while (this.count > MOST) {
@@ -42,7 +42,7 @@ export class FarTracks {
       if (!has(x0, z0) || !has(x0 + CELL, z0) || !has(x0, z0 + CELL) || !has(x0 + CELL, z0 + CELL)) continue;
       while (c.length > 0) {
         if (performance.now() > end) return;
-        [s.x, s.z, s.prevX, s.prevZ, s.fwdX, s.fwdZ, s.sinkageM, s.tireWidthM, s.mudCoat] = c.splice(c.length - WIDTH, WIDTH);
+        [s.x, s.z, s.prevX, s.prevZ, s.fwdX, s.fwdZ, s.sinkageM, s.tireWidthM, s.mudCoat, s.tread] = c.splice(c.length - WIDTH, WIDTH);
         this.count--;
         press(s);
       }

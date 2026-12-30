@@ -36,6 +36,7 @@ import { Ghost } from './game/ghost';
 import { arrowTo, farText, Jobs } from './game/jobs';
 import { Workshop } from './game/workshop';
 import { Records } from './game/records';
+import { treadOf } from './vehicles/treads';
 import { blowOf, lampReach, packUpgrades, tankOf, tuned, tyreGrip, type UpgradeId } from './game/upgrades';
 import { PhotoMode } from './ui/photoMode';
 import { lira, WorkPanel } from './ui/workPanel';
@@ -1330,6 +1331,7 @@ class OffroadProvingGroundApp {
     this.extras.set(this.jobs.cargoOnBoard?.id ?? null, own);
     this.physics.tyreGrip = own.has('atTires') || own.has('mudTires') ? (s) => tyreGrip(own, s) : null;
     this.physics.claws = own.has('mudTires');
+    this.physics.tread = treadOf(own);
     for (const s of this.visual.spotLights) s.distance = lampReach(own);
   }
 
@@ -3367,7 +3369,7 @@ class OffroadProvingGroundApp {
         const hx = w.worldHubPos.x, hz = w.worldHubPos.z, d = (ns.rd![i] = w.grounded && !yard ? this.world.sampleGround(hx, hz).rutDepth : -1);
         if (this.world.holdsTracks && !yard) {
           const f = this._netLocalHub.set(0, 0, 1).applyQuaternion(this.interpQuat), l = Math.hypot(f.x, f.z) || 1;
-          this.remotePlayers.history.wheel(`me/${i}`, hx, hz, f.x / l, f.z / l, d, this.physics.spec.tireWidth, w.mudCoat);
+          this.remotePlayers.history.wheel(`me/${i}`, hx, hz, f.x / l, f.z / l, d, this.physics.spec.tireWidth, w.mudCoat, this.physics.tread);
         }
       }
       ns.st = 0.5 * (this.interpSteer[0] + this.interpSteer[1]);

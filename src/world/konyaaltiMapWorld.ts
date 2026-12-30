@@ -715,7 +715,7 @@ export class KonyaaltiFeslikanWorld implements GameWorld {
 
 
     const makeRoadMat = (units: number, old = false) => {
-      const m = createRoadMaterial({ units, old, tread: this.near.uniforms.uTread, treadRect: this.near.uniforms.uNRect, trackMap: this.tracks.texture, farCut: this.backdropCut });
+      const m = createRoadMaterial({ units, old, tread: this.near.uniforms.uTread, treadAt: this.near.uniforms.uTreadAt!, print: this.near.uniforms.uPrint!, treadRect: this.near.uniforms.uNRect, trackMap: this.tracks.texture, farCut: this.backdropCut });
       this.ownedMats.push(m);
       return m;
     };

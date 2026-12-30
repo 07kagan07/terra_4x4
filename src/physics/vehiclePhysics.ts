@@ -4,6 +4,7 @@ import { AxleStress } from './axleStress';
 import { gripScale, soaked } from '../world/groundWetness';
 import { SOIL_PROFILES, computeTireSoilForces, SurfaceType, TireSoilInput, TireSoilOutput } from './terramechanics';
 import { WheelSoilStamp } from './soilDeformationTypes';
+import { repeatsOf, ROAD, type TreadKind } from '../vehicles/treads';
 import {
   HeightQueryWorld,
   Obstacle,
@@ -155,6 +156,8 @@ export class VehiclePhysics {
   tyreGrip: ((surface: string) => number) | null = null;
   /** Mud tyres: the only ones that hold on a slick ramp */
   claws = false;
+  /** Its print in the ground, see treads.ts */
+  tread: TreadKind = ROAD;
   /** Goods in the bed: mass and place in the body frame. */
   loadKg = 0;
   readonly loadPos = new THREE.Vector3();
@@ -1189,6 +1192,9 @@ export class VehiclePhysics {
         stamp.slipRatio = w.slipRatio;
         stamp.wheelSpeedMs = wheelSpeedMs;
         stamp.spinAngle = w.spinAngle;
+        const repeats = repeatsOf(this.tread, tireR);
+        stamp.tread = this.tread;
+        stamp.repeatM = (Math.PI * 2 * tireR) / repeats;
         stamp.surface = w.surface;
         stamp.mudCoat = w.mudCoat;
         stamp.dt = dt;
