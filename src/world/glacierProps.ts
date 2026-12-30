@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { UNLIT, weatherSurface } from '../render/atmosphere';
 import type { GlacierTrail, Site } from './glacierTrail';
+import { buildMaterial, make, Build, placed, raise, type P3, type Placed } from './buildKit';
+import { house } from './houseKit';
 import { valueNoise } from './nearGround';
+import { cairn, campfire, domeTent, flag, groomer, iceHole, iceHut, logPile, snowman, wreckedPlane } from './propKit';
 import { clamp, hash, smooth } from './trailCourse';
 import { pondSurface } from './pond';
 
@@ -10,7 +13,8 @@ import { pondSurface } from './pond';
 
 type Geo = THREE.BufferGeometry;
 type Top = (x: number, z: number) => number;
-const WOOD = 0x6d5138, DARK = 0x3a2c20, SNOW = 0xe6edf4, STEEL = 0x8d969d, STONE = 0x6f6d69;
+type Stand = (list: Placed[], name: string) => THREE.Mesh;
+const SNOW = 0xe6edf4, STONE = 0x6f6d69;
 
 /** One colour for a whole part; the merged meshes carry colours instead of textures. */
 function tint(g: Geo, hex: number): Geo {
@@ -36,7 +40,6 @@ function capped(g: Geo, side: number, up: number, from = 0.45, low = 0, round = 
   q.setAttribute('color', new THREE.BufferAttribute(a, 3));
   return q;
 }
-const box = (w: number, h: number, d: number, hex: number, x = 0, y = 0, z = 0): Geo => tint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex);
 const rod = (r0: number, r1: number, h: number, hex: number, x = 0, y = 0, z = 0, n = 8): Geo => tint(new THREE.CylinderGeometry(r0, r1, h, n).translate(x, y, z), hex);
 /** Grain for rock and ice made in the shader: `scale` cells per metre, `bands` for the layers of old ice */
 function grain<T extends THREE.MeshStandardMaterial>(mat: T, scale: number, depth: number, bands: number): T {
@@ -124,7 +127,8 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
   const ice = grain(weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38 })), 0.8, 0.45, 1);
   // Lamplight behind the windows of the hut
   const lit = new THREE.MeshStandardMaterial({ color: 0xffd98a, emissive: 0xffa53a, emissiveIntensity: 0.55, roughness: 0.4 });
-  const mats: THREE.Material[] = [paint, cloth, rough, ice, lit];
+  const kit = buildMaterial(0xb9c4cc, 0.4, 0.4), mats: THREE.Material[] = [paint, cloth, rough, ice, lit, kit];
+  const stand: Stand = (list, name) => { const m = raise(list, kit, name); geos.push(m.geometry); group.add(m); return m; };
   const add = (parts: Geo[], mat: THREE.Material, name: string, shadow = true): THREE.Mesh => {
     const g = mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)), false)!, m = new THREE.Mesh(g, mat);
     geos.push(g);
@@ -173,14 +177,14 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
 
   // Ice screws and posts for the winch where no tree stands
   for (const q of t.sections) if (q.kind === 'powder' || q.kind === 'crevasse' || q.kind === 'avalanche' || q.kind === 'firn' || q.kind === 'sastrugi' || q.kind === 'slush' || q.kind === 'ridge' || q.kind === 'moraine') {
-    const stakes: Geo[] = [];
+    const stakes: Placed[] = [];
     for (let s = q.from + 16, i = 0; s < q.to; s += 21, i++) {
       const p = t.pointAt(s, (i & 1 ? 1 : -1) * (t.widthAt(s) + 2.6)), y = top(p.x, p.z);
-      stakes.push(rod(0.09, 0.11, 1.5, 0x9c2a1c, p.x, y + 0.45, p.z), rod(0.115, 0.115, 0.16, 0xe8e2d2, p.x, y + 1.0, p.z));
+      stakes.push(placed(make(i, (b) => { b.use('wood', 0x7a5c44).turn([[0.12, -0.5], [0.1, 1.12], [0.1, 1.12], [0.03, 1.18]], 9, 0.05).use('paint', 0x9c2a1c).turn([[0.112, 0.75], [0.108, 1.02]], 9).use('paint', 0xd8d2c0).turn([[0.111, 0.88], [0.11, 0.96]], 9); b.use('snow', SNOW).turn([[0.1, 1.13], [0.06, 1.21], [0, 1.23]], 8); }), p.x, y, p.z, i));
       t.winchAnchors.push({ id: `stake-${q.id}-${i}`, position: new THREE.Vector3(p.x, y + 0.75, p.z), kind: 'post' });
       solid(p.x, p.z, 1.2, 0.12);
     }
-    add(stakes, paint, 'WinchStakes');
+    if (stakes.length) stand(stakes, 'WinchStakes');
   }
 
   // Stones along the moraine, blocks of snow beside the avalanche
@@ -248,50 +252,44 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
   // --- things people left here ---
   // Mountain hut with a smoking chimney
   if (site.hut) {
-    const o = site.hut, y = top(o.x, o.z) - 0.25, roof = (e: number): Geo => tint(new THREE.BoxGeometry(4.6, 0.34, 8.6).rotateZ(-e * 0.62).translate(e * 1.72, 4.05, 0), SNOW);
-    const gable = new THREE.Shape([new THREE.Vector2(-3, 0), new THREE.Vector2(3, 0), new THREE.Vector2(0, 2.1)]);
-    const parts: Geo[] = [box(6, 3, 7, 0x7a5636, 0, 1.5, 0), tint(new THREE.ExtrudeGeometry(gable, { depth: 7, bevelEnabled: false }).translate(0, 3, -3.5), 0x6a4a2f), roof(-1), roof(1), box(1.1, 0.7, 7.4, 0x77736b, 0, 0.1, 0), box(6.3, 0.8, 7.3, 0x77736b, 0, 0.15, 0),
-      box(0.8, 2.6, 0.8, 0x6b645d, 1.7, 5, -1.6), box(1.0, 0.18, 1.0, SNOW, 1.7, 6.35, -1.6), box(1.1, 2.1, 0.12, DARK, -0.4, 1.45, 3.54)];
-    const glass: Geo[] = [];
-    for (let k = 0; k < 6; k++) parts.push(box(6.06, 0.05, 7.06, 0x54391f, 0, 0.8 + k * 0.4, 0));
-    for (const [x, z, w, d] of [[1.7, 3.54, 1.2, 0.1], [-3.03, 1.2, 0.1, 1.3], [-3.03, -1.6, 0.1, 1.3], [3.03, 0, 0.1, 1.4]]) glass.push(box(w, 1.0, d, 0xffd98a, x, 1.85, z)), parts.push(box(w + (d < w ? 0.25 : 0.05), 0.12, d + (d < w ? 0.05 : 0.25), 0xe9e2d2, x, 1.3, z));
-    for (let k = 0; k < 9; k++) parts.push(tint(new THREE.CylinderGeometry(0.17, 0.17, 1.1, 7).rotateZ(Math.PI / 2).translate(3.8, 0.35 + Math.floor(k / 3) * 0.33, -2.6 + (k % 3) * 0.36), k & 1 ? WOOD : 0x86684a));
-    add(place(parts, o.x, y, o.z, o.yaw), paint, 'Hut');
+    const o = site.hut, high = Math.max(...[[-3, -3.5], [3, -3.5], [3, 3.5], [-3, 3.5], [0, 4.2]].map(([u, v]) => top(o.x + Math.cos(o.yaw) * u + Math.sin(o.yaw) * v, o.z - Math.sin(o.yaw) * u + Math.cos(o.yaw) * v))), y = Math.min(high, top(o.x, o.z) + 0.8) - 0.2, home = house({ w: 6, l: 7, h: 2.85, walls: 'log', wall: 0x7a5c40, roof: 0x5b4a3e, snow: true, seed: 21, deep: 2.2 }), glass: Geo[] = [];
+    stand([placed(home, o.x, y, o.z, o.yaw)], 'Hut');
+    // The light of the room behind the curtains, brighter below
+    for (const { m, w, h } of home.panes) {
+      const g = new THREE.PlaneGeometry(w * 0.5, h * 0.96).applyMatrix4(m).toNonIndexed();
+      g.deleteAttribute('uv');
+      glass.push(g);
+    }
     add(place(glass, o.x, y, o.z, o.yaw), lit, 'HutWindows', false);
     solid(o.x, o.z, 5, 0, 3.2, 3.7, o.yaw);
-    group.add(smoke(o.x + Math.cos(o.yaw) * 1.7 - Math.sin(o.yaw) * 1.6, y + 6.4, o.z - Math.sin(o.yaw) * 1.7 - Math.cos(o.yaw) * 1.6, geos, mats));
+    group.add(smoke(o.x + Math.cos(o.yaw) * 1.32 - Math.sin(o.yaw) * 1.4, y + 6.05, o.z - Math.sin(o.yaw) * 1.32 - Math.cos(o.yaw) * 1.4, geos, mats));
   }
   // Chair lift beside the road and the piste
   if (t.part('lift') && t.part('jumps')) {
-    const from = t.part('lift').from + 20, to = t.part('jumps').to - 25, n = 11, tops: THREE.Vector3[] = [], steel: Geo[] = [], along = new THREE.Vector3();
+    const from = t.part('lift').from + 20, to = t.part('jumps').to - 25, n = 11, tops: THREE.Vector3[] = [], along = new THREE.Vector3(), lift: Placed[][] = [[], [], [], []];
     const a = t.pointAt(from, 15), b = t.pointAt(to, 15), yaw = Math.atan2(b.x - a.x, b.z - a.z), rx = Math.cos(yaw), rz = -Math.sin(yaw);
     for (let i = 0; i < n; i++) {
       const x = a.x + ((b.x - a.x) * i) / (n - 1), z = a.z + ((b.z - a.z) * i) / (n - 1), f = t.fix(x, z), y = top(x, z), H = 10.5;
       // The straight line of the lift may cross the way, but no pylon stands on it.
       if (f && f.d < f.hw + 2.2) { continue; }
-      steel.push(...place([rod(0.2, 0.32, H + 1, 0x4f6f86, 0, H / 2 - 0.5, 0, 10), box(5.6, 0.26, 0.34, 0x4f6f86, 0, H, 0), box(0.5, 0.3, 1.5, 0x2b3136, -2.6, H + 0.2, 0), box(0.5, 0.3, 1.5, 0x2b3136, 2.6, H + 0.2, 0), box(5.2, 0.12, 0.4, SNOW, 0, H + 0.18, 0), box(0.9, 0.5, 0.9, 0x8c8a86, 0, 0.1, 0), box(0.02, 0.5, 0.7, 0xf0c020, -0.34, 2.3, 0)], x, y, z, yaw));
+      lift[(i / 3) | 0].push(placed(make(i, (b) => pylon(b, H)), x, y, z, yaw));
       solid(x, z, H, 0.42);
       tops.push(new THREE.Vector3(x, y + H + 0.38, z));
     }
     for (let i = 0; i + 1 < tops.length; i++) for (const e of [-2.6, 2.6]) {
       const p = tops[i], q = tops[i + 1], L = p.distanceTo(q), sag = L * 0.022, K = 6, on = (u: number): THREE.Vector3 => new THREE.Vector3().lerpVectors(p, q, u).add(along.set(rx * e, -4 * sag * u * (1 - u), rz * e));
-      for (let k = 0; k < K; k++) {
-        const c0 = on(k / K), c1 = on((k + 1) / K), l = c0.distanceTo(c1), m = new THREE.Matrix4().lookAt(c0, c1, new THREE.Vector3(0, 1, 0)).setPosition((c0.x + c1.x) / 2, (c0.y + c1.y) / 2, (c0.z + c1.z) / 2);
-        steel.push(tint(new THREE.BoxGeometry(0.045, 0.045, l), 0x20262b).applyMatrix4(m));
-      }
-      for (let k = 0; k < Math.floor(L / 21); k++) {
-        const c = on((k + 0.5) / Math.floor(L / 21));
-        steel.push(...place([box(0.06, 2.0, 0.06, STEEL, 0, -1.0, 0), box(1.7, 0.07, 0.5, 0x9c2a1c, 0, -2.0, 0.1), box(1.7, 0.6, 0.06, 0x9c2a1c, 0, -1.7, -0.18), box(1.7, 0.05, 0.05, STEEL, 0, -1.55, 0.35), box(1.6, 0.06, 0.45, SNOW, 0, -1.94, 0.1)], c.x, c.y, c.z, yaw + (e > 0 ? 0 : Math.PI)));
-      }
+      const m = lift[Math.min(3, (i / 3) | 0)], o = p.clone().lerp(q, 0.5), P = (v: THREE.Vector3): P3 => [v.x - o.x, v.y - o.y + 20, v.z - o.z];
+      m.push(placed(make(i, (b) => { b.use('plain', 0x1c2124, 0.5); for (let k = 0; k < K; k++) b.rod(P(on(k / K)), P(on((k + 1) / K)), 0.024, 0.024, 4, false); }), o.x, o.y - 20, o.z));
+      for (let k = 0; k < Math.floor(L / 21); k++) { const c = on((k + 0.5) / Math.floor(L / 21)); m.push(placed(make(k, chair), c.x, c.y - 20, c.z, yaw + (e > 0 ? 0 : Math.PI))); }
     }
     // Valley and top station
     for (const p of [tops[0], tops[tops.length - 1]]) {
       const e = p === tops[0] ? -1 : 1, x = p.x + Math.sin(yaw) * 9 * e, z = p.z + Math.cos(yaw) * 9 * e, y = top(x, z), f = t.fix(x, z);
       if (f && f.d < f.hw + 7) continue;
-      steel.push(...place([box(7, 3.4, 5, 0x35586e, 0, 1.4, 0), box(7.6, 0.4, 5.8, SNOW, 0, 3.3, 0), box(1.6, 1.0, 0.1, 0xffd98a, 1.4, 1.8, 2.53), box(1.6, 1.0, 0.1, 0xffd98a, 1.4, 1.8, -2.53), tint(new THREE.CylinderGeometry(2.6, 2.6, 0.3, 18).translate(0, 5.2, 0), 0xb0331f), rod(0.25, 0.25, 2.2, STEEL, 0, 4.3, 0)], x, y, z, yaw));
+      lift[e < 0 ? 0 : 3].push(placed(make(e + 5, liftStation), x, y, z, yaw));
       solid(x, z, 4, 0, 3.6, 2.7, yaw);
     }
-    add(steel, paint, 'SkiLift');
+    for (const part of lift) if (part.length) stand(part, 'SkiLift');
     // Slalom gates beside the jumps
     const gates: Geo[] = [], j = t.part('jumps');
     for (let s = j.from + 20, i = 0; s < j.to - 10; s += 26, i++) for (const e of [-1, 1]) {
@@ -302,64 +300,90 @@ export function decorateGlacier(t: GlacierTrail, group: THREE.Group, top: Top, w
   }
   // A snow groomer that did not make it
   if (site.groomer) {
-    const o = site.groomer, y = top(o.x, o.z), red = 0xc4331f, parts: Geo[] = [box(2.3, 1.0, 4.6, red, 0, 1.35, 0), box(2.1, 1.35, 1.7, 0x22303a, 0, 2.4, 0.9), box(2.2, 0.14, 1.8, red, 0, 3.12, 0.9), box(2.0, 0.6, 2.2, 0xa92a19, 0, 2.0, -1.2), box(1.9, 0.18, 2.0, SNOW, 0, 2.36, -1.2), box(2.1, 0.12, 1.7, SNOW, 0, 3.24, 0.9), rod(0.09, 0.09, 0.3, 0xf08a1c, 0.7, 3.4, 0.5)];
-    for (const e of [-1, 1]) {
-      parts.push(box(1.05, 0.85, 4.9, 0x17191b, e * 1.65, 0.6, 0));
-      for (let k = 0; k < 13; k++) parts.push(box(1.12, 0.06, 0.1, STEEL, e * 1.65, 1.05, -2.3 + k * 0.385));
-      parts.push(box(0.16, 0.3, 0.12, 0xfff2c4, e * 0.75, 1.55, 2.33));
-    }
-    parts.push(tint(new THREE.BoxGeometry(4.9, 1.15, 0.16).rotateX(-0.22).translate(0, 0.75, 3.4), 0xd8a21c), box(0.2, 0.2, 1.2, STEEL, -0.7, 0.8, 2.8), box(0.2, 0.2, 1.2, STEEL, 0.7, 0.8, 2.8), box(4.4, 0.35, 0.7, 0x2b3136, 0, 0.45, -3.0));
-    add(place(parts, o.x, y - 0.55, o.z, o.yaw, 0.16, 0.13), paint, 'Groomer');
+    const o = site.groomer, y = top(o.x, o.z);
+    stand([placed(make(1, groomer), o.x, y - 0.55, o.z, o.yaw, 0.16, 0.13)], 'Groomer');
     solid(o.x, o.z, 3, 0, 2.3, 3.4, o.yaw);
   }
   // Ice fishing on the lake
   if (site.fishing) {
-    const parts: Geo[] = [], o = site.fishing;
-    [[0, 0, 0.3, 0x2f7d6b], [8, 5, 1.2, 0xc4771f], [-7, 7, -0.5, 0x3b5f94]].forEach(([dx, dz, yaw, hex], i) => {
+    const parts: Placed[] = [], o = site.fishing;
+    [[0, 0, 0.3, 0x3f6f62], [8, 5, 1.2, 0xa8682c], [-7, 7, -0.5, 0x3b5f94]].forEach(([dx, dz, yaw, hex], i) => {
       const x = o.x + dx, z = o.z + dz, y = top(x, z);
-      parts.push(...place([box(2.6, 2.1, 2.2, hex, 0, 1.15, 0), tint(new THREE.BoxGeometry(3.0, 0.14, 2.7).rotateZ(0.12).translate(0, 2.32, 0), SNOW), box(0.75, 1.6, 0.06, 0xe9e2d2, -0.5, 0.95, 1.13), box(0.7, 0.5, 0.06, 0x22303a, 0.7, 1.45, 1.13), box(2.8, 0.14, 0.16, DARK, 0, 0.07, 0.8), box(2.8, 0.14, 0.16, DARK, 0, 0.07, -0.8), rod(0.06, 0.06, 1.0, 0x2b3136, 0.9, 2.7, -0.6)], x, y, z, yaw));
+      parts.push(placed(make(i, (b) => iceHut(b, hex)), x, y, z, yaw));
       solid(x, z, 2.3, 0, 1.35, 1.15, yaw);
       for (let k = 0; k < 2; k++) {
         const hx = x + Math.sin(yaw) * (3 + k * 1.8) + (k - 0.5) * 2.2, hz = z + Math.cos(yaw) * (3 + k * 1.8), hy = top(hx, hz);
-        parts.push(tint(new THREE.CylinderGeometry(0.3, 0.3, 0.02, 16).translate(hx, hy + 0.012, hz), 0x0c2027), tint(new THREE.TorusGeometry(0.36, 0.07, 5, 14).rotateX(Math.PI / 2).translate(hx, hy + 0.03, hz), SNOW), rod(0.17, 0.17, 0.42, [0xc8261d, 0xe0b020][k], hx + 0.75, hy + 0.21, hz + 0.2), tint(new THREE.CylinderGeometry(0.012, 0.02, 1.2, 5).rotateZ(0.9).translate(hx + 0.42, hy + 0.5, hz), DARK));
+        parts.push(placed(make(i * 2 + k, (b) => iceHole(b, [0xb3281e, 0xc79a20][k])), hx, hy, hz));
       }
-      if (i === 0) parts.push(rod(0.03, 0.03, 3.4, STEEL, x - 1.7, y + 1.7, z), tint(new THREE.BoxGeometry(1.1, 0.65, 0.03).translate(x - 1.12, y + 3.0, z), 0xc8261d));
+      if (i === 0) parts.push(placed(make(9, (b) => flag(b, 0xb3231b, 3.4, 1.1, 0.65)), x - 1.7, y, z));
     });
-    add(parts, paint, 'FishingCamp');
+    stand(parts, 'FishingCamp');
   }
   // An old aeroplane, half swallowed by the glacier
   if (site.plane) {
-    const o = site.plane, y = top(o.x, o.z), skin = 0xb9c0c4, red = 0xb5382a, parts: Geo[] = [];
-    parts.push(tint(new THREE.CylinderGeometry(1.15, 1.15, 6.5, 14).rotateX(Math.PI / 2).translate(0, 0, 0), skin), tint(new THREE.CylinderGeometry(1.15, 0.35, 5.5, 14).rotateX(-Math.PI / 2).translate(0, 0.25, -6), skin), tint(new THREE.SphereGeometry(1.15, 14, 8).scale(1, 0.95, 1.4).translate(0, 0, 3.25), red),
-      tint(new THREE.CylinderGeometry(1.17, 1.17, 0.5, 14).rotateX(Math.PI / 2).translate(0, 0, -1.6), red), box(1.5, 0.55, 0.9, 0x1c262c, 0, 0.85, 3.1),
-      tint(new THREE.BoxGeometry(8.5, 0.22, 2.0).rotateY(0.14).translate(5, -0.35, 0.8), skin), tint(new THREE.BoxGeometry(4.2, 0.22, 1.9).rotateZ(-0.35).rotateY(-0.3).translate(-3, -0.4, 0.7), skin), tint(new THREE.BoxGeometry(1.4, 0.24, 1.96).rotateY(0.14).translate(8.4, -0.35, 0.3), red),
-      tint(new THREE.BoxGeometry(0.16, 2.5, 1.6).rotateX(-0.25).translate(0, 1.6, -8.1), red), box(4.4, 0.14, 1.1, skin, 0, 0.5, -8.0), tint(new THREE.CylinderGeometry(0.55, 0.5, 2.0, 12).rotateX(Math.PI / 2).translate(4.2, -0.3, 1.9), 0x7d868b));
-    for (let k = 0; k < 6; k++) for (const e of [-1, 1]) parts.push(box(0.06, 0.34, 0.42, 0x1c262c, e * 1.13, 0.3, 2.0 - k * 0.85));
-    parts.push(box(1.6, 0.16, 5, SNOW, 0, 1.12, -0.6), tint(new THREE.SphereGeometry(2.4, 12, 7).scale(1.3, 0.42, 1.5).translate(-1.2, -1.1, -2.5), SNOW));
-    add(place(parts, o.x, y + 0.55, o.z, o.yaw, 0.12, 0.16), paint, 'PlaneWreck');
+    const o = site.plane, y = top(o.x, o.z);
+    stand([placed(make(2, wreckedPlane), o.x, y + 0.55, o.z, o.yaw, 0.12, 0.16)], 'PlaneWreck');
     solid(o.x, o.z, 2.2, 0, 1.3, 7, o.yaw);
     solid(o.x + Math.cos(o.yaw) * 5, o.z - Math.sin(o.yaw) * 5, 1, 0, 4, 1.1, o.yaw);
   }
   // Cairns on the windy ridge, one large with prayer flags on the highest point
   if (t.part('ridge')) {
-    const parts: Geo[] = [], q = t.part('ridge');
+    const parts: Placed[] = [], q = t.part('ridge');
     for (let i = 0; i < 6; i++) {
       const s = q.from + (q.to - q.from) * (0.1 + i * 0.16), p = t.pointAt(s, (i & 1 ? 1 : -1) * (t.widthAt(s) + 2.6)), y = top(p.x, p.z), big = i === 3 ? 1.7 : 1;
-      for (let k = 0; k < 7; k++) { const r = (0.52 - k * 0.06) * big; parts.push(tint(new THREE.IcosahedronGeometry(r, 0).scale(1, 0.5, 1).rotateY(k * 1.3).translate(p.x + (hash(i, k) - 0.5) * 0.12, y + (0.1 + k * 0.32) * big, p.z + (hash(k, i) - 0.5) * 0.12), [STONE, 0x84817b, 0x5c5a57][k % 3])); }
+      parts.push(placed(make(i, (b) => cairn(b, big, STONE)), p.x, y, p.z, i));
       solid(p.x, p.z, 2 * big, 0.5 * big);
       if (i === 3) {
-        parts.push(rod(0.05, 0.06, 5.4, WOOD, p.x, y + 4.4, p.z));
-        for (let k = 0; k < 16; k++) for (const e of [-1, 1]) {
-          const u = (k + 1) / 17, a = p.heading + e * 1.9, x = p.x + Math.sin(a) * u * 9, z = p.z + Math.cos(a) * u * 9, h = y + 7 - u * 6.2 - Math.sin(u * 3.14) * 0.6;
-          parts.push(tint(new THREE.BoxGeometry(0.34, 0.3, 0.02).rotateY(a + 1.57).translate(x, h, z), [0x2a62b8, 0xf0f0ea, 0xc8261d, 0x2f8a4e, 0xe6b422][k % 5]));
-        }
+        // Prayer flags on two ropes
+        parts.push(placed(make(30, (b) => {
+          b.use('wood', 0x6d5138).rod([0, 1.7, 0], [0, 7.1, 0], 0.06, 0.05, 7);
+          for (const e of [-1, 1]) {
+            const a = p.heading + e * 1.9, P = (u: number): P3 => [Math.sin(a) * u * 9, 7 - u * 6.2 - Math.sin(u * 3.14) * 0.6, Math.cos(a) * u * 9];
+            b.use('plain', 0xb8a684, 0.9); for (let k = 0; k < 8; k++) b.rod(P(k / 8), P((k + 1) / 8), 0.008, 0.008, 4, false);
+            for (let k = 0; k < 16; k++) { const c = P((k + 1) / 17), d = P((k + 1.75) / 17); b.use('cloth', [0x2a5a9c, 0xdedcd2, 0xa8281f, 0x2f7a46, 0xc99a26][k % 5]).patch(2, 3, (u, v) => { const s = 0.06 * (1 - v) * Math.sin(k * 1.7 + u * 3); return [c[0] + (d[0] - c[0]) * u + s, c[1] + (d[1] - c[1]) * u - 0.32 * (1 - v), c[2] + (d[2] - c[2]) * u + s]; }, { both: true, swing: () => 0.25 }); }
+          }
+        }), p.x, y, p.z));
       }
     }
-    add(parts, paint, 'Cairns');
+    stand(parts, 'Cairns');
   }
 
-  if (!t.net) camp(t, group, add, solid, top, paint, cloth, rough, textures, mats);
+  if (!t.net) camp(t, group, stand, solid, top, textures, mats);
   return { geos, mats, textures };
+}
+
+/** Pylon of the lift: a tapered pipe with an arm, wheels for the rope on both sides, rungs */
+function pylon(b: Build, H: number): void {
+  b.use('concrete', 0x8c8a86).box(1, 0.75, 1, 0, -0.4, 0); b.use('paint', 0x4f6675).turn([[0.32, 0.3], [0.21, H]], 12).turn([[0.42, 0.35], [0.42, 0.42], [0.42, 0.42], [0.3, 0.42]], 12);
+  b.box(5.6, 0.26, 0.3, 0, H - 0.13, 0); for (const e of [-1, 1]) b.at(e * 0.9, H - 0.62, 0, 0, () => { b.box(1.7, 0.1, 0.12, 0, -0.05, 0); }, 0, -e * 0.55);
+  for (const e of [-2.6, 2.6]) {
+    b.use('plain', 0x2b3136, 0.6).box(0.12, 0.16, 1.9, e, H + 0.12, 0);
+    b.fine(() => { for (let k = 0; k < 6; k++) b.use('plain', k & 1 ? 0x3c4246 : 0x33393d, 0.5).at(e, H + 0.24, -0.8 + k * 0.32, 0, () => { b.turn([[0.13, -0.05], [0.13, 0.05]], 10).disc(0.13, 0.05, 1, 10).disc(0.13, -0.05, -1, 10); }, 0, Math.PI / 2); b.use('plain', 0x8d969d, 0.5).box(0.5, 0.04, 1.5, e * 0.86, H + 0.12, 0); });
+  }
+  b.fine(() => { b.use('plain', 0x8d969d, 0.45); for (let k = 0; k < 24; k++) b.box(0.36, 0.03, 0.03, 0, 1.6 + k * 0.36, 0.34 - k * 0.0045); b.use('plain', 0xd6a81e, 0.6).box(0.42, 0.5, 0.02, 0, 2.3, 0.31).use('plain', 0x1c1e20).box(0.07, 0.3, 0.01, 0, 2.4, 0.325); });
+  b.use('snow', SNOW).patch(12, 3, (u, v) => [(u - 0.5) * 5.3, H + 0.13 + [0, 0.12, 0.12, 0][Math.round(v * 3)] * Math.min(1, Math.min(u, 1 - u) * 10), [0.15, 0.1, -0.1, -0.15][Math.round(v * 3)]]);
+}
+/** Seat for two; it hangs 2 m below the rope, which runs 20 m above the origin */
+function chair(b: Build): void {
+  b.at(0, 20, 0, 0, () => {
+    b.use('plain', 0x8d969d, 0.4).box(0.09, 0.14, 0.4, 0, -0.08, 0).rod([0, 0, 0], [0, -1.25, 0.05], 0.028, 0.028, 6).rod([0, -1.25, 0.05], [0, -1.4, -0.22], 0.028, 0.028, 6).rod([-0.86, -1.4, -0.22], [0.86, -1.4, -0.22], 0.026, 0.026, 6);
+    for (const e of [-0.86, 0.86]) b.rod([e, -1.4, -0.22], [e, -2.02, -0.16], 0.022, 0.022, 5).rod([e, -2.02, -0.16], [e, -2.02, 0.34], 0.022, 0.022, 5).rod([e, -1.72, -0.2], [e, -1.72, 0.32], 0.02, 0.02, 5);
+    b.use('boards', 0x9c3a2a); for (let k = 0; k < 4; k++) b.box(1.68, 0.035, 0.1, 0, -2.0, -0.08 + k * 0.125, { grain: 'x' }); for (let k = 0; k < 3; k++) b.box(1.68, 0.12, 0.03, 0, -1.88 + k * 0.15, -0.2, { grain: 'x' });
+    b.fine(() => { b.use('plain', 0x8d969d, 0.4).rod([-0.86, -1.6, 0.4], [0.86, -1.6, 0.4], 0.018, 0.018, 5).rod([-0.8, -2.45, 0.42], [0.8, -2.45, 0.42], 0.018, 0.018, 5); for (const e of [-0.4, 0.4]) b.rod([e, -2.0, 0.35], [e, -2.45, 0.42], 0.015, 0.015, 5); });
+    b.use('snow', SNOW).patch(8, 3, (u, v) => [(u - 0.5) * 1.62, -1.96 + [0, 0.07, 0.08, 0.02][Math.round(v * 3)], 0.33 - v * 0.46]);
+  });
+}
+/** House of the lift, 7 x 5 m, open wheel for the rope on its roof */
+function liftStation(b: Build): void {
+  b.use('concrete', 0x8b8780).box(7.2, 1.1, 5.2, 0, -0.95, 0);
+  for (const [x, z, yaw, w] of [[0, 2.5, 0, 3.5], [3.5, 0, Math.PI / 2, 2.5], [0, -2.5, Math.PI, 3.5], [-3.5, 0, -Math.PI / 2, 2.5]]) b.at(x, 0, z, yaw, () => {
+    b.use('stone', 0x8f8a80).face([[-w, 0, 0.03], [w, 0, 0.03], [w, 1.1, 0.03], [-w, 1.1, 0.03]], [[0, 0], [w * 2, 0], [w * 2, 1.1], [0, 1.1]], [0.8, 0.8, 1, 1]); b.use('boards', 0x47667a).face([[-w, 1.1, 0], [w, 1.1, 0], [w, 3.15, 0], [-w, 3.15, 0]], [[0, 0], [0, w * 2], [2.05, w * 2], [2.05, 0]], [1, 1, 0.6, 0.6]);
+    b.use('paint', 0xcfcabb); for (const e of [-1, 1]) b.box(0.16, 3.1, 0.05, e * (w - 0.07), 0.05, 0.03); b.box(w * 2, 0.1, 0.09, 0, 1.06, 0.03);
+    if (w > 3) { b.use('plain', 0x16212a, 0.08).box(1.7, 1, 0.03, 1.4, 1.5, 0.01); b.use('paint', 0xcfcabb); for (const y of [1.42, 2.5]) b.box(1.9, 0.09, 0.08, 1.4, y, 0.03); for (const q of [-0.88, 0, 0.88]) b.box(0.08, 1, 0.07, 1.4 + q, 1.5, 0.03); b.use('paint', 0x5a3a2c).box(1, 2.05, 0.06, -1.6, 0.12, 0.02); b.use('paint', 0xcfcabb); for (const e of [-0.56, 0.56]) b.box(0.1, 2.2, 0.08, -1.6 + e, 0.1, 0.03); b.box(1.2, 0.1, 0.08, -1.6, 2.2, 0.03); }
+  });
+  b.use('sheet', 0x59636a).box(7.7, 0.12, 5.9, 0, 3.14, 0); b.use('paint', 0xcfcabb).box(7.76, 0.18, 5.96, 0, 3.0, 0);
+  b.use('snow', SNOW).patch(14, 11, (u, v) => { const k = Math.min(1, Math.min(u, 1 - u) * 15 + 0.05) * Math.min(1, Math.min(v, 1 - v) * 12 + 0.05); return [(u - 0.5) * 7.76, 3.26 + (0.32 + 0.07 * Math.sin(u * 9 + v * 5)) * k, (0.5 - v) * 5.96]; });
+  b.use('paint', 0x4f6675).turn([[0.3, 3.2], [0.26, 5.1]], 10); b.use('paint', 0xa8321f).at(0, 5.2, 0, 0, () => { b.turn([[2.35, -0.14], [2.62, -0.14], [2.62, -0.14], [2.52, 0], [2.62, 0.14], [2.62, 0.14], [2.35, 0.14], [2.35, 0.14], [2.35, -0.14]], 26); for (let k = 0; k < 6; k++) b.at(0, 0, 0, (k * Math.PI) / 3, () => { b.box(2.2, 0.12, 0.16, 1.25, -0.06, 0); }); b.turn([[0.35, -0.2], [0.35, 0.2], [0.35, 0.2], [0, 0.24]], 10); });
 }
 
 /** Soft puffs that drift up from a chimney. The clock runs in the shader. */
@@ -395,19 +419,21 @@ function smoke(x: number, y: number, z: number, geos: Geo[], mats: THREE.Materia
 }
 
 /** Start, finish and the camp between them */
-function camp(t: GlacierTrail, group: THREE.Group, add: (p: Geo[], m: THREE.Material, n: string) => THREE.Mesh, solid: (x: number, z: number, h: number, r: number, hx?: number, hz?: number, yaw?: number) => void,
-  top: Top, paint: THREE.Material, cloth: THREE.Material, rough: THREE.Material, textures: THREE.Texture[], mats: THREE.Material[]): void {
-  const wood: Geo[] = [], cloths: Geo[] = [], ice: Geo[] = [];
+function camp(t: GlacierTrail, group: THREE.Group, stand: Stand, solid: (x: number, z: number, h: number, r: number, hx?: number, hz?: number, yaw?: number) => void,
+  top: Top, textures: THREE.Texture[], mats: THREE.Material[]): void {
+  const list: Placed[] = [], gates: Placed[] = [];
+  /** Block sawn from hard snow */
+  const block = (b: Build, w: number, h: number, l: number, x: number, y: number, z: number, yaw: number, hex: number): unknown => b.use('snow', hex).tone(0.88 + b.rnd(x * 7 + y * 3 + z) * 0.14).box(w, h, l, x, y, z, { yaw, shade: [0.8, 1] }).use('snow', SNOW).box(w * 0.98, 0.07, l * 0.98, x, y + h, z, { yaw });
   const arch = (s: number, text: string, sub: string, color: string): void => {
     const p = t.pointAt(s), H = 5.2, W = t.widthAt(s) + 1.6, rx = -Math.cos(p.heading), rz = Math.sin(p.heading);
     for (const e of [-1, 1]) {
       const x = p.x + rx * W * e, z = p.z + rz * W * e, y = top(x, z);
-      // Towers of ice blocks with a pole inside
-      for (let k = 0; k < 5; k++) ice.push(capped(new THREE.BoxGeometry(1.15 - k * 0.1, 0.62, 1.15 - k * 0.1).rotateY(p.heading + k * 0.35).translate(x, y + 0.25 + k * 0.6, z), [0xa9cfe2, 0xc3deea, 0x8fbfd8][k % 3], SNOW, 0.8));
-      wood.push(rod(0.13, 0.15, H, WOOD, x, y + H / 2, z));
+      // Towers of blocks with a post inside
+      gates.push(placed(make(e + 3, (b) => { for (let k = 0; k < 5; k++) block(b, 1.15 - k * 0.1, 0.56, 1.15 - k * 0.1, 0, -0.06 + k * 0.6, 0, k * 0.35, [0xa9c4d2, 0xc3d4de, 0x9fbccb][k % 3]); b.use('wood', 0x6d5138).turn([[0.15, 0], [0.13, H + 0.25]], 9, 0.05); b.use('snow', SNOW).turn([[0.14, H + 0.25], [0.07, H + 0.36], [0, H + 0.38]], 8); }), x, y, z, p.heading));
       solid(x, z, H, 0.55);
     }
-    wood.push(...place([box(W * 2 + 1, 0.2, 0.24, 0x7a5c40, 0, H + 0.1, 0), box(W * 2 + 1, 0.12, 0.3, SNOW, 0, H + 0.25, 0)], p.x, p.y, p.z, p.heading));
+    gates.push(placed(make(4, (b) => { b.use('wood', 0x7a5c40).rod([-W - 0.5, H + 0.1, 0], [W + 0.5, H + 0.1, 0], 0.13, 0.12, 9); b.use('snow', SNOW).patch(14, 3, (u, v) => [(u - 0.5) * (W * 2 + 0.8), H + 0.2 + [0, 0.09, 0.09, 0][Math.round(v * 3)] * (0.7 + 0.3 * Math.sin(u * 23)), [0.1, 0.06, -0.06, -0.1][Math.round(v * 3)]]); }), p.x, p.y, p.z, p.heading));
+    stand(gates.splice(0), 'WinterGate');
     const c = document.createElement('canvas');
     c.width = 1024; c.height = 160;
     const g = c.getContext('2d')!;
@@ -436,32 +462,25 @@ function camp(t: GlacierTrail, group: THREE.Group, add: (p: Geo[], m: THREE.Mate
   // Round expedition tents with a snow wall on the windy side
   [[0.15, 0xd8641c], [0.95, 0x2d6ea8], [1.75, 0xd8641c], [-0.7, 0xc9a21c]].forEach(([a, hex]) => {
     const [x, z] = at(a, 16), y = top(x, z);
-    cloths.push(tint(new THREE.SphereGeometry(2.0, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.85, 1).translate(x, y - 0.05, z), hex), tint(new THREE.SphereGeometry(0.75, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.25, 1).translate(x - Math.cos(a) * 1.7, y - 0.05, z - Math.sin(a) * 1.7), 0x23282c));
+    list.push(placed(make(a * 10 + 20, (b) => domeTent(b, hex, { r: 1.95, h: 1.7, snow: true })), x, y, z, Math.atan2(cx - x, cz - z)));
     solid(x, z, 1.6, 1.8);
-    for (let k = -3; k <= 3; k++) { const b = a + k * 0.055, [bx, bz] = at(b, 19.6); ice.push(capped(new THREE.BoxGeometry(0.75, 0.9 + hash(k, 5) * 0.3, 1.0).rotateY(-b).translate(bx, top(bx, bz) + 0.35, bz), 0xc4d8e6, SNOW, 0.8)); }
+    for (let k = -3; k <= 3; k++) { const q = a + k * 0.055, [bx, bz] = at(q, 19.6); list.push(placed(make(k + 9, (b) => { block(b, 0.72, 0.5, 1.02, 0, -0.1, 0, 0, 0xc4d2dc); if (hash(k, 5) > 0.25) block(b, 0.62, 0.36 + hash(k, 5) * 0.2, 0.9, 0, 0.42, 0.1, 0.05, 0xb6c9d6); }), bx, top(bx, bz), bz, -q)); }
   });
   const fy = top(cx, cz);
-  for (let i = 0; i < 11; i++) wood.push(tint(new THREE.IcosahedronGeometry(0.2, 0).translate(cx + Math.cos(i * 0.571) * 0.85, fy + 0.06, cz + Math.sin(i * 0.571) * 0.85), 0x77736b));
-  for (let i = 0; i < 6; i++) wood.push(tint(new THREE.CylinderGeometry(0.06, 0.07, 1.1, 6).rotateX(0.9).rotateY(i * 1.05).translate(cx, fy + 0.3, cz), DARK));
+  list.push(placed(make(7, (b) => campfire(b, [0.5, 1.8, 3.3, 4.7], true, 0x85807a, 3.4)), cx, fy, cz));
   solid(cx, cz, 0.6, 0.8);
-  for (const a of [0.5, 1.8, 3.3, 4.7]) { const [x, z] = at(a, 3.4); wood.push(tint(new THREE.CylinderGeometry(0.24, 0.26, 2.2, 8).rotateZ(Math.PI / 2).rotateY(-a + Math.PI / 2).translate(x, top(x, z) + 0.2, z), WOOD)); solid(x, z, 0.5, 0.5); }
+  for (const a of [0.5, 1.8, 3.3, 4.7]) { const [x, z] = at(a, 3.4); solid(x, z, 0.5, 0.5); }
   const [lx, lz] = at(-1.9, 20), ly = top(lx, lz);
-  for (let r = 0; r < 4; r++) for (let i = 0; i < 6 - r; i++) wood.push(tint(new THREE.CylinderGeometry(0.26, 0.26, 5, 8).rotateX(Math.PI / 2).translate(lx + (i + r * 0.5) * 0.53 - 1.4, ly + 0.26 + r * 0.45, lz), (i + r) & 1 ? WOOD : 0x7a6046));
-  wood.push(box(3.4, 0.14, 5.1, SNOW, lx, ly + 0.62, lz), box(1.2, 0.16, 5.05, SNOW, lx + 0.2, ly + 2.02, lz));
+  list.push(placed(make(8, (b) => logPile(b, 4, 6, 5, true)), lx, ly, lz));
   solid(lx, lz, 2, 0, 1.8, 2.5, 0);
   // Snowman
   const [sx, sz] = at(2.35, 9), sy = top(sx, sz);
-  for (const [r, h] of [[0.72, 0.5], [0.5, 1.42], [0.34, 2.08]]) ice.push(tint(new THREE.IcosahedronGeometry(r, 2).translate(sx, sy + h, sz), 0xe9eff5));
-  wood.push(rod(0.27, 0.27, 0.42, 0x191b1e, sx, sy + 2.55, sz), rod(0.42, 0.42, 0.05, 0x191b1e, sx, sy + 2.35, sz), tint(new THREE.ConeGeometry(0.06, 0.4, 6).rotateZ(Math.PI / 2).translate(sx - 0.48, sy + 2.08, sz), 0xe8701a), tint(new THREE.TorusGeometry(0.36, 0.08, 6, 14).rotateX(Math.PI / 2).translate(sx, sy + 1.8, sz), 0xc8261d));
-  for (const e of [-0.12, 0.12]) wood.push(tint(new THREE.IcosahedronGeometry(0.05, 0).translate(sx - 0.31, sy + 2.18, sz + e), 0x191b1e));
+  list.push(placed(make(3, snowman), sx, sy, sz));
   solid(sx, sz, 2.2, 0.6);
   for (const [i, hex] of [0xc8261d, 0xf2f2ee, 0x1d4f7c].entries()) {
     const [x, z] = at(2.75 + i * 0.16, 19), y = top(x, z);
-    wood.push(rod(0.04, 0.05, 6.5, 0xb9bfc2, x, y + 3.2, z, 6));
-    cloths.push(tint(new THREE.PlaneGeometry(1.7, 1.05, 4, 1).translate(0.87, 0, 0).rotateY(0.4 + i * 0.2).translate(x, y + 5.8, z), hex));
+    list.push(placed(make(i + 40, (b) => flag(b, hex, 6.4, 1.7, 1.05)), x, y, z, 0.4 + i * 0.2));
     solid(x, z, 6, 0.08);
   }
-  add(wood, paint, 'WinterCamp');
-  add(cloths, cloth, 'WinterCampTents');
-  add(ice, rough, 'WinterCampIce');
+  stand(list, 'WinterCamp');
 }

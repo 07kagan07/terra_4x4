@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { weatherSurface } from '../render/atmosphere';
+import { buildMaterial, make, placed, raiseCells, type P3, type Placed } from './buildKit';
+import { house as build } from './houseKit';
 import { valueNoise } from './nearGround';
+import { campfire, domeTent, excavator, flag, gate, ridgeTent, shelter, winchPost } from './propKit';
 import { plantKit } from './riverPlants';
 import { layFall, layWater } from './riverWater';
 import { BASIN, FALL } from './riverValley';
@@ -21,13 +24,6 @@ const tint = (g: Geo, hex: number, vary = 0): Geo => {
   q.deleteAttribute('uv');
   return q;
 };
-const box = (w: number, h: number, d: number, x: number, y: number, z: number, hex: number): Geo => tint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex);
-/** Trunk lying along x with pale ends */
-const trunk = (len: number, r0: number, r1: number, hex: number, seg = 8): Geo[] => [
-  tint(new THREE.CylinderGeometry(r1, r0, len, seg, 1, true).rotateZ(Math.PI / 2), hex, 0.22),
-  ...[-1, 1].map((e) => tint(new THREE.CircleGeometry(e > 0 ? r0 : r1, seg).rotateY((e * Math.PI) / 2).translate((e * len) / 2, 0, 0), 0xb99a68))
-];
-const WOOD = [0x5b4533, 0x6a523c, 0x4d3b2b, 0x735c45];
 
 /** Boulder with moss where rain stays */
 export function rock(seed: number, detail: number, moss: number): Geo {
@@ -133,9 +129,11 @@ class Scatter {
 export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos: Geo[]; mats: THREE.Material[]; textures: THREE.Texture[] } {
   const geos: Geo[] = [], textures: THREE.Texture[] = [], mats: THREE.Material[] = [];
   const paint = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, envMapIntensity: 0.7 }));
-  const cloth = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }));
+  const works = buildMaterial(0x4a3d2b);
   const stone = weatherSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, envMapIntensity: 0.6 }));
-  mats.push(paint, cloth, stone);
+  mats.push(paint, works, stone);
+  /** Things built by people; spread over the valley in cells */
+  const stand: Stand = (list, name) => { for (const m of raiseCells(list, works, name)) { geos.push(m.geometry); group.add(m); } };
   const add = (parts: Geo[], mat: THREE.Material, name: string): void => {
     if (!parts.length) return;
     const g = mergeGeometries(parts, false)!, m = new THREE.Mesh(g, mat);
@@ -273,51 +271,55 @@ export function dressValley(t: RiverTrail, group: THREE.Group, top: Top): { geos
   wet.build(near, [{ from: 0, parts: [[R[2], stone]] }], 320);
   small.build(near, [{ from: 0, parts: [[pebble, stone]] }], 95);
 
-  layTimber(t, top, paint, group, add, solid, geos, (cam) => near.refresh(cam));
-  if (!t.net) layPeople(t, top, add, solid, paint, cloth, group, textures, mats);
+  layTimber(t, top, paint, group, stand, solid, geos, (cam) => near.refresh(cam));
+  if (!t.net) layPeople(t, top, add, stand, solid, paint, group, textures, mats);
   return { geos, mats, textures };
 }
 
+type Stand = (list: Placed[], name: string) => void;
 type Add = (parts: Geo[], mat: THREE.Material, name: string) => void;
 type Solid = (x: number, z: number, h: number, r: number, hx?: number, hz?: number, yaw?: number, y?: number) => void;
 
 /** Everything made of trunks: roots, bridges, winch posts, marker poles, stacks, stumps */
-function layTimber(t: RiverTrail, top: Top, paint: THREE.Material, group: THREE.Group, add: Add, solid: Solid, geos: Geo[], drawn: (cam: THREE.Camera) => void): void {
+function layTimber(t: RiverTrail, top: Top, paint: THREE.Material, group: THREE.Group, stand: Stand, solid: Solid, geos: Geo[], drawn: (cam: THREE.Camera) => void): void {
   // Roots across the way
-  const roots: Geo[] = [];
+  const roots: Placed[] = [];
   t.roots.forEach((r, i) => {
     const half = t.widthAt(r.s) + 0.9, pts: THREE.Vector3[] = [];
     for (let k = 0; k <= 6; k++) {
       const lat = (k / 3 - 1) * half, s = r.s + lat * r.slant + 0.12 * Math.sin(lat * 2.1 + i), p = t.pointAt(s, lat), e = Math.abs(k - 3) / 3;
       pts.push(new THREE.Vector3(p.x, top(p.x, p.z) + (e > 0.9 ? -0.12 : r.h * 0.42), p.z));
     }
-    roots.push(tint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, 0.07 + r.h * 0.35, 6), WOOD[i & 3], 0.25));
+    const o = pts[3].clone();
+    for (const p of pts) p.sub(o);
+    roots.push(placed(make(i, (b) => b.use('bark', [0x5d4a3a, 0x6a5542, 0x52422f, 0x705b45][i & 3]).geo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 14, 0.07 + r.h * 0.35, 7))), o.x, o.y, o.z));
   });
-  add(roots, paint, 'Roots');
+  stand(roots, 'Roots');
 
   // Bridges
-  const deck: Geo[] = [];
+  const deck: Placed[] = [], UP = 2;
   for (const b of t.bridges) {
-    const put = (g: Geo, lat: number, y: number, along = 0): void => { deck.push(g.rotateY(b.heading - Math.PI / 2).translate(b.x + Math.sin(b.heading) * along - Math.cos(b.heading) * lat, y, b.z + Math.cos(b.heading) * along + Math.sin(b.heading) * lat)); };
     const L = b.half * 2 + 2.6;
-    if (b.beams === 2) {
-      for (const side of [-1, 1]) for (let k = 0; k < 3; k++) for (let row = 0; row < 3; row++) {
-        if (row && k === 1) continue;
-        for (const g of trunk(L - row * 1.5, 0.205, 0.185, WOOD[(k + row) & 3], 10)) put(g, side * TRACK + (k - 1) * 0.375, b.y - 0.185 - row * 0.36);
+    deck.push(placed(make(b.s | 0, (d) => d.at(0, UP, 0, 0, () => {
+      if (b.beams === 2) {
+        // Two tracks of trunks lashed together, with cross pieces below
+        for (const side of [-1, 1]) for (let k = 0; k < 3; k++) for (let row = 0; row < 3; row++) if (!row || k !== 1) d.log(L - row * 1.5, 0.198, side * TRACK + (k - 1) * 0.375, -0.185 - row * 0.36, 0, [0x6f5a45, 0x7d6750, 0x65513f, 0x857058][(k + row) & 3], row === 0);
+        for (const a of [-b.half * 0.55, 0, b.half * 0.55]) d.at(0, -0.98, a, Math.PI / 2, () => { d.log(3.3, 0.13, 0, 0, 0); });
+        d.fine(() => { d.use('plain', 0x4a4c4d, 0.6); for (const side of [-1, 1]) for (const a of [-b.half * 0.8, -b.half * 0.3, b.half * 0.3, b.half * 0.8]) d.box(1.2, 0.012, 0.07, side * TRACK, 0.012, a); });
+      } else {
+        for (const side of [-1, 1]) for (let row = 0; row < 4; row++) d.log(L - row * 1.2, 0.205, side * 1.62, -0.30 - row * 0.38, 0, [0x6f5a45, 0x7d6750, 0x65513f, 0x857058][row & 3]);
+        for (let a = -L / 2 + 0.12, i = 0; a < L / 2; a += 0.29, i++) d.use('wood', [0x85705a, 0x75624c, 0x917c64][i % 3]).tone(0.8 + hash(i, 84) * 0.35).box(3.9 + hash(i, 81) * 0.35, 0.09, 0.265, 0, -0.1 + hash(i, 83) * 0.012, a, { yaw: (hash(i, 82) - 0.5) * 0.04 });
+        for (const side of [-1, 1]) d.log(L - 0.6, 0.105, side * 1.92, 0.09, 0, 0x6f5a45, true);
+        d.fine(() => { d.use('plain', 0x3a3632, 0.5); for (let a = -L / 2 + 0.12; a < L / 2; a += 0.29) for (const side of [-1.62, 1.62]) d.box(0.03, 0.008, 0.03, side, 0.0, a); });
       }
-      for (const a of [-b.half * 0.55, 0, b.half * 0.55]) for (const g of trunk(3.3, 0.13, 0.12, WOOD[2])) put(g.rotateY(Math.PI / 2), 0, b.y - 0.98, a);
-    } else {
-      for (const side of [-1, 1]) for (let row = 0; row < 4; row++) for (const g of trunk(L - row * 1.2, 0.21, 0.19, WOOD[row & 3], 10)) put(g, side * 1.62, b.y - 0.30 - row * 0.38);
-      for (let a = -L / 2 + 0.12, i = 0; a < L / 2; a += 0.29, i++) put(tint(new THREE.BoxGeometry(0.265, 0.09, 3.9 + hash(i, 81) * 0.35), [0x7b6650, 0x6b573f, 0x85705a][i % 3]).rotateY((hash(i, 82) - 0.5) * 0.04), 0, b.y - 0.055 + hash(i, 83) * 0.012, a);
-      for (const side of [-1, 1]) for (const g of trunk(L - 0.6, 0.11, 0.10, 0x5b4533)) put(g, side * 1.92, b.y + 0.09);
-    }
+    })), b.x, b.y - UP, b.z, b.heading));
     for (const e of [-1, 1]) for (const side of [-1, 1]) {
       const p = t.pointAt(b.s + e * (b.half + 1.5), side * 2.55), y = top(p.x, p.z);
-      deck.push(tint(new THREE.CylinderGeometry(0.09, 0.1, 1.7, 7).translate(p.x, y + 0.5, p.z), 0xe6e2d6), tint(new THREE.CylinderGeometry(0.095, 0.095, 0.25, 7).translate(p.x, y + 1.1, p.z), 0xc8261d));
+      deck.push(placed(make(e + side * 3 + 5, (d) => { d.use('paint', 0xd6d2c4).turn([[0.1, -0.35], [0.09, 1.3], [0.09, 1.3], [0.02, 1.36]], 9).use('paint', 0xb0301f).turn([[0.097, 0.95], [0.096, 1.2]], 9); }), p.x, y, p.z));
       solid(p.x, p.z, 1.3, 0.1);
     }
   }
-  add(deck, paint, 'Bridges');
+  stand(deck, 'Bridges');
 
   // Marker poles, yellow and black, on alternating sides; beside the bog stout posts for the winch
   const pole = mergeGeometries([0, 1, 2, 3].map((k) => tint(new THREE.CylinderGeometry(0.035, 0.035, 0.42, 6).translate(0, 0.21 + k * 0.42, 0), k & 1 ? 0x22241f : 0xe9b51c)), false)!, spots: THREE.Matrix4[] = [];
@@ -337,16 +339,16 @@ function layTimber(t: RiverTrail, top: Top, paint: THREE.Material, group: THREE.
   poles.onBeforeRender = (_r, _s, cam) => { if (!(cam as THREE.OrthographicCamera).isOrthographicCamera) drawn(cam); };
   group.add(poles);
   geos.push(pole);
-  add(t.posts.flatMap(([x, z]) => [tint(new THREE.CylinderGeometry(0.13, 0.16, 2.2, 8).translate(x, top(x, z) + 0.35, z), 0x5b4533, 0.2), tint(new THREE.CylinderGeometry(0.165, 0.165, 0.12, 8).translate(x, top(x, z) + 0.8, z), 0xc8261d)]), paint, 'WinchPosts');
+  stand(t.posts.map(([x, z], i) => placed(make(i, winchPost), x, top(x, z), z, i)), 'WinchPosts');
 
   // Logging site: stacks beside the way, stumps, a loader
-  const wood: Geo[] = [], q = t.sections[t.marks.logging], len = q.to - q.from;
+  const wood: Placed[] = [], q = t.sections[t.marks.logging], len = q.to - q.from;
   for (const [f, side, rows] of [[0.2, 1, 5], [0.34, -1, 4], [0.47, 1, 6], [0.6, 1, 4], [0.72, -1, 5]]) {
     const s = q.from + len * f, p = t.pointAt(s, side * (t.widthAt(s) + 5.4)), y = top(p.x, p.z), yaw = p.heading;
-    for (let r = 0; r < rows; r++) for (let i = 0; i < rows + 2 - r; i++) {
-      const o = (i + r * 0.5 - (rows + 1) / 2) * 0.6, R0 = 0.28 + hash(i, r + rows) * 0.035;
-      for (const g of trunk(6.4 + hash(r, i) * 0.7, R0, R0 * 0.88, WOOD[(i + r) & 3], 9)) wood.push(g.rotateY(-Math.PI / 2).translate(o, 0.28 + r * 0.51, 0).rotateY(yaw).translate(p.x, y, p.z));
-    }
+    wood.push(placed(make(rows + s, (b) => {
+      for (let r = 0; r < rows; r++) for (let i = 0; i < rows + 2 - r; i++) { const R0 = 0.28 + hash(i, r + rows) * 0.035; b.log(6.4 + hash(r, i) * 0.7, R0 * 0.97, (i + r * 0.5 - (rows + 1) / 2) * 0.6, 0.28 + r * 0.51, (hash(i, r + 7) - 0.5) * 0.3, [0x6b5848, 0x7a6552, 0x5d4a3c, 0x73604c][(i + r) & 3]); }
+      for (const e of [-1, 1]) for (const z of [-2, 2]) b.use('wood', 0x5b4a3b).rod([e * ((rows + 1) * 0.3 + 0.34), -0.2, z], [e * ((rows + 1) * 0.3 + 0.38), 1.3, z], 0.06, 0.05, 7);
+    }), p.x, y, p.z, yaw));
     solid(p.x, p.z, rows * 0.5 + 0.2, 0, rows * 0.32 + 0.5, 3.4, yaw);
   }
   const M = t.pointAt((q.from + q.to) / 2);
@@ -354,25 +356,25 @@ function layTimber(t: RiverTrail, top: Top, paint: THREE.Material, group: THREE.
     const an = hash(i, 91) * 6.28, d = Math.sqrt(hash(i, 92)) * 135, x = M.x + Math.cos(an) * d, z = M.z + Math.sin(an) * d, r = 0.2 + hash(i, 93) * 0.2;
     if (!t.clear(x, z, 1.4)) continue;
     const y = top(x, z), h = 0.35 + hash(i, 94) * 0.35;
-    if (i % 5 === 0) for (const g of trunk(3 + hash(i, 95) * 4, 0.17, 0.1, WOOD[i & 3], 7)) wood.push(g.rotateY(an * 3).translate(x, y + 0.13, z));
-    else wood.push(tint(new THREE.CylinderGeometry(r, r * 1.3, h + 0.3, 8, 1, true).translate(x, y + h / 2 - 0.15, z), WOOD[i & 3], 0.2), tint(new THREE.CircleGeometry(r, 8).rotateX(-Math.PI / 2).translate(x, y + h, z), 0xc2a26d));
+    if (i % 5 === 0) wood.push(placed(make(i, (b) => b.log(3 + hash(i, 95) * 4, 0.15, 0, 0.13, 0)), x, y, z, an * 3));
+    else wood.push(placed(make(i, (b) => {
+      // Stump with roots that run into the ground and a splinter where the trunk broke off
+      b.use('bark', [0x6b5848, 0x7a6552, 0x5d4a3c, 0x73604c][i & 3]).turn([[r * 1.75, -0.12], [r * 1.35, 0.08], [r * 1.08, h * 0.5], [r, h]], 10, 0.16).use('end', 0xa88a62).tone(0.75 + b.rnd(5) * 0.35).disc(r * 1.01, h - 0.005, 1, 10);
+      for (let k = 0; k < 4; k++) { const a = k * 1.6 + b.rnd(k); b.use('bark', 0x5d4a3c).rod([Math.cos(a) * r, 0.1, Math.sin(a) * r], [Math.cos(a) * r * 2.4, -0.1, Math.sin(a) * r * 2.4], r * 0.32, 0.03, 5, false); }
+      b.fine(() => { b.use('wood', 0xa88a62); for (let k = 0; k < 4; k++) b.box(0.04, 0.06 + 0.1 * b.rnd(k + 9), 0.015, (k - 1.5) * 0.045, h - 0.01, r * 0.3); });
+    }), x, y, z, an));
     const f = t.fix(x, z);
     if (f && f.d < 14) solid(x, z, h, i % 5 ? r : 0.3);
   }
-  add(wood, paint, 'LoggingSite');
-  const e = t.pointAt(q.from + len * 0.52, -(t.widthAt(q.from + len * 0.52) + 6.5)), Y = 0xe0a020, D = 0x2b2c2a, L: Geo[] = [];
-  for (const side of [-1, 1]) { L.push(box(0.6, 0.75, 3.6, side * 1.15, 0.45, 0, D), box(0.62, 0.3, 2.5, side * 1.15, 0.45, 0, 0x4a4b48)); }
-  L.push(box(2.5, 1.0, 2.9, 0, 1.5, -0.2, Y), box(2.4, 0.7, 1.1, 0, 2.3, -1.1, Y), box(1.05, 1.5, 1.4, -0.7, 2.6, 0.5, 0x33434a), box(1.12, 0.1, 1.5, -0.7, 3.4, 0.5, Y), box(0.12, 1.5, 0.12, -1.2, 2.6, 1.2, Y), box(0.12, 1.5, 0.12, -0.2, 2.6, 1.2, Y));
-  const arm = (a: THREE.Vector3, c: THREE.Vector3, th: number, hex: number): void => { const d = c.clone().sub(a), g = new THREE.BoxGeometry(th, d.length(), th * 1.4).translate(0, d.length() / 2, 0).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())).translate(a.x, a.y, a.z); L.push(tint(g, hex)); };
-  const p0 = new THREE.Vector3(0.45, 1.9, 0.9), p1 = new THREE.Vector3(0.45, 4.7, 3.1), p2 = new THREE.Vector3(0.45, 2.6, 5.6);
-  arm(p0, p1, 0.36, Y); arm(p1, p2, 0.28, Y); arm(p2, new THREE.Vector3(0.1, 1.5, 5.8), 0.14, D); arm(p2, new THREE.Vector3(0.8, 1.5, 5.8), 0.14, D);
-  add(L.map((g) => g.rotateY(e.heading + 1.1).translate(e.x, top(e.x, e.z), e.z)), paint, 'Loader');
+  stand(wood, 'LoggingSite');
+  const e = t.pointAt(q.from + len * 0.52, -(t.widthAt(q.from + len * 0.52) + 6.5));
+  stand([placed(make(6, (b) => excavator(b, 0xc98f20, true)), e.x, top(e.x, e.z), e.z, e.heading + 1.1)], 'Loader');
   solid(e.x, e.z, 3.2, 2.1);
 }
 
 /** Camp, arches, highland village, cows, fences, tea hut */
-function layPeople(t: RiverTrail, top: Top, add: Add, solid: Solid, paint: THREE.Material, cloth: THREE.Material, group: THREE.Group, textures: THREE.Texture[], mats: THREE.Material[]): void {
-  const wood: Geo[] = [], cloths: Geo[] = [];
+function layPeople(t: RiverTrail, top: Top, add: Add, stand: Stand, solid: Solid, paint: THREE.Material, group: THREE.Group, textures: THREE.Texture[], mats: THREE.Material[]): void {
+  const herd: Geo[] = [], built: Placed[] = [];
   const board = (text: string, sub: string, color: string, W: number, H: number, check: boolean): THREE.MeshStandardMaterial => {
     const c = document.createElement('canvas');
     c.width = 1024; c.height = Math.round((1024 * H) / W / 8) * 8;
@@ -393,10 +395,10 @@ function layPeople(t: RiverTrail, top: Top, add: Add, solid: Solid, paint: THREE
     const p = t.pointAt(s), H = 5.2, W = t.widthAt(s) + 1.5, rx = -Math.cos(p.heading), rz = Math.sin(p.heading);
     for (const e of [-1, 1]) {
       const x = p.x + rx * W * e, z = p.z + rz * W * e;
-      wood.push(tint(new THREE.CylinderGeometry(0.17, 0.2, H + 1, 9).translate(x, top(x, z) + H / 2 - 0.4, z), 0x6d5138, 0.2));
       solid(x, z, H, 0.22);
     }
-    wood.push(tint(new THREE.BoxGeometry(W * 2 + 1.2, 0.22, 0.26).translate(0, H + 0.1, 0).rotateY(p.heading).translate(p.x, p.y, p.z), 0x7a5c40));
+    const foot = (e: number): number => top(p.x - rx * W * e, p.z - rz * W * e) - p.y;
+    built.push(placed(make(s | 0, (b) => gate(b, W, H, [foot(-1), foot(1)])), p.x, p.y, p.z, p.heading));
     const m = board(text, sub, color, W * 2 - 0.5, 1.02, true), g = new THREE.PlaneGeometry(W * 2 - 0.5, 1.02);
     m.addEventListener('dispose', () => g.dispose());
     for (const e of [0, Math.PI]) {
@@ -413,18 +415,8 @@ function layPeople(t: RiverTrail, top: Top, add: Add, solid: Solid, paint: THREE
   const house = (x: number, z: number, yaw: number, w: number, d: number, roof: number): void => {
     let lo = 1e9, hi = -1e9;
     for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const y = top(x + (Math.cos(yaw) * u * w + Math.sin(yaw) * v * d) / 2, z + (-Math.sin(yaw) * u * w + Math.cos(yaw) * v * d) / 2); lo = Math.min(lo, y); hi = Math.max(hi, y); }
-    const P: Geo[] = [], base = hi - lo + 0.9, H = 2.5, y0 = base;
-    P.push(box(w + 0.1, base + 0.3, d + 0.1, 0, base / 2 - 0.15, 0, 0x77756d));
-    for (let i = 0; i < 9; i++) P.push(box(w, H / 9 - 0.02, d, 0, y0 + (i + 0.5) * (H / 9), 0, [0x5a4330, 0x64492f, 0x4e3a29][i % 3]));
-    // Gables
-    const rise = w * 0.42, tri = new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(w / 2, 0), new THREE.Vector2(0, rise)]);
-    P.push(tint(new THREE.ExtrudeGeometry(tri, { depth: d - 0.1, bevelEnabled: false }).translate(0, y0 + H, -(d - 0.1) / 2), 0x5f4731));
-    const sl = Math.hypot(w / 2, rise) + 0.55, an = Math.atan2(rise, w / 2);
-    for (const e of [-1, 1]) P.push(tint(new THREE.BoxGeometry(sl, 0.07, d + 1.1).translate(-e * 0.0 + (e * sl) / 2 - e * 0.02, 0, 0).rotateZ(-e * an).translate(0, y0 + H + rise + 0.09, 0), roof, 0.12));
-    P.push(box(0.95, 1.85, 0.08, -w * 0.18, y0 + 0.95, d / 2 + 0.03, 0x33251a), box(0.85, 0.75, 0.08, w * 0.24, y0 + 1.45, d / 2 + 0.03, 0xd9d3c2), box(0.67, 0.57, 0.1, w * 0.24, y0 + 1.45, d / 2 + 0.03, 0x27343a));
-    for (const v of [-0.22, 0.22]) P.push(box(0.08, 0.75, 0.85, w / 2 + 0.03, y0 + 1.45, v * d, 0xd9d3c2), box(0.1, 0.57, 0.67, w / 2 + 0.03, y0 + 1.45, v * d, 0x27343a));
-    P.push(box(0.5, 1.5, 0.5, -w * 0.2, y0 + H + rise * 0.75, -d * 0.2, 0x6f6c66), box(1.7, 0.16, 1.1, -w * 0.18, base - 0.1, d / 2 + 0.55, 0x77756d));
-    wood.push(...P.map((g) => g.rotateY(yaw).translate(x, lo - 0.55, z)));
+    const base = hi - lo + 0.9, H = 2.5, seed = Math.round(w * 97 + d * 31) + (roof & 15);
+    built.push(placed(build({ w, l: d, h: H, walls: seed % 3 ? 'log' : 'board', wall: [0x7a5f45, 0x86694b, 0x6b523c][seed % 3], roof, cover: 'sheet', seed, deep: hi - lo + 0.8, trim: seed % 3 ? undefined : 0xc9c3b2 }), x, hi - 0.08, z, yaw));
     solid(x, z, base + H, 0, w / 2, d / 2, yaw);
   };
   /** Post and rail fence between two points */
@@ -434,11 +426,11 @@ function layPeople(t: RiverTrail, top: Top, add: Add, solid: Solid, paint: THREE
       const at = (k: number): [number, number] => [x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n], [x, z] = at(i), y = top(x, z);
       const blocked = !t.clear(x, z, 1.8);
       if (blocked) continue;
-      wood.push(tint(new THREE.CylinderGeometry(0.055, 0.065, 1.5, 6).translate(x, y + 0.45, z), 0x6b573f, 0.2));
+      built.push(placed(make(Math.round(x * 3 + z), (b) => b.use('wood', 0x75634f).rod([0, -0.35, 0], [(b.rnd(1) - 0.5) * 0.1, 1.2 + b.rnd(2) * 0.1, (b.rnd(3) - 0.5) * 0.08], 0.07, 0.06, 6)), x, y, z));
       if (i === n) continue;
       const [u, v] = at(i + 1), y2 = top(u, v), l = Math.hypot(u - x, v - z), yaw = Math.atan2(u - x, v - z);
       if (!t.clear(u, v, 1.8)) continue;
-      for (const h of [0.5, 0.95]) wood.push(tint(new THREE.CylinderGeometry(0.035, 0.045, Math.hypot(l, y2 - y) + 0.2, 5).rotateX(Math.PI / 2).rotateX(-Math.atan2(y2 - y, l)).rotateY(yaw).translate((x + u) / 2, (y + y2) / 2 + h, (z + v) / 2), 0x7d6950));
+      built.push(placed(make(Math.round(x + z * 3), (b) => { const c = Math.cos(yaw) * 0.07, d = -Math.sin(yaw) * 0.07; for (const h of [0.5, 0.95]) { const w = (b.rnd(h * 10) - 0.5) * 0.1, p: P3 = [c, h + w, d], q: P3 = [u - x + c, y2 - y + h - w, v - z + d]; b.use('wood', 0x8a765e).tone(0.85 + b.rnd(h * 20) * 0.3).rod(p, q, 0.05, 0.04, 6, false); } }), x, y, z));
       solid((x + u) / 2, (z + v) / 2, 1.1, 0, 0.06, l / 2, yaw);
     }
   };
@@ -456,31 +448,28 @@ function layPeople(t: RiverTrail, top: Top, add: Add, solid: Solid, paint: THREE
     }
     P.push(tint(new THREE.CylinderGeometry(0.02, 0.035, 0.8, 5).rotateX(0.12).translate(0, 0.95, -0.98), c));
     const y = top(x, z);
-    wood.push(...P.map((g) => g.rotateY(yaw).translate(x, y - 0.03, z)));
+    herd.push(...P.map((g) => g.rotateY(yaw).translate(x, y - 0.03, z)));
     solid(x, z, 1.5, 0.55);
   };
 
   // --- camp -----------------------------------------------------------------------------------------------------------------
   const cx = 72, cz = 2, at = (a: number, r: number): [number, number] => [cx + Math.cos(a) * r, cz + Math.sin(a) * r];
-  [[0.15, 0x2f6d73], [0.8, 0xb5672a], [-0.55, 0x5d6f35]].forEach(([a, hex]) => {
-    const [x, z] = at(a, 16), y = top(x, z), s = new THREE.Shape([new THREE.Vector2(-1.5, 0), new THREE.Vector2(0, 1.75), new THREE.Vector2(1.5, 0)]);
-    cloths.push(tint(new THREE.ExtrudeGeometry(s, { depth: 3.2, bevelEnabled: false }).translate(0, 0, -1.6).rotateY(-a + Math.PI / 2).translate(x, y, z), hex));
+  [[0.15, 0x5c6444], [0.8, 0x9c5a28], [-0.55, 0x94835f]].forEach(([a, hex], i) => {
+    const [x, z] = at(a, 16), y = top(x, z);
+    built.push(placed(make(i + 3, (b) => (i & 1 ? domeTent(b, hex, { r: 1.6, h: 1.55 }) : ridgeTent(b, hex))), x, y, z, Math.atan2(cx - x, cz - z)));
     solid(x, z, 1.6, 1.4);
   });
   // A roof against the rain with a table, and a fire beside it
   { const [x, z] = at(-1.5, 15), y = top(x, z);
-    for (const [u, v] of [[-2.4, -1.7], [2.4, -1.7], [2.4, 1.7], [-2.4, 1.7]]) { wood.push(tint(new THREE.CylinderGeometry(0.09, 0.1, 3.2, 7).translate(x + u, y + 1.3, z + v), 0x6b523a, 0.2)); solid(x + u, z + v, 2.6, 0.11); }
-    for (const e of [-1, 1]) cloths.push(tint(new THREE.BoxGeometry(5.9, 0.06, 2.35).translate(0, 0, e * 1.1).rotateX(e * 0.36).translate(x, y + 3.45, z), 0x8c3a2c, 0.1));
-    wood.push(box(3, 0.08, 0.9, x, y + 0.78, z, 0x8a6b48), box(0.1, 0.8, 0.7, x - 1.2, y + 0.4, z, 0x6b523a), box(0.1, 0.8, 0.7, x + 1.2, y + 0.4, z, 0x6b523a), box(3, 0.07, 0.35, x, y + 0.45, z - 0.85, 0x8a6b48), box(3, 0.07, 0.35, x, y + 0.45, z + 0.85, 0x8a6b48));
+    for (const [u, v] of [[-2.4, -1.7], [2.4, -1.7], [2.4, 1.7], [-2.4, 1.7]]) { solid(x + u, z + v, 2.6, 0.11); }
+    built.push(placed(make(5, shelter), x, y, z));
     solid(x, z, 0.9, 0, 1.5, 1.0); }
   const fy = top(cx, cz);
-  for (let i = 0; i < 11; i++) wood.push(tint(new THREE.IcosahedronGeometry(0.2, 0).translate(cx + Math.cos(i * 0.571) * 0.85, fy + 0.06, cz + Math.sin(i * 0.571) * 0.85), 0x77736b));
-  for (let i = 0; i < 6; i++) wood.push(tint(new THREE.CylinderGeometry(0.06, 0.07, 1.1, 6).rotateX(0.9).rotateY(i * 1.05).translate(cx, fy + 0.3, cz), 0x3a2a1f));
-  for (const a of [0.5, 1.8, 3.3, 4.7]) { const [x, z] = at(a, 3.4); for (const g of trunk(2.2, 0.26, 0.24, 0x6a523c)) wood.push(g.rotateY(-a + Math.PI / 2).translate(x, top(x, z) + 0.2, z)); solid(x, z, 0.5, 0.5); }
+  built.push(placed(make(7, (b) => campfire(b, [0.5, 1.8, 3.3, 4.7], true, 0x85807a, 3.4)), cx, fy, cz));
+  for (const a of [0.5, 1.8, 3.3, 4.7]) { const [x, z] = at(a, 3.4); solid(x, z, 0.5, 0.5); }
   for (const [i, hex] of [0xc8261d, 0xf2f2ee, 0x12536b].entries()) {
     const [x, z] = at(2.5 + i * 0.16, 18), y = top(x, z);
-    wood.push(tint(new THREE.CylinderGeometry(0.04, 0.05, 6.5, 6).translate(x, y + 3.2, z), 0xb9bfc2));
-    cloths.push(tint(new THREE.PlaneGeometry(1.7, 1.05, 4, 1).translate(0.87, 0, 0).rotateY(0.4 + i * 0.2).translate(x, y + 5.8, z), hex));
+    built.push(placed(make(i + 40, (b) => flag(b, hex, 6.4, 1.7, 1.05)), x, y, z, 0.4 + i * 0.2));
     solid(x, z, 6, 0.08);
   }
   { const [x, z] = at(-0.95, 34); house(x, z, 0.5, 6.5, 5.4, 0x7f3a2e); }
@@ -505,6 +494,6 @@ function layPeople(t: RiverTrail, top: Top, add: Add, solid: Solid, paint: THREE
     const q = t.sections[k], p = t.pointAt(q.from + (q.to - q.from) * f, side * off);
     if (t.clear(p.x, p.z, 7)) house(p.x, p.z, p.heading + (side > 0 ? -Math.PI / 2 : Math.PI / 2), 6, 5, roofs[k & 3]);
   }
-  add(wood, paint, 'ValleyWood');
-  add(cloths, cloth, 'ValleyCloth');
+  add(herd, paint, 'ValleyHerd');
+  stand(built, 'ValleyWorks');
 }

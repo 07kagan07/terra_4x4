@@ -250,12 +250,15 @@ export class Build {
       this.use(bare ? 'wood' : 'bark', bark).tone(k);
       const R = (t: number, i: number): number => r * (t < 0.5 ? 1 : taper) * (1 + (this.rnd(n + 5 + i * 3 + Math.round(t * 2) * 29) - 0.5) * 0.12);
       this.patch(seg, 2, (u, v) => { const a = u * Math.PI * 2, i = Math.round(u * seg) % seg; return [Math.cos(a) * R(v, i), Math.sin(a) * R(v, i) + bend * (1 - (2 * v - 1) ** 2), (v - 0.5) * len]; }, { turn: true, loop: true });
-      this.use('end', 0xc09a68).tone(0.8 + this.rnd(n + 3) * 0.35);
+      this.use('end', this.rnd(n + 6) > 0.5 ? 0xa98a62 : 0x957a5c).tone(0.75 + this.rnd(n + 3) * 0.4);
       for (const e of [-1, 1]) this.at(0, 0, (e * len) / 2, 0, () => { this.at(0, 0, 0, this.rnd(n + 4) * 6, () => { this.disc(r * (e < 0 ? 1.01 : taper * 1.01), 0, 1, seg); }); }, (e * Math.PI) / 2);
     });
   }
 
-  get empty(): boolean { return this.parts.every((s) => s.idx.length === 0); }
+  /** Where the panes of the windows are, for a light behind them */
+  readonly panes: Array<{ m: THREE.Matrix4; w: number; h: number }> = [];
+  mark(x: number, y: number, w: number, h: number): void { this.panes.push({ m: this.M.clone().multiply(new THREE.Matrix4().makeTranslation(x, y + h / 2, 0.018)), w, h }); }
+
   /** For raise() */
   get tiers(): readonly Store[] { return this.parts; }
 }
@@ -305,3 +308,12 @@ export function raise(list: Placed[], mat: THREE.Material, name: string): THREE.
   o.castShadow = o.receiveShadow = true;
   return o;
 }
+
+/** Many things spread over a whole course: one mesh per `size` metres of land, so that what is out of sight costs nothing */
+export function raiseCells(list: Placed[], mat: THREE.Material, name: string, size = 160): THREE.Mesh[] {
+  const cells = new Map<string, Placed[]>();
+  for (const p of list) { const k = `${Math.floor(p.m.elements[12] / size)},${Math.floor(p.m.elements[14] / size)}`, c = cells.get(k); if (c) c.push(p); else cells.set(k, [p]); }
+  return [...cells.values()].map((c) => raise(c, mat, name));
+}
+/** One thing drawn at once */
+export const make = (seed: number, draw: (b: Build) => unknown): Build => { const b = new Build(seed); draw(b); return b; };

@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { Build, type P3, type Surf } from './buildKit';
 import { valueNoise } from './nearGround';
 
@@ -11,6 +12,8 @@ export interface HouseLook {
   cover?: 'tile' | 'shingle' | 'sheet';
   snow?: boolean;
   seed: number;
+  /** How far the foundation reaches into the ground on a slope (m) */
+  deep?: number;
   /** Colour of frames and corner boards */
   trim?: number;
 }
@@ -31,6 +34,7 @@ function ring(b: Build, x: number, y: number, w: number, h: number, t: number, d
 /** Glass, frame, bars, sill, and shutters if a colour is given */
 export function pane(b: Build, x: number, y: number, w: number, h: number, frame: number, o: { shut?: number; snow?: boolean; surf?: Surf; bars?: number } = {}): void {
   const x0 = x - w / 2;
+  b.mark(x, y, w, h);
   b.use('glass', 0xffffff).face([[x0, y, 0.012], [x0 + w, y, 0.012], [x0 + w, y + h, 0.012], [x0, y + h, 0.012]], [[0, 0], [1, 0], [1, 1], [0, 1]]);
   b.use(o.surf ?? 'wood', frame);
   ring(b, x0, y, w, h, 0.075, 0.085);
@@ -47,7 +51,7 @@ export function pane(b: Build, x: number, y: number, w: number, h: number, frame
 }
 
 /** Boarded door with frame, iron and a step; foot at (x, y) */
-export function door(b: Build, x: number, y: number, w: number, h: number, leaf: number, frame: number, o: { step?: boolean; surf?: Surf; pane?: boolean } = {}): void {
+export function door(b: Build, x: number, y: number, w: number, h: number, leaf: number, frame: number, o: { step?: boolean; surf?: Surf; pane?: boolean; deep?: number } = {}): void {
   b.use(o.surf ?? 'boards', leaf).tone(0.9).face([[x - w / 2, y, 0.02], [x + w / 2, y, 0.02], [x + w / 2, y + h, 0.02], [x - w / 2, y + h, 0.02]], (o.surf ?? 'boards') === 'boards' ? [[0, 0], [0, w], [h, w], [h, 0]] : [[0, 0], [w, 0], [w, h], [0, h]], [0.8, 0.8, 0.9, 0.9]);
   b.use('wood', frame);
   ring(b, x - w / 2, y, w, h, 0.09, 0.1);
@@ -57,7 +61,7 @@ export function door(b: Build, x: number, y: number, w: number, h: number, leaf:
     b.use('plain', IRON, 0.45).box(0.035, 0.16, 0.02, x + w * 0.38, y + h * 0.47, 0.055).rod([x + w * 0.38, y + h * 0.52, 0.05], [x + w * 0.38, y + h * 0.52, 0.1], 0.012, 0.012, 6).rod([x + w * 0.4, y + h * 0.52, 0.1], [x + w * 0.26, y + h * 0.515, 0.1], 0.011, 0.011, 6);
     for (const v of [0.18, 0.88]) b.box(w * 0.42, 0.045, 0.015, x - w * 0.27, y + h * v, 0.06);
   });
-  if (o.step !== false) { b.use('concrete', 0x8f8b83).box(w + 0.5, y - 0.02, 0.42, x, -0.02, 0.3, { shade: [0.75, 1] }); b.use('concrete', 0x85817a).box(w + 0.7, Math.max(0.1, y * 0.5), 0.36, x, -0.04, 0.6, { shade: [0.7, 1] }); }
+  if (o.step !== false) { const g = o.deep ?? 0.04; b.use('concrete', 0x8f8b83).box(w + 0.5, y - 0.04 + g, 0.42, x, -g, 0.3, { shade: [0.75, 1] }).box(w + 0.7, Math.max(0.1, y * 0.5) + g, 0.36, x, -g, 0.6, { shade: [0.7, 1] }); }
 }
 
 /** Snow that has slid together along the foot of a wall `len` metres long */
@@ -73,7 +77,7 @@ function roof(b: Build, w: number, l: number, y: number, rise: number, o: { cove
   // `y0` = underside at the eaves; the slope passes just over the outer edge of the wall
   const half = w / 2 + o.eave, top = y + rise, L = l + 2 * o.gable, T = 0.1, drop = (z: number): number => o.sag * (1 - (2 * Math.abs(z) / L) ** 2) * Math.min(1, 1), len = Math.hypot(half, rise), nx = rise / len, ny = half / len, N = o.sag > 0.03 ? 6 : 2;
   for (const e of [-1, 1]) {
-    const P = (d: number, z: number, t: number): P3 => [e * (half * d + nx * t), top - rise * d + ny * t - drop(z) * (1 - d * 0.75), z];
+    const P = (d: number, z: number, t: number): P3 => d < 1e-6 ? [0, top + t / ny - drop(z), z] : [e * (half * d + nx * t), top - rise * d + ny * t - drop(z) * (1 - d * 0.75), z];
     b.use(o.cover, o.hex);
     // v runs up the slope, so that tiles and ribs lie the right way
     b.patch(N, 3, (u, v) => P(1 - v, (e > 0 ? 0.5 - u : u - 0.5) * L, T), { shade: (_, v) => 0.9 + 0.1 * v });
@@ -126,11 +130,11 @@ function chimney(b: Build, x: number, z: number, y: number, top: number, snow: b
 const sides = (b: Build, w: number, l: number, draw: (W: number, k: number) => void): void => { [[0, l / 2, 0, w], [w / 2, 0, Math.PI / 2, l], [0, -l / 2, Math.PI, w], [-w / 2, 0, -Math.PI / 2, l]].forEach(([x, z, yaw, W], k) => b.at(x, 0, z, yaw, () => draw(W, k))); };
 
 export function house(o: HouseLook): Build {
-  const b = new Build(o.seed), { w, l, h } = o, two = h > 4, y0 = PLINTH, y1 = y0 + h, sheet = o.walls === 'sheet', cover: Surf = o.cover ?? (sheet ? 'sheet' : o.walls === 'log' ? 'shingle' : 'tile');
+  const b = new Build(o.seed), { w, l, h } = o, two = h > 4, y0 = PLINTH, deep = o.deep ?? 1.1, y1 = y0 + h, sheet = o.walls === 'sheet', tone = new THREE.Color(o.roof).lerp(new THREE.Color(0x6b5f55), 0.3).getHex(), cover: Surf = o.cover ?? (sheet ? 'sheet' : o.walls === 'log' ? 'shingle' : 'tile');
   const trim = o.trim ?? (o.walls === 'log' ? 0x4c3a29 : o.walls === 'board' ? 0xd9d5c8 : sheet ? 0x5a6268 : 0x6a4f35), snow = !!o.snow, r = (n: number): number => b.rnd(n + 500), rise = w * (sheet ? 0.24 : 0.40), eave = sheet ? 0.3 : 0.48, gable = sheet ? 0.3 : 0.5, sag = o.walls === 'log' ? 0.07 : o.walls === 'plaster' ? 0.045 : 0;
   // Foundation: deep enough for a slope
-  if (sheet) b.use('concrete', 0x8a877f).box(w + 0.24, y0 + 1.1, l + 0.24, 0, -1.1, 0, { shade: [0.7, 1], open: 'bottom' });
-  else b.use('stone', STONE).tone(0.9 + r(1) * 0.2).box(w + 0.2, y0 + 1.1, l + 0.2, 0, -1.1, 0, { shade: [0.7, 1], open: 'bottom' });
+  if (sheet) b.use('concrete', 0x8a877f).box(w + 0.24, y0 + deep, l + 0.24, 0, -deep, 0, { shade: [0.7, 1], open: 'bottom' });
+  else b.use('stone', STONE).tone(0.9 + r(1) * 0.2).box(w + 0.2, y0 + deep, l + 0.2, 0, -deep, 0, { shade: [0.7, 1], open: 'bottom' });
   const split = two && o.walls === 'plaster' ? y0 + 2.45 : 0;
   sides(b, w, l, (W, k) => {
     const x = W / 2, rows = [y0, y0 + 0.5, ...(split ? [split] : [(y0 + y1) / 2]), y1 - 0.55, y1 + 0.02], dark = [0.86, 1, 1, 0.94, 0.5];
@@ -163,7 +167,7 @@ export function house(o: HouseLook): Build {
     const shut = o.walls === 'plaster' && !split && r(3) > 0.3 ? SHUT[Math.floor(r(4) * 4)] : undefined, win = (px: number, py: number, pw: number, ph: number): void => pane(b, px, py, pw, ph, o.walls === 'plaster' ? 0xe4e0d4 : trim, { shut: pw < 1.1 ? shut : undefined, snow, surf: sheet ? 'plain' : o.walls === 'log' ? 'wood' : 'paint', bars: sheet ? 1 : pw > 1.1 ? 2 : 1 });
     const upper = split ? split + 0.85 : y0 + 3.35;
     if (k === 0) {
-      door(b, 0, y0, 0.98, 2, sheet ? 0x4a565e : [0x5a3c26, 0x4b5a48, 0x6b3a28, 0x3f4f5c][Math.floor(r(2) * 4)], trim, { surf: sheet ? 'paint' : 'boards', pane: r(6) > 0.5 && !sheet });
+      door(b, 0, y0, 0.98, 2, sheet ? 0x4a565e : [0x5a3c26, 0x4b5a48, 0x6b3a28, 0x3f4f5c][Math.floor(r(2) * 4)], trim, { surf: sheet ? 'paint' : 'boards', pane: r(6) > 0.5 && !sheet, deep: Math.max(0.04, deep - 0.7) });
       if (W > 4) for (const e of [-1, 1]) win(e * W * 0.32, y0 + 0.98, 0.86, 0.95);
       if (two) for (const e of W > 6 ? [-0.32, 0, 0.32] : [-0.27, 0.27]) win(e * W, upper, 0.8, 1.05);
       // Little roof over the door
@@ -171,7 +175,7 @@ export function house(o: HouseLook): Build {
         const W2 = 1.7, out = 0.74, up = 0.34, a = Math.atan2(up, out), k = Math.hypot(up, out), y = y0 + 2.24;
         b.at(0, y + up / 2, out / 2, 0, () => {
           b.use('boards', OAK).tone(0.75).box(W2, 0.035, k, 0, -0.018, 0, { grain: 'x' });
-          b.use(cover, o.roof).face([[-W2 / 2 - 0.03, 0.05, k / 2 + 0.03], [W2 / 2 + 0.03, 0.05, k / 2 + 0.03], [W2 / 2 + 0.03, 0.05, -k / 2], [-W2 / 2 - 0.03, 0.05, -k / 2]], [[0, 0], [W2, 0], [W2, k], [0, k]]);
+          b.use(cover, tone).face([[-W2 / 2 - 0.03, 0.05, k / 2 + 0.03], [W2 / 2 + 0.03, 0.05, k / 2 + 0.03], [W2 / 2 + 0.03, 0.05, -k / 2], [-W2 / 2 - 0.03, 0.05, -k / 2]], [[0, 0], [W2, 0], [W2, k], [0, k]]);
           b.use('wood', o.walls === 'log' ? 0x6b5138 : trim).box(W2 + 0.08, 0.13, 0.04, 0, -0.08, k / 2 + 0.03); for (const e of [-1, 1]) b.box(0.04, 0.13, k, e * (W2 / 2 + 0.03), -0.08, 0);
         }, a);
         // Ledger on the wall, and brackets of post, arm and brace that stand on the wall itself
@@ -192,7 +196,7 @@ export function house(o: HouseLook): Build {
     if (up) b.use('wood', trim).box(w + 0.02, 0.16, 0.07, 0, y1 - 0.08, 0.035);
     if (w > 4.4 && !sheet) pane(b, 0, y1 + rise * 0.22, 0.5, 0.5, trim, { snow });
   });
-  const k = (w / 2) / (w / 2 + eave), top = roof(b, w, l, y1 - rise * (1 - k) - 0.03, rise + 0.03, { cover, hex: o.roof, under: sheet ? 0x5a6268 : OAK, trim: o.walls === 'log' ? 0x6b5138 : trim, snow, eave, gable, seed: o.seed, sag });
+  const k = (w / 2) / (w / 2 + eave), top = roof(b, w, l, y1 - rise * (1 - k) - 0.03, rise + 0.03, { cover, hex: tone, under: sheet ? 0x5a6268 : OAK, trim: o.walls === 'log' ? 0x6b5138 : trim, snow, eave, gable, seed: o.seed, sag });
   if (sheet) { const x = w * 0.26, z = -l * 0.2; b.use('paint', 0x55595c, 0.45).rod([x, y1, z], [x, top + 0.75, z], 0.085, 0.085, 9).turn([[0.17, top + 0.74], [0.02, top + 0.9]], 9); }
   else chimney(b, w * 0.22, -l * 0.2, top - rise * 0.5 - 0.2, top + 0.42, snow, r(8) > 0.5 ? 0x9a5a44 : 0x8a857b);
   // Gutters with a pipe at the corner

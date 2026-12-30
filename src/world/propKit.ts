@@ -106,7 +106,7 @@ export function domeTent(b: Build, hex: number, o: { r?: number; h?: number; sno
 }
 
 /** Stones in a ring, ash, half burnt wood, a pot on three legs; logs to sit on at the given angles */
-export function campfire(b: Build, seats: number[] = [], pot = true, hex = 0x85807a): Build {
+export function campfire(b: Build, seats: number[] = [], pot = true, hex = 0x85807a, out = 3): Build {
   b.use('gravel', 0x2c2a28).patch(14, 3, (u, v) => { const a = u * TAU, r = (1 - v) * 0.8; return [Math.sin(a) * r, 0.03 + 0.09 * v, Math.cos(a) * r]; }, { loop: true });
   b.use('gravel', 0x8d8a85).patch(10, 2, (u, v) => { const a = u * TAU, r = (1 - v) * (0.42 + 0.08 * Math.sin(a * 3)); return [Math.sin(a) * r, 0.085 + 0.07 * v, Math.cos(a) * r]; }, { loop: true });
   for (let i = 0; i < 12; i++) stone(b, i + 5, 0.17 + 0.07 * b.rnd(i), hex, Math.cos(i * 0.5236) * 0.9, 0.05, Math.sin(i * 0.5236) * 0.9, 1);
@@ -116,7 +116,7 @@ export function campfire(b: Build, seats: number[] = [], pot = true, hex = 0x858
     for (let i = 0; i < 3; i++) { const a = i * 2.094 + 0.5; b.rod([Math.cos(a) * 1.05, 0, Math.sin(a) * 1.05], [-Math.cos(a) * 0.05, 1.7, -Math.sin(a) * 0.05], 0.016, 0.014, 5); }
     b.rod([0, 0.98, 0], [0, 1.62, 0], 0.006, 0.006, 4, false).at(0, 0.68, 0, 0, () => { b.turn([[0.02, 0], [0.13, 0.02], [0.17, 0.1], [0.165, 0.26], [0.165, 0.26], [0.18, 0.27], [0.03, 0.31], [0, 0.32]], 12); });
   });
-  for (const a of seats) b.at(Math.cos(a) * 3, 0, Math.sin(a) * 3, -a, () => {
+  for (const a of seats) b.at(Math.cos(a) * out, 0, Math.sin(a) * out, -a, () => {
     b.log(2.2, 0.24, 0, 0.27, 0);
     // Hewn flat to sit on
     b.use('wood', 0x9a7c55).patch(1, 6, (u, v) => [(0.5 - u) * 0.3 * -1, 0.485 + 0.008 * Math.sin(v * 9), (0.5 - v) * 2.1], { turn: true });
@@ -130,7 +130,7 @@ export function logPile(b: Build, rows: number, wide: number, len: number, snow 
   const D = 0.55;
   for (const e of [-1, 1]) b.use('wood', 0x5b4533).box(wide * D + 0.4, 0.12, 0.16, 0, -0.03, e * len * 0.32);
   for (let r = 0; r < rows; r++) for (let i = 0; i < wide - r; i++) { const q = 0.245 + 0.035 * b.rnd(i * 9 + r); b.log(len * (0.95 + 0.07 * b.rnd(i + r * 17 + 40)), q, (i - (wide - r - 1) / 2) * D, 0.33 + r * 0.46, (((i + r) % 3) - 1) * 0.11, [0x6b5848, 0x7a6552, 0x5d4a3c][(i * 2 + r) % 3]); }
-  b.use('bark', 0x5b4a3b);
+  b.use('wood', 0x5b4a3b);
   for (const e of [-1, 1]) for (const z of [-0.32, 0.32]) b.rod([e * (wide * D * 0.5 + 0.1), -0.2, z * len], [e * (wide * D * 0.5 + 0.16), 0.55 + rows * 0.22, z * len], 0.05, 0.045, 7);
   b.fine(() => { for (let i = 0; i < 9; i++) { const x = (b.rnd(i + 90) - 0.5) * wide * D * 1.3, z = (b.rnd(i + 100) - 0.5) * len * 1.25; b.use('bark', 0x7a6048).at(x, 0.02, z, b.rnd(i + 110) * 6, () => { b.patch(2, 2, (u, v) => [(u - 0.5) * 0.24, 0.05 - 0.1 * (u - 0.5) ** 2 * 4 * 0.4, (0.5 - v) * 0.12], { both: true }); }); } });
   if (snow) { const n = wide - rows + 1; b.use('snow', SNOW).patch(Math.max(4, n * 3), 5, (u, v) => { const x = (u - 0.5) * (n * D + 0.16), z = (0.5 - v) * len * 0.94, k = Math.min(1, Math.min(u, 1 - u) * 5 + 0.1) * Math.min(1, Math.min(v, 1 - v) * 9 + 0.2); return [x, 0.33 + (rows - 1) * 0.46 + 0.2 + 0.13 * k + 0.05 * Math.cos((x / D + (n & 1 ? 0 : 0.5)) * TAU), z]; }); }
@@ -285,7 +285,7 @@ export function mast(b: Build, H = 34): Build {
 }
 
 /** Tracked excavator with its arm lowered, 5.5 m reach to +z */
-export function excavator(b: Build, hex = 0xcf9a22): Build {
+export function excavator(b: Build, hex = 0xcf9a22, grab = false): Build {
   const Y = (k = 1): Build => b.use('paint', hex).tone(k), dark = (k = 1): Build => b.use('plain', 0x24272a, 0.8).tone(k);
   for (const e of [-1, 1]) b.at(e * 1.1, 0, 0, Math.PI / 2, () => {
     const line: Array<[number, number]> = []; for (let i = 0; i <= 6; i++) line.push([1.45 + Math.sin((i / 6) * Math.PI) * 0.38, 0.4 - Math.cos((i / 6) * Math.PI) * 0.38]); for (let i = 0; i <= 6; i++) line.push([-1.45 - Math.sin((i / 6) * Math.PI) * 0.38, 0.4 + Math.cos((i / 6) * Math.PI) * 0.38]);
@@ -301,7 +301,12 @@ export function excavator(b: Build, hex = 0xcf9a22): Build {
   b.at(0.45, 0, 0, -Math.PI / 2, () => {
     Y(); slab(b, [[0.75, 1.35], [1.05, 1.3], [2.35, 3.3], [1.95, 3.45]], 0.36); slab(b, [[1.95, 3.45], [2.35, 3.3], [4.05, 3.75], [4.0, 3.98], [2.25, 3.8]], 0.34);
     slab(b, [[3.75, 4.2], [4.05, 4.3], [4.98, 1.35], [4.78, 1.3]].reverse() as Array<[number, number]>, 0.26);
-    dark(1.4); slab(b, [[4.65, 1.45], [4.75, 0.62], [5.35, 0.45], [5.5, 0.6], [5.2, 1.4]], 0.85); b.fine(() => { for (let i = 0; i < 5; i++) b.box(0.24, 0.05, 0.08, 4.75, 0.55, -0.36 + i * 0.18, { roll: 0.35 }); });
+    if (grab) {
+      // Two curved claws for logs
+      dark(1.5).box(0.34, 0.45, 0.34, 4.9, 1.05, 0); for (const e of [-1, 1]) for (const z of [-0.24, 0.24]) b.patch(1, 6, (u, v) => { const a = v * 2.3; return [4.9 + e * (0.12 + Math.sin(a) * 0.5), 1.1 - (1 - Math.cos(a)) * 0.36, z + (u - 0.5) * 0.1]; }, { both: true });
+    } else {
+      dark(1.4); slab(b, [[4.65, 1.45], [4.75, 0.62], [5.35, 0.45], [5.5, 0.6], [5.2, 1.4]], 0.85); b.fine(() => { for (let i = 0; i < 5; i++) b.box(0.24, 0.05, 0.08, 4.75, 0.55, -0.36 + i * 0.18, { roll: 0.35 }); });
+    }
     b.use('plain', 0xc3c8ca, 0.2); const ram = (p: P3, q: P3): void => { const m = p.map((v, i) => v + (q[i] - v) * 0.6) as P3; dark(1.2).rod(p, m, 0.075, 0.075, 8); b.use('plain', 0xc3c8ca, 0.2).rod(m, q, 0.04, 0.04, 7); };
     ram([1.15, 1.25, 0.24], [2.2, 3.0, 0.24]); ram([1.15, 1.25, -0.24], [2.2, 3.0, -0.24]); ram([2.35, 3.95, 0], [3.75, 4.25, 0]); ram([4.15, 3.55, 0], [4.98, 1.65, 0]);
   });
@@ -428,8 +433,8 @@ export function shed(b: Build, hex: number, snow = false): Build {
 
 /** Two rails between posts, 4.2 m long, along x */
 export function fence(b: Build, snow = false): Build {
-  for (const x of [-2, 0, 2]) b.use('bark', 0x75634f).rod([x, -0.3, 0], [x + (b.rnd(x + 5) - 0.5) * 0.1, 1.2 + b.rnd(x + 9) * 0.12, (b.rnd(x + 7) - 0.5) * 0.08], 0.075, 0.065, 7);
-  for (const h of [0.42, 0.84]) { const e = (b.rnd(h * 10) - 0.5) * 0.1; b.use('bark', 0x8a765e).rod([-2.12, h + e, 0.09], [2.12, h - e, 0.09], 0.05, 0.042, 6); if (snow) b.use('snow', SNOW).rod([-2.05, h + e + 0.05, 0.09], [2.05, h - e + 0.05, 0.09], 0.035, 0.03, 5); }
+  for (const x of [-2, 0, 2]) b.use('wood', 0x75634f).rod([x, -0.3, 0], [x + (b.rnd(x + 5) - 0.5) * 0.1, 1.2 + b.rnd(x + 9) * 0.12, (b.rnd(x + 7) - 0.5) * 0.08], 0.075, 0.065, 7);
+  for (const h of [0.42, 0.84]) { const e = (b.rnd(h * 10) - 0.5) * 0.1; b.use('wood', 0x8a765e).rod([-2.12, h + e, 0.09], [2.12, h - e, 0.09], 0.05, 0.042, 6); if (snow) b.use('snow', SNOW).rod([-2.05, h + e + 0.05, 0.09], [2.05, h - e + 0.05, 0.09], 0.035, 0.03, 5); }
   return b;
 }
 /** Post of round wood, painted band on top, with the wear of the rope */
@@ -485,5 +490,107 @@ export function nomadTent(b: Build, w: number): Build {
   b.use('wood', 0x8a6a48); for (const x of [-0.8, 0, 0.8]) { b.rod([x * X, 0, 0], [x * X, sheet((x + 1) / 2, 0.5)[1] + 0.1, 0], 0.05, 0.045, 6).rod([x * X, 0, 2.1], [x * X, 1.5, 1.95], 0.042, 0.036, 6); }
   b.use('cloth', 0x8f3426).patch(4, 3, (u, v) => [(u - 0.5) * w * 0.95, 0.05, 0.1 + (0.5 - v) * 2.6]); b.use('cloth', 0xc9a45c).fine(() => { for (const x of [-0.3, 0, 0.3]) b.box(0.5, 0.012, 1.5, x * w, 0.05, 0.1); for (const x of [-0.36, -0.12, 0.14, 0.36]) b.use('cloth', x > 0 ? 0x2f5566 : 0xa85a2c).at(x * w, 0.18, -1.45, 0, () => { b.turn([[0.0, -0.36], [0.13, -0.32], [0.16, 0], [0.13, 0.32], [0, 0.36]], 8); }, 0, Math.PI / 2); });
   b.fine(() => { for (const x of [-0.95, -0.4, 0.4, 0.95]) for (const e of [-1, 1]) { const p = sheet((x + 1) / 2, e > 0 ? 0 : 1); guy(b, p, [p[0] * 1.08, 0, p[2] + e * 1.3]); } b.use('plain', 0xb08a4a, 0.3).at(0.4, 0.06, 1.1, 0, () => { b.turn([[0.16, 0], [0.17, 0.02], [0.05, 0.04], [0.09, 0.12], [0.1, 0.2], [0.04, 0.28], [0, 0.32]], 10); }); });
+  return b;
+}
+
+/** Small hut for fishing through the ice, on runners */
+export function iceHut(b: Build, hex: number): Build {
+  const X = 1.3, Z = 1.1, Y = 0.2, H = 2.0, slope = 0.12;
+  b.use('wood', 0x4a3a2c); for (const z of [-0.8, 0.8]) { b.box(2.9, 0.15, 0.14, 0, 0, z).box(0.36, 0.1, 0.13, 1.5, 0.09, z, { roll: 0.5 }); }
+  for (const [x, z, yaw, w] of [[0, Z, 0, X], [X, 0, Math.PI / 2, Z], [0, -Z, Math.PI, X], [-X, 0, -Math.PI / 2, Z]]) b.at(x, 0, z, yaw, () => {
+    const top = (u: number): number => Y + H + (yaw === 0 ? u : yaw === Math.PI ? -u : Math.sign(yaw) * X) * slope;
+    b.use('boards', hex).face([[-w, Y, 0], [w, Y, 0], [w, top(w), 0], [-w, top(-w), 0]], [[0, 0], [0, w * 2], [top(w) - Y, w * 2], [top(-w) - Y, 0]], [0.8, 0.8, 0.75, 0.75]);
+    b.use('paint', 0xd6d2c4); for (const e of [-1, 1]) b.box(0.1, H - 0.1, 0.03, e * (w - 0.04), Y, 0.014); b.box(w * 2, 0.1, 0.035, 0, Y, 0.016);
+  });
+  b.at(-0.5, 0, Z, 0, () => { b.use('boards', 0xb9b2a0).box(0.75, 1.6, 0.05, 0, Y + 0.06, 0.01, { grain: 'y' }); b.use('wood', 0x7a6a54).box(0.72, 0.09, 0.03, 0, 0.55, 0.04).box(0.72, 0.09, 0.03, 0, 1.5, 0.04); b.use('plain', IRON, 0.5).box(0.03, 0.14, 0.05, 0.28, 1, 0.05); });
+  for (const [x, z, yaw] of [[0.7, Z, 0], [X, 0, Math.PI / 2]]) b.at(x, 0, z, yaw, () => { b.use('plain', 0x18242b, 0.08).box(0.62, 0.48, 0.03, 0, 1.3, 0.005); b.use('paint', 0xd6d2c4); for (const y of [1.24, 1.76]) b.box(0.76, 0.07, 0.06, 0, y, 0.02); for (const e of [-0.34, 0, 0.34]) b.box(0.06, 0.5, 0.05, e, 1.29, 0.02); });
+  b.at(0, Y + H + 0.03, 0, 0, () => { b.use('sheet', 0x5b6468).box(3, 0.05, 2.7, 0, 0, 0); b.use('snow', SNOW).patch(8, 7, (u, v) => { const k = Math.min(1, Math.min(u, 1 - u) * 9 + 0.05) * Math.min(1, Math.min(v, 1 - v) * 9 + 0.05); return [(u - 0.5) * 3.04, 0.05 + (0.2 + 0.05 * Math.sin(u * 7 + b.seed)) * k, (0.5 - v) * 2.74]; }); }, 0, slope);
+  b.use('paint', 0x4a4f52).rod([0.9, 2.2, -0.6], [0.9, 3.15, -0.6], 0.06, 0.06, 8); b.at(0.9, 3.15, -0.6, 0, () => { b.turn([[0.12, 0.05], [0.01, 0.14]], 8); });
+  return b;
+}
+/** Hole in the ice with a rod on a stick and a bucket */
+export function iceHole(b: Build, hex: number): Build {
+  b.use('plain', 0x07161c, 0.05).disc(0.3, 0.015, 1, 16);
+  b.use('snow', SNOW).patch(16, 3, (u, v) => { const a = u * TAU, q = 0.32 + (1 - v) * (0.3 + 0.1 * b.rnd(Math.round(u * 16) % 16)); return [Math.sin(a) * q, [0, 0.12, 0.1, 0.01][Math.round(v * 3)], Math.cos(a) * q]; }, { loop: true });
+  b.at(0.75, 0, 0.2, 0, () => { b.use('paint', hex).turn([[0.12, 0], [0.165, 0.34], [0.165, 0.34], [0.15, 0.34], [0.12, 0.05]], 12).disc(0.14, 0.22, 1, 12); b.use('plain', STEEL, 0.4).rod([-0.16, 0.33, 0], [-0.1, 0.44, 0.02], 0.007, 0.007, 4).rod([-0.1, 0.44, 0.02], [0.16, 0.33, 0], 0.007, 0.007, 4); });
+  b.use('wood', 0x5b4533).rod([0.62, 0.02, -0.1], [0.02, 0.75, -0.02], 0.016, 0.008, 5).rod([0.45, 0, -0.25], [0.42, 0.34, -0.08], 0.014, 0.014, 5); b.use('plain', 0xdadada, 0.4).rod([0.02, 0.75, -0.02], [0, 0.02, 0], 0.003, 0.003, 3, false);
+  return b;
+}
+/** Tracked machine that smooths the piste; the blade looks to +z */
+export function groomer(b: Build): Build {
+  const red = 0xa82c1c, P = (hex: number, k = 1): Build => b.use('paint', hex).tone(k), dark = (k = 1): Build => b.use('plain', 0x1d2022, 0.8).tone(k);
+  for (const e of [-1, 1]) b.at(e * 1.65, 0, 0, Math.PI / 2, () => {
+    const line: Array<[number, number]> = []; for (let i = 0; i <= 5; i++) { const a = (i / 5) * Math.PI; line.push([2.05 + Math.sin(a) * 0.42, 0.62 - Math.cos(a) * 0.42]); } for (let i = 0; i <= 5; i++) { const a = (i / 5) * Math.PI; line.push([-2.05 - Math.sin(a) * 0.42, 0.62 + Math.cos(a) * 0.42]); }
+    dark(); slab(b, line, 1.05); b.use('plain', 0x8d969d, 0.4); for (let i = 0; i < 17; i++) b.box(0.05, 0.07, 1.12, -2.05 + i * 0.256, 1.02, 0).box(0.05, 0.07, 1.12, -2.05 + i * 0.256, 0.15, 0);
+    b.fine(() => { for (const x of [-1.95, -1.15, -0.35, 0.45, 1.25, 2.0]) for (const f of [-1, 1]) b.use('plain', 0x4b5155, 0.6).at(x, 0.56, f * 0.535, 0, () => { b.turn([[0.3, 0], [0.3, 0.03], [0.3, 0.03], [0.1, 0.05], [0, 0.05]], 12); }, (f * Math.PI) / 2); });
+  });
+  P(red).at(0, 0, 0, -Math.PI / 2, () => { slab(b, [[-2.3, 0.95], [2.2, 0.85], [2.35, 1.2], [2.2, 1.7], [1.75, 1.85], [-2.3, 1.85]], 2.25); });
+  // Cab with slanted panes
+  b.at(0, 0, 0, -Math.PI / 2, () => { b.use('plain', 0x141e24, 0.08); slab(b, [[0.0, 1.85], [1.85, 1.8], [1.55, 3.05], [0.1, 3.05]], 2.0); P(red); slab(b, [[-0.05, 3.05], [1.62, 3.05], [1.5, 3.2], [0.05, 3.2]], 2.15); for (const f of [-1, 1]) { for (const [p, q] of [[[1.85, 1.8], [1.55, 3.05]], [[0, 1.85], [0.08, 3.05]], [[0.85, 1.85], [0.85, 3.05]]]) b.rod([p[0], p[1], f], [q[0], q[1], f], 0.05, 0.05, 6); b.box(1.9, 0.12, 0.05, 0.92, 1.8, f * 1.01); } b.rod([1.72, 2.4, 0], [1.7, 2.42, 0], 0.01, 0.01, 4); });
+  // Engine deck, lights, beacon, exhaust, snow
+  P(red, 0.85).box(2.05, 0.45, 2.1, 0, 1.85, -1.2); b.fine(() => { for (const e of [-1, 1]) for (let i = 0; i < 6; i++) dark().box(0.02, 0.03, 1.3, e * 1.03, 1.92 + i * 0.06, -1.2); b.use('plain', IRON, 0.5); for (const e of [-1, 1]) b.rod([e * 1.05, 2.1, 1.7], [e * 1.35, 2.35, 1.9], 0.015, 0.015, 5).box(0.06, 0.34, 0.2, e * 1.38, 2.2, 1.9); });
+  b.use('plain', 0x3a3d40, 0.5).rod([0.8, 2.3, -0.5], [0.8, 3.0, -0.5], 0.06, 0.06, 8); b.use('plain', 0xd0761c, 0.3).rod([0.6, 3.2, 0.5], [0.6, 3.38, 0.5], 0.075, 0.06, 9);
+  for (const e of [-1, 1]) { b.use('plain', 0xe9e4cf, 0.15).box(0.26, 0.17, 0.05, e * 0.75, 1.35, 2.33); b.use('plain', 0xe9e4cf, 0.15).box(0.18, 0.12, 0.06, e * 0.7, 3.2, 1.45); }
+  b.use('snow', SNOW).patch(6, 6, (u, v) => { const k = Math.min(1, Math.min(u, 1 - u) * 6 + 0.1) * Math.min(1, Math.min(v, 1 - v) * 6 + 0.1); return [(u - 0.5) * 2, 2.3 + 0.22 * k, -1.2 + (0.5 - v) * 2.1]; }).patch(6, 5, (u, v) => { const k = Math.min(1, Math.min(u, 1 - u) * 6 + 0.1) * Math.min(1, Math.min(v, 1 - v) * 6 + 0.1); return [(u - 0.5) * 2.1, 3.2 + 0.15 * k, 0.78 + (0.5 - v) * 1.45]; });
+  // Blade with curved face, arms and rams; tiller behind
+  P(0xc08f1c).patch(8, 5, (u, v) => [(0.5 - u) * -4.9, 0.12 + v * 1.2, 3.55 - 0.42 * Math.sin(v * Math.PI) - (Math.abs(u - 0.5) > 0.4 ? -0.18 : 0)], { both: true }); b.use('plain', STEEL, 0.35).box(4.9, 0.14, 0.05, 0, 0.05, 3.56);
+  for (const e of [-0.7, 0.7]) { P(red, 0.8).rod([e, 0.75, 2.1], [e, 0.65, 3.2], 0.1, 0.1, 7); b.use('plain', 0xc3c8ca, 0.2).rod([e * 0.6, 1.25, 2.2], [e * 0.6, 1.0, 3.15], 0.045, 0.045, 7); }
+  dark(1.3).box(4.4, 0.34, 0.6, 0, 0.45, -3.05).box(0.3, 0.2, 0.9, 0, 0.7, -2.6); b.use('plain', 0x16181a, 0.9); for (let i = 0; i < 9; i++) b.patch(1, 3, (u, v) => [-2.1 + i * 0.48 + u * 0.42, 0.5 - v * 0.42, -3.35 - v * 0.55], { both: true });
+  return b;
+}
+/** Small old aeroplane, nose to +z, one wing broken off; the origin is the middle of the body */
+export function wreckedPlane(b: Build): Build {
+  const skin = 0xb0b6b8, red = 0x9c3226, dark = 0x12191d;
+  b.at(0, 0, 0, 0, () => {
+    b.use('paint', skin).turn([[0.0, -9.0], [0.2, -8.9], [0.42, -8.0], [0.72, -6.2], [1.0, -4.2], [1.13, -2.4], [1.13, -1.85]], 20).use('paint', red).turn([[1.135, -1.85], [1.135, -1.35]], 20).use('paint', skin).turn([[1.13, -1.35], [1.14, 1.2], [1.12, 2.4], [1.08, 3.0]], 20).use('paint', red).turn([[1.085, 3.0], [1.02, 3.6], [0.84, 4.2], [0.5, 4.65], [0.18, 4.82], [0, 4.85]], 20);
+    b.use('paint', skin).tone(0.78); b.fine(() => { for (const y of [-5.2, -3.3, -0.4, 0.9, 2.2]) { const r = y < -4 ? 0.86 : y < -3 ? 1.08 : 1.145; b.turn([[r + 0.012, y - 0.02], [r + 0.014, y + 0.02]], 20); } });
+  }, Math.PI / 2);
+  b.use('plain', dark, 0.08); for (const [z0, z1, y0, y1] of [[2.5, 3.5, 0.72, 1.12]]) b.patch(8, 3, (u, v) => { const a = (u - 0.5) * 1.9, r = 1.16 - 0.32 * v; return [Math.sin(a) * r, Math.cos(a) * r * 1.02 + 0.03 - 0.2 * v * v * 0 + (y0 - y1) * 0, z0 + (z1 - z0) * v]; });
+  b.use('paint', skin); for (const a of [-0.48, 0, 0.48]) b.rod([Math.sin(a) * 1.18, Math.cos(a) * 1.2 + 0.02, 2.48], [Math.sin(a) * 0.87, Math.cos(a) * 0.9 + 0.02, 3.52], 0.03, 0.03, 5);
+  for (let k = 0; k < 6; k++) for (const e of [-1, 1]) b.at(0, 0, 1.75 - k * 0.82, 0, () => { b.use('plain', dark, 0.08).patch(3, 3, (u, v) => { const a = e > 0 ? 1.15 + v * -0.36 + 0.2 : -(1.15 + v * -0.36 + 0.2); return [Math.sin(a) * 1.152, Math.cos(a) * 1.152, (e > 0 ? 0.5 - u : u - 0.5) * 0.4]; }); b.use('plain', 0xd8d6cc, 0.5); for (const a of [0.96, 1.38]) b.rod([e * Math.sin(a) * 1.152, Math.cos(a) * 1.152, -0.23], [e * Math.sin(a) * 1.152, Math.cos(a) * 1.152, 0.23], 0.022, 0.022, 4, false); });
+  // Wings with a rounded leading edge; `x0`..`x1` along the wing
+  const foil: Array<[number, number]> = [[-1.0, 0.0], [-0.2, -0.07], [0.6, -0.1], [0.92, -0.06], [1.02, 0.02], [0.9, 0.11], [0.5, 0.17], [-0.2, 0.12]];
+  const wing = (x0: number, x1: number, hex: number, k0: number, k1: number): void => { b.use('paint', hex); const n = foil.length, at = (u: number, i: number): P3 => { const [c, h] = foil[i % n], k = k0 + (k1 - k0) * u; return [x0 + (x1 - x0) * u, h * k, c * k]; }; b.patch(6, n, (u, v) => at(x1 > x0 ? 1 - u : u, Math.round(v * n)), { both: true, turn: true }); for (const u of [0, 1]) b.use('plain', 0x3f4447).face(foil.map((_, i) => at(u, i)), foil).face([...foil].reverse().map((_, i) => at(u, n - 1 - i)), foil); };
+  b.at(0, -0.35, 0.8, 0.14, () => { wing(0.8, 7.7, skin, 1.12, 0.86); wing(7.7, 9.1, red, 0.86, 0.72); b.use('paint', skin).tone(0.7).box(3.2, 0.02, 0.06, 4.6, 0.115, -0.42); }); b.at(-0.9, -0.42, 0.7, -0.3, () => { wing(-0.2, -4.2, skin, 1.05, 0.9); b.fine(() => { b.use('plain', 0x6d7276, 0.5); for (let i = 0; i < 6; i++) b.rod([-4.15, 0.02, -0.6 + i * 0.25], [-4.5 - 0.25 * b.rnd(i), 0.05 - 0.2 * b.rnd(i + 9), -0.6 + i * 0.25], 0.018, 0.006, 4); }); }, 0, 0.35);
+  // Engine with a bent propeller
+  b.at(4.2, -0.3, 1.3, 0, () => { b.use('paint', 0x7d868b).turn([[0.3, -0.9], [0.5, -0.4], [0.56, 0.6], [0.5, 1.0], [0.5, 1.0], [0.36, 1.02]], 16); b.use('plain', 0x15181a).disc(0.4, 0.98, 1, 14); b.use('plain', 0x8d9295, 0.3).turn([[0.12, 1.0], [0.1, 1.25], [0, 1.36]], 9); for (const a of [0.4, 2.5, 4.6]) b.use('plain', 0x34383b, 0.5).patch(1, 5, (u, v) => { const r = 0.1 + v * 1.0, w = (u - 0.5) * 0.18 * (1 - 0.4 * v); return [Math.cos(a) * r - Math.sin(a) * w, 1.18 - 0.55 * v * v, Math.sin(a) * r + Math.cos(a) * w]; }, { both: true }); }, Math.PI / 2);
+  // Tail
+  b.at(0, 0.3, -8.0, 0, () => { const fin: Array<[number, number]> = [[0.75, 0.1], [0.55, 1.5], [0.15, 2.5], [-0.75, 2.45], [-0.95, 0.1]]; b.at(0, 0, 0, -Math.PI / 2, () => { b.use('paint', red); slab(b, fin, 0.13); }); b.at(0, 0.2, 0, 0, () => { wing(0.1, 2.25, skin, 0.6, 0.45); wing(-0.1, -2.25, skin, 0.6, 0.45); }); });
+  b.use('snow', SNOW).patch(8, 12, (u, v) => { const a = (u - 0.5) * 1.5, z = 1.6 - v * 6, r = (z < -2.4 ? 1.13 + (z + 2.4) * 0.09 : 1.14) + 0.015 + 0.15 * Math.min(1, Math.min(u, 1 - u) * 5) * Math.min(1, Math.min(v, 1 - v) * 9); return [Math.sin(a) * r, Math.cos(a) * r, z]; }).patch(10, 4, (u, v) => [1.4 + u * 6.4, -0.2 + 0.15 * Math.min(1, Math.min(u, 1 - u) * 9) * Math.min(1, Math.min(v, 1 - v) * 4), 1.1 - 0.9 * u * 0 - v * 1.3 - u * 0.95]);
+  // Drift that has swallowed the root of the left wing
+  b.patch(18, 5, (u, v) => { const a = u * TAU, r = 1 - v; return [-1.6 + Math.sin(a) * r * 3.3, -1.5 + 1.15 * (1 - r * r) + 0.1 * Math.sin(a * 3) * r, -2.3 + Math.cos(a) * r * 3.8]; }, { loop: true });
+  return b;
+}
+/** Stones piled up as a mark */
+export function cairn(b: Build, k: number, hex: number): Build {
+  for (let i = 0; i < 8; i++) { const r = (0.5 - i * 0.052) * k; b.at((b.rnd(i) - 0.5) * 0.14 * k, (0.08 + i * 0.255) * k, (b.rnd(i + 9) - 0.5) * 0.14 * k, i * 1.3, () => { stone(b, i * 3 + b.seed, r, new THREE.Color(hex).multiplyScalar(0.8 + 0.4 * b.rnd(i + 20)).getHex(), 0, 0, 0, 1); }, (b.rnd(i + 30) - 0.5) * 0.12); }
+  for (let i = 0; i < 6; i++) { const a = i * 1.05; stone(b, i + 40, (0.2 + 0.12 * b.rnd(i + 50)) * k, hex, Math.cos(a) * 0.52 * k, 0.03, Math.sin(a) * 0.52 * k, 1); }
+  b.use('snow', SNOW).at(0, (0.08 + 7 * 0.255 + 0.1) * k, 0, 0, () => { b.turn([[0.17 * k, 0], [0.11 * k, 0.07 * k], [0, 0.09 * k]], 9, 0.2); });
+  return b;
+}
+export function snowman(b: Build): Build {
+  b.use('snow', 0xe9eff5); for (const [r, h] of [[0.72, 0.52], [0.5, 1.42], [0.34, 2.08]]) b.at(0, h, 0, h, () => { b.turn(Array.from({ length: 9 }, (_, i): [number, number] => { const a = (i / 8 - 0.5) * Math.PI; return [Math.cos(a) * r, Math.sin(a) * r * 0.96]; }), 16, 0.05); });
+  b.use('cloth', 0x191b1e).at(0.02, 2.33, 0, 0.3, () => { b.turn([[0.42, 0], [0.42, 0.04], [0.42, 0.04], [0.27, 0.05], [0.27, 0.05], [0.25, 0.42], [0.25, 0.42], [0, 0.44]], 16); b.use('cloth', 0x8a2a20).turn([[0.274, 0.06], [0.27, 0.14]], 16); }, 0.05, 0.08);
+  b.use('plain', 0xcf6320, 0.7).rod([-0.3, 2.08, 0], [-0.72, 2.05, 0], 0.055, 0.008, 7); b.use('plain', 0x15171a, 0.8); for (const e of [-0.12, 0.12]) stone(b, 3, 0.045, 0x15171a, -0.31, 2.18, e, 1); for (let i = 0; i < 3; i++) stone(b, i + 5, 0.045, 0x15171a, -0.5 + 0.04 * i, 1.62 - i * 0.19, 0, 1);
+  b.use('cloth', 0xa82a20).at(0, 1.78, 0, 0, () => { b.turn([[0.36, 0], [0.42, 0.06], [0.38, 0.13]], 16, 0.06); b.patch(2, 5, (u, v) => [-0.40 - 0.1 * v, 0.05 - v * 0.6, 0.12 + (u - 0.5) * 0.2], { both: true }); });
+  b.use('wood', 0x4a3828); for (const e of [-1, 1]) b.rod([0, 1.5, e * 0.45], [-0.15, 1.95, e * 1.15], 0.025, 0.015, 5).rod([-0.11, 1.83, e * 0.97], [-0.05, 2.05, e * 1.02], 0.012, 0.007, 4);
+  return b;
+}
+
+/** Roof of canvas on four posts, with a table and two benches: 4.8 x 3.4 m between the posts */
+export function shelter(b: Build): Build {
+  b.use('wood', 0x6b523a); for (const u of [-2.4, 2.4]) { for (const v of [-1.7, 1.7]) b.rod([u, -0.3, v], [u, 2.72, v], 0.1, 0.085, 8); b.rod([u, 2.62, -2.1], [u, 2.62, 2.1], 0.06, 0.06, 7).rod([u, 2.6, 0], [u, 3.42, 0], 0.05, 0.05, 6); }
+  b.rod([-2.95, 3.42, 0], [2.95, 3.42, 0], 0.06, 0.055, 7); for (const v of [-1.7, 1.7]) b.rod([-2.6, 2.72, v], [2.6, 2.72, v], 0.055, 0.055, 7);
+  for (const e of [-1, 1]) b.use('cloth', 0x7c4032).patch(12, 5, (u, v) => { const t = 1 - v, x = (e > 0 ? u - 0.5 : 0.5 - u) * 5.9; return [x, 3.49 - 0.86 * t - 0.09 * Math.sin(Math.PI * t) * (1 - 0.5 * Math.cos(u * 18)) - (t > 0.99 ? 0.02 * Math.sin(u * 40) : 0), e * t * 2.3]; }, { both: true });
+  b.use('wood', 0x8a6b48); for (let i = 0; i < 5; i++) b.tone(0.85 + 0.25 * b.rnd(i)).box(3, 0.05, 0.17, 0, 0.74, (i - 2) * 0.182, { grain: 'x' });
+  for (const e of [-1, 1]) { for (let i = 0; i < 2; i++) b.tone(0.85 + 0.25 * b.rnd(i + 8)).box(3, 0.05, 0.17, 0, 0.43, e * (0.77 + i * 0.18), { grain: 'x' }); b.tone(0.85).box(0.08, 0.08, 1.9, e * 1.15, 0.35, 0).box(0.08, 0.08, 0.9, e * 1.15, 0.66, 0); for (const f of [-1, 1]) b.at(e * 1.15, 0.36, f * 0.5, 0, () => { b.box(0.07, 0.9, 0.08, 0.075, -0.45, 0); }, -f * 0.38); }
+  b.fine(() => { b.use('plain', 0x8d3326, 0.35).at(0.5, 0.79, 0.1, 0, () => { b.turn([[0.09, 0], [0.11, 0.06], [0.08, 0.15], [0.03, 0.17], [0, 0.19]], 10).rod([0.1, 0.08, 0], [0.19, 0.14, 0], 0.016, 0.01, 5); }); b.use('plain', 0xd9d5c8, 0.4); for (const [x, z] of [[-0.3, 0.2], [0.1, -0.22], [-0.8, -0.1]]) b.at(x, 0.79, z, 0, () => { b.turn([[0.03, 0], [0.04, 0.09]], 8).turn([[0.036, 0.09], [0.028, 0.01]], 8); }); });
+  return b;
+}
+/** Two poles and a beam that carry a banner over the way: `W` to each side, beam at height H; `y` = ground at the poles */
+export function gate(b: Build, W: number, H: number, y: [number, number]): Build {
+  b.use('wood', 0x745a40); [-1, 1].forEach((e, i) => { b.at(e * W, 0, 0, 0, () => { b.turn([[0.21, y[i] - 0.6], [0.17, H + 0.45], [0.17, H + 0.45], [0.05, H + 0.52]], 10, 0.05); }); });
+  b.rod([-W - 0.6, H + 0.1, 0], [W + 0.6, H + 0.1, 0], 0.13, 0.11, 9);
+  for (const e of [-1, 1]) b.at(e * W, 0, 0, 0, () => { b.rod([0, H - 0.95, 0], [-e * 0.95, H + 0.05, 0], 0.07, 0.065, 7); b.fine(() => { b.use('plain', ROPE, 0.95); for (let k = 0; k < 4; k++) b.turn([[0.185, H - 0.02 + k * 0.05], [0.2, H + 0.005 + k * 0.05], [0.185, H + 0.03 + k * 0.05]], 9); b.use('wood', 0x745a40); }); });
   return b;
 }

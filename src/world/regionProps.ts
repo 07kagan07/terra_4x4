@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Obstacle } from '../physics/tireContactTypes';
 import { weatherSurface } from '../render/atmosphere';
-import { buildMaterial, Build, placed, raise, type P3, type Placed } from './buildKit';
+import { buildMaterial, make, Build, placed, raise, type Placed } from './buildKit';
 import { palm } from './canyonProps';
 import { clayHouse, house, type Walls } from './houseKit';
 import { boat, cabin, campfire, crate, dish, domeTent, drum, excavator, fence, fishRack, flag, fuelTank, geoDome, hall, haystack, heap, logPile, mast, monument, nomadTent, pumpStand, ridgeTent, sawmill, shed, silo, slab, stall, stone, well, winchPost } from './propKit';
@@ -92,7 +92,6 @@ export function dressRegion(t: TrailCourse<any>, net: RegionNet, group: THREE.Gr
     if (hit) solid(s.x, s.z, y, hit[2], hit[0] === hit[1] && hit[0] < 1.6 ? hit[0] : 0, hit[0], hit[1], s.yaw);
     return { ...s, y };
   };
-  const make = (seed: number, draw: (b: Build) => unknown): Build => { const b = new Build(seed); draw(b); return b; };
   const stack = (rows: number, wide: number, len: number): Build => make(rows * 7 + wide, (b) => logPile(b, rows, wide, len, snow));
   const hut = (w: number, l: number, h: number, wall: number, roof: number): Build => {
     const seed = Math.round(w * 97 + l * 31 + h * 7) + (wall & 63);
