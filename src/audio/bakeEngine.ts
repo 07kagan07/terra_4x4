@@ -26,6 +26,8 @@ interface EngineRecipe {
   muffler: number;
   bodyHz: number[];
   gearOrder: number;
+  /** Valved sports exhaust: how far the pipe stands open with the throttle shut and under load (0 = the silencer above) */
+  valve?: [number, number];
 }
 
 // 2.2 Duratorq: inline four, iron block, 1-3-4-2, chain drive, viscous fan. Even firing every 180 deg:
@@ -72,7 +74,8 @@ const RECIPES: Record<Truck, EngineRecipe> = {
     trim: [1, 0.89, 1.04, 0.87, 0.97, 0.92], path: [0, 15, 3, 19, 2, 13], offset: [0, 0.4, -0.3, 0.2, 0.2, -0.3],
     modes: [390, 560, 770, 1010, 1290, 1640, 2050, 2580, 3240, 4100, 5200, 6800],
     modeGain: [1, 1, 0.9, 0.72, 0.52, 0.36, 0.24, 0.15, 0.09, 0.05, 0.03, 0.01],
-    knock: 0.5, tick: 0.28, fan: 0.25, pipeS: 0.0152, pipeR: -0.5, muffler: 620, bodyHz: [62, 118, 196, 345], gearOrder: 23
+    knock: 0.5, tick: 0.28, fan: 0.25, pipeS: 0.0152, pipeR: -0.5, muffler: 620, bodyHz: [62, 118, 196, 345], gearOrder: 23,
+    valve: [0.55, 1]
   }
 };
 
@@ -137,19 +140,26 @@ export function bakeEngineLoop(truck: Truck, rpm: number, load: 0 | 1): { rpm: n
   const exh = blow;
   const turb = mul(white(n, r), flow);
   const hiss = Float32Array.from(turb);
-  filt(turb, 'lp', 900, 0.6); filt(turb, 'hp', 120);
-  add(exh, turb, 0.55);
-  pipe(exh, R.pipeS, R.pipeR, 1500);
+  // Past an open valve the gas skips the silencer: more of its rush, a harder echo in the pipe, and the middle band comes through
+  const open = R.valve ? R.valve[load] : 0;
+  filt(turb, 'lp', lerp(900, 2600, open), 0.6); filt(turb, 'hp', 120);
+  add(exh, turb, lerp(0.55, 0.85, open));
+  pipe(exh, R.pipeS, R.pipeR * lerp(1, 1.16, open), lerp(1500, 3400, open));
   pipe(exh, R.pipeS * 0.293, 0.28, 2200);
   filt(exh, 'hp', 48);
   filt(exh, 'ls', 95, 0.7, -2);
   filt(exh, 'peak', R.bodyHz[1] * 1.15, 1.2, 3);
   filt(exh, 'peak', R.bodyHz[3], 1, truck === 'amarok' ? 2.5 : 1.5);
-  filt(exh, 'lp', R.muffler * lerp(0.75, 1.55, hi) * (load ? 1.05 : 0.85), 0.6);
+  if (open) {
+    filt(exh, 'ls', 210, 0.7, -6 * open * hi);
+    filt(exh, 'peak', 520, 0.8, lerp(5, 7, hi) * open);
+    filt(exh, 'peak', 980, 0.9, 5 * open);
+  }
+  filt(exh, 'lp', lerp(R.muffler * lerp(0.75, 1.55, hi) * (load ? 1.05 : 0.85), lerp(1500, 2100, hi), open), 0.6);
   // Gas is not linear when it leaves in a hurry: a little asymmetric saturation gives the bark under load.
   const e0 = 1 / Math.max(1e-6, maxAbs(exh));
-  const drive = load ? 1.25 : 0.8;
-  for (let i = 0; i < n; i++) { const v = exh[i] * e0 * drive; exh[i] = Math.tanh(v + 0.12 * v * v); }
+  const drive = (load ? 1.25 : 0.8) * lerp(1, 2.1, open);
+  for (let i = 0; i < n; i++) { const v = exh[i] * e0 * drive; exh[i] = Math.tanh(v + (0.12 + 0.16 * open) * v * v); }
   filt(exh, 'hp', 28);
   filt(hiss, 'bp', lerp(1300, 2600, hi), 0.45); 
   level(hiss, 1); level(exh, 1, 9);
@@ -201,7 +211,7 @@ export function bakeEngineLoop(truck: Truck, rpm: number, load: 0 | 1): { rpm: n
   // Loudness is set here, not left to chance, so the run-time mix stays predictable.
   const exhT = load ? lerp(0.15, 0.21, hi) : lerp(0.1, 0.07, clamp(hi * 4, 0, 1)) + hi * 0.045;
   const bayT = load ? lerp(0.075, 0.105, hi) : lerp(0.04, 0.07, idle) + hi * 0.05;
-  level(exh, exhT); level(bay, bayT * (truck === 'amarok' ? 0.8 : 1));
+  level(exh, exhT * (1 + 0.30 * open)); level(bay, bayT * (truck === 'amarok' ? 0.8 : 1));
   return { rpm: (cycles * 120 * SR) / n, data: [exh, bay] };
 }
 
