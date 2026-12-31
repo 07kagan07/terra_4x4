@@ -289,6 +289,23 @@ function struck(sec: number, r: Rng, width: number, modes: ModeList, nz: [number
 
 const v3 = (f: (r: Rng, k: number) => Float32Array, seed: number) => (): Float32Array[] => [0, 1, 2].map((k) => f(makeRng(seed * 31 + k), k));
 
+/** A voice: a buzzing throat at the pitch of `keys` (s, Hz), shaped by the mouth `form` (Hz, gain) and hoarse by `rough`; `loud` = (s, 0..1) */
+function throat(sec: number, r: Rng, keys: number[][], form: number[][], rough: number, loud: number[][], soft = 1): Float32Array {
+  const n = Math.round(sec * SR), x = new Float32Array(n), at = (k: number[][], t: number): number => { let i = 0; while (i < k.length - 1 && k[i + 1][0] < t) i++; const a = k[i], b = k[Math.min(k.length - 1, i + 1)], u = b[0] > a[0] ? Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0]))) : 0; return a[1] + (b[1] - a[1]) * u; };
+  const w = wander(n, 34, r), out = new Float32Array(n);
+  let ph = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / SR;
+    ph += (at(keys, t) * (1 + (w[i] - 0.5) * 0.24 * rough)) / SR;
+    const u = ph % 1, e = t < loud[0][0] ? (loud[0][1] * t) / loud[0][0] : at(loud, t);
+    x[i] = ((1 - soft) * Math.sin(2 * Math.PI * u) + soft * (Math.exp(-u * 5) * 2 - 0.4) + (r() * 2 - 1) * 0.35 * rough) * e * (1 - 0.35 * rough * w[i]);
+  }
+  for (const [hz, g] of form) add(out, filt(Float32Array.from(x), 'bp', hz, 3.2), g);
+  return shot(out, 1, 0.02);
+}
+/** The far side of the valley answers */
+function echo(x: Float32Array, sec: number, g: number): void { const d = Math.round(sec * SR); for (let i = d; i < x.length; i++) x[i] += x[i - d] * g; }
+
 /** name -> variations */
 export const SHOTS: Record<string, () => Float32Array[]> = {
   stone: v3((r, k) => shot(struck(0.16, r, 0.22, [[1500 + k * 420, 0.013, 1], [2700 + k * 510, 0.009, 0.7], [4300 + k * 300, 0.006, 0.5], [620, 0.012, 0.35]], [1500, 9000, 0.003, 0.3])), 1),
@@ -319,7 +336,20 @@ export const SHOTS: Record<string, () => Float32Array[]> = {
   /** Lift-off: the boost collapses through the closed charge pipe, with a little surge flutter. */
   dump: () => { const r = makeRng(307), n = Math.round(0.6 * SR), x = noise(n, r, 700, 5200), y = filt(white(n, r), 'bp', 480, 1.2); for (let i = 0; i < n; i++) { const t = i / SR, e = Math.min(1, t / 0.025) * Math.exp(-t / 0.12), fl = 0.62 + 0.38 * Math.sin(2 * Math.PI * (31 * t - 14 * t * t)); x[i] = (x[i] * fl + y[i] * 1.4 * (1 - 0.5 * fl)) * e; } return [shot(x, 0.7, 0.1)]; },
   /** Small birds: three phrases. */
-  bird: v3((r, k) => { const n = Math.round(1.5 * SR), x = new Float32Array(n); let t = 0.03; const f = [3100, 4300, 2500][k]; while (t < 1.1) { const g = f * (0.9 + r() * 0.25); chirp(x, t * SR, g, g * (r() < 0.5 ? 1.25 : 0.8), 0.05 + r() * 0.07, 0.4 + r() * 0.5, 0.01); t += [0.11, 0.075, 0.2][k] * (0.8 + r() * 0.6); if (r() < 0.12) t += 0.25; } return shot(x, 0.5, 0.2); }, 14)
+  bird: v3((r, k) => { const n = Math.round(1.5 * SR), x = new Float32Array(n); let t = 0.03; const f = [3100, 4300, 2500][k]; while (t < 1.1) { const g = f * (0.9 + r() * 0.25); chirp(x, t * SR, g, g * (r() < 0.5 ? 1.25 : 0.8), 0.05 + r() * 0.07, 0.4 + r() * 0.5, 0.01); t += [0.11, 0.075, 0.2][k] * (0.8 + r() * 0.6); if (r() < 0.12) t += 0.25; } return shot(x, 0.5, 0.2); }, 14),
+  /** Wild animals. A stag's hoarse bark, a boar's grunts, a bear, a wolf far away, crows, ducks, an eagle, an owl */
+  geyik: v3((r, k) => throat(0.75, r, [[0, 210 + k * 25], [0.12, 330 + k * 20], [0.4, 290], [0.7, 170]], [[620, 1], [1250, 0.7], [2300, 0.25]], 0.55, [[0.02, 1], [0.3, 0.8], [0.72, 0]]), 15),
+  homurtu: v3((r, k) => { const n = Math.round(0.8 * SR), x = new Float32Array(n); for (const [at, g] of [[0, 1], [0.24 + k * 0.03, 0.75], [0.47 + r() * 0.06, 0.9]]) { const y = throat(0.2, r, [[0, 95 + k * 9], [0.1, 74], [0.2, 60]], [[330, 1], [760, 0.6], [1500, 0.22]], 1.1, [[0.015, 1], [0.1, 0.7], [0.19, 0]]); const o = Math.round(at * SR); for (let i = 0; i < y.length && i + o < n; i++) x[i + o] += y[i] * g; } return shot(x, 0.8, 0.05); }, 16),
+  ayi: v3((r, k) => throat(1.7, r, [[0, 78], [0.25, 118 + k * 8], [0.9, 104], [1.6, 62]], [[290, 1], [640, 0.8], [1350, 0.4], [2600, 0.12]], 1.3, [[0.12, 0.8], [0.4, 1], [1.1, 0.75], [1.65, 0]]), 17),
+  kurt: v3((r, k) => { const x = throat(3.6, r, [[0, 260 + k * 20], [0.6, 430 + k * 35], [2.3, 445 + k * 25], [3.5, 300]], [[480, 1], [900, 0.35]], 0.06, [[0.35, 0.8], [0.8, 1], [2.4, 0.7], [3.5, 0]], 0.25); echo(x, 0.31, 0.3); return shot(x, 0.6, 0.3); }, 18),
+  karga: v3((r, k) => { const n = Math.round(1.1 * SR), x = new Float32Array(n), m = 2 + (k % 2); for (let j = 0; j < m; j++) { const y = throat(0.27, r, [[0, 520 + k * 30], [0.08, 610], [0.26, 470]], [[1250, 1], [2100, 0.8], [3300, 0.3]], 1, [[0.02, 1], [0.15, 0.8], [0.26, 0]]), o = Math.round(j * (0.34 + r() * 0.04) * SR); for (let i = 0; i < y.length && i + o < n; i++) x[i + o] += y[i]; } return shot(x, 0.6, 0.05); }, 19),
+  ordek: v3((r, k) => { const n = Math.round(1.2 * SR), x = new Float32Array(n); for (let j = 0; j < 4; j++) { const y = throat(0.17, r, [[0, 260 + k * 22], [0.05, 310], [0.16, 235]], [[980, 1], [1750, 0.9], [2900, 0.3]], 0.6, [[0.012, 1], [0.1, 0.7], [0.16, 0]]), o = Math.round(j * (0.23 + r() * 0.03) * SR), g = 1 - j * 0.18; for (let i = 0; i < y.length && i + o < n; i++) x[i + o] += y[i] * g; } return shot(x, 0.6, 0.05); }, 20),
+  kartal: v3((r, k) => { const n = Math.round(1.6 * SR), x = new Float32Array(n); chirp(x, 0.05 * SR, 2350 + k * 120, 2900, 0.16, 0.5, 0.02); chirp(x, 0.2 * SR, 2950 + k * 90, 1750, 1.2, 1, 0.05); echo(x, 0.23, 0.25); return shot(x, 0.45, 0.2); }, 21),
+  baykus: v3((r, k) => { const n = Math.round(2 * SR), x = new Float32Array(n); for (const [at, d] of [[0, 0.45], [0.85, 0.16], [1.1, 0.7]]) { const y = throat(d, r, [[0, 335 + k * 14], [d * 0.4, 360 + k * 14], [d, 325]], [[360, 1]], 0.05, [[d * 0.25, 1], [d * 0.6, 0.8], [d, 0]], 0.1), o = Math.round(at * SR); for (let i = 0; i < y.length && i + o < n; i++) x[i + o] += y[i]; } return shot(x, 0.5, 0.1); }, 22),
+  /** A flock taking off: many wings, each beat a puff of air */
+  kanat: v3((r, k) => { const n = Math.round(1.5 * SR), e = new Float32Array(n); for (let b = 0; b < 8; b++) { const f = 8 + r() * 5 + k; for (let t = r() * 0.25; t < 1.4; t += (1 / f) * (0.9 + r() * 0.2)) env(e, t * SR, 0.012, 0.018, Math.exp(-t * 1.9) * (0.4 + r() * 0.6)); } return shot(mul(noise(n, r, 420, 3400), e), 0.7, 0.2); }, 23),
+  /** Hooves of a running herd on soft ground */
+  toynak: v3((r, k) => { const n = Math.round(2 * SR), x = new Float32Array(n), e = new Float32Array(n), d = new Float32Array(n); for (let b = 0; b < 4; b++) { const f = 2.5 + r() * 0.5 + k * 0.1; for (let t = r() * 0.3; t < 1.9; t += 1 / f) for (const [o, g] of [[0, 1], [0.055, 0.7], [0.15, 0.9], [0.2, 0.6]]) { const a = g * Math.exp(-t * 1.1) * (0.6 + r() * 0.4), at = (t + o * (0.9 + r() * 0.2)) * SR; if (at < n - 900) { hump(d, at, 30, a); env(e, at, 0.002, 0.012, a * 0.35); } } } ring(d, x, 68, 0.022, 2.4); ring(d, x, 128 + k * 9, 0.014, 1.3); return shot(add(x, mul(noise(n, r, 160, 1300), e)), 0.75, 0.3); }, 24)
 };
 
 /** Twin disc horns: a buzzing diaphragm (rich harmonics) with a pressure ramp and a trumpet resonance. */

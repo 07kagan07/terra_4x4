@@ -15,7 +15,8 @@ export interface Actor {
   st: number; psi: number; brake: boolean; rev: boolean; lights: boolean; axles: number;
   cargo: string | null; parts: number; look?: string; trailer: unknown;
 }
-interface Frame { t: number; a: Actor[]; ropes: number[] }
+/** `w` = wild animals around the own truck (see game/fauna.ts) */
+interface Frame { t: number; a: Actor[]; ropes: number[]; w?: number[][] }
 export interface Moment { n: number; id: string; name: string; k: string; v: number; who?: string }
 /** `e` = when it happened, on the clock of the recording */
 export interface Clip extends Moment { e: number; frames: Frame[] }
@@ -55,6 +56,8 @@ interface Deps {
   stream: (p: THREE.Vector3) => void;
   /** A new clip can be seen */
   kept: (c: Clip) => void;
+  /** The animals of two pictures, `k` of the way between them; null = the living ones again */
+  wild?: (a: number[][] | null, b: number[][], k: number) => void;
   done: () => void;
 }
 interface Player { rig: VehicleVisualRig; extras: TruckExtras; pose: RemoteVehicleVisualPose; trailer: RemoteTrailer | null; v: VehicleId }
@@ -314,6 +317,7 @@ export class Replay {
         P.trailer.update(dt, t, new THREE.Vector3(0, -spec.cgHeight + spec.groundClearance + 0.25, rear).applyQuaternion(s.quaternion).add(s.position), s.braking);
       }
     }
+    this.d.wild?.(A.w ?? [], B.w ?? [], k);
     for (const [id, P] of this.cast) { P.rig.root.visible = seen.has(id); }
     this.ropes.length = 0;
     const R = A.ropes, S = B.ropes.length === R.length ? B.ropes : R;
@@ -332,6 +336,7 @@ export class Replay {
   stop(): void {
     if (!this.on) return;
     this.dismiss();
+    this.d.wild?.(null, [], 0);
     keptTree.value.z = 0;
     this.on = false;
     this.list = [];

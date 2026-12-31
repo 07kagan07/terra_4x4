@@ -66,6 +66,8 @@ export interface VehicleNetState {
   he?: [number, number, number, number, number, number, number];
   /** Forest course: metres done, seconds, 1 when finished */
   tr?: [number, number, number];
+  /** Herds this player is nearest to (see game/fauna.ts) */
+  an?: string;
   /** Whom this player is watching from the finish */
   wt?: string;
 }

@@ -844,6 +844,13 @@ export class OffroadSoundEngine {
     }
   }
 
+  /** A wild animal somewhere: quieter and duller with the distance */
+  animal(name: string, distanceM: number, pan: number, gain = 1): void {
+    if (this.garage) return;
+    const far = name === 'kurt' || name === 'kartal' ? 0.012 : 0.05;
+    this.shot(name + ((Math.random() * 3) | 0), (0.3 * gain) / (1 + distanceM * far), 0.94 + Math.random() * 0.12, pan, this.worldBus, 0, clamp(12000 / (1 + distanceM * 0.03), 1400, 12000));
+  }
+
   /** A rubber duck, squeezed by a knock */
   playSqueak(distanceM = 0): void {
     if (!this.live || distanceM > 60) return;

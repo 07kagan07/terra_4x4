@@ -600,6 +600,10 @@ export class RemotePlayerManager {
     const e = this.peers.get(id);
     return e ? { vehicle: e.profile.vehicleId, color: e.profile.color, own: partSet(Number(e.snapshots[e.snapshots.length - 1]?.state.up) || 0), look: this.lookOf(id, e.snapshots[e.snapshots.length - 1]?.state.lk) } : null;
   }
+  /** Every truck of the room wherever it is, with its speed */
+  trucks(tell: (at: THREE.Vector3, q: THREE.Quaternion, v: ArrayLike<number>) => void): void { for (const e of this.peers.values()) if (e.hasPose) tell(e.pose.position, e.pose.quaternion, e.snapshots[e.snapshots.length - 1]?.state.v ?? [0, 0, 0]); }
+  /** What the others tell about the wild animals next to them */
+  herds(tell: (id: string, text: unknown, at: THREE.Vector3) => void): void { for (const [id, e] of this.peers) if (e.hasPose) tell(id, e.snapshots[e.snapshots.length - 1]?.state.an, e.pose.position); }
   /** Checked once, when it changes */
   private readonly looks = new Map<string, { raw: unknown; clean: string }>();
   private lookOf(id: string, raw: unknown): string {
