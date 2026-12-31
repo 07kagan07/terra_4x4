@@ -334,6 +334,7 @@ export class MultiplayerClient {
     if (state.rd) compact.rd = [r3(state.rd[0]), r3(state.rd[1]), r3(state.rd[2]), r3(state.rd[3])];
     if (state.he) compact.he = state.he;
     if (state.tr) compact.tr = state.tr;
+    if (state.bd !== undefined) compact.bd = r3(state.bd);
     if (state.ax) compact.ax = state.ax;
     if (state.up) compact.up = state.up;
     if (state.lk) compact.lk = state.lk;

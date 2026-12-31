@@ -147,6 +147,11 @@ export class VehiclePhysics {
   /** Half shafts: they wear when overloaded and can snap. Survives resetAt(); only repair() mends them. */
   readonly axles = new AxleStress();
   manualTrans = false;
+  /** Lever in S; only trucks that have it. Survives resetAt() and a change of parts. */
+  sportShift = false;
+  get inSport(): boolean { return this.sportShift && this.spec.sport === true && !this.manualTrans; }
+  /** Letter of the lever: R, D, S or M */
+  get lever(): string { return this.gear === -1 ? 'R' : this.manualTrans ? 'M' : this.inSport ? 'S' : 'D'; }
   /** Bit i = tyre i has no air. */
   flats = 0;
   fuelEmpty = false;
@@ -213,7 +218,7 @@ export class VehiclePhysics {
     omega: new Float64Array(4), react: new Float64Array(4), slope: new Float64Array(4), brake: new Float64Array(4)
   };
   private readonly request: DriveRequest = {
-    throttle: 0, brake: 0, handbrake: false, mode: '4H', manual: false, rearLock: false, frontLock: false, traction: true, flooded: false, drowned: false,
+    throttle: 0, brake: 0, handbrake: false, mode: '4H', manual: false, sport: false, rearLock: false, frontLock: false, traction: true, flooded: false, drowned: false,
     forwardSpeed: 0, effRadius: 0.4, steerAbs: 0, massKg: 2000, broken: 0
   };
   private readonly flatCarcass: CarcassParams = {
@@ -1096,11 +1101,13 @@ export class VehiclePhysics {
 
     // 3. Engine, converter, gearbox, transfer case, differentials and brakes in one solve
     const req = this.request;
-    req.throttle = throttle * this.powerScale;
+    // S answers a light foot more sharply; the full pedal is the same
+    req.throttle = (this.inSport ? Math.pow(throttle, 0.75) : throttle) * this.powerScale;
     req.brake = effectiveBrake;
     req.handbrake = input.handbrake;
     req.mode = this.driveMode;
     req.manual = this.manualTrans;
+    req.sport = this.inSport;
     req.rearLock = this.rearDiffLock;
     req.frontLock = this.frontDiffLock;
     req.traction = this.tractionControl;

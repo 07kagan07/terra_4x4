@@ -28,7 +28,7 @@ const rnd = (n: number): number => { const s = Math.sin(n * 127.1 + 11.7) * 4375
 const block = (end: number): THREE.BufferGeometry => { const g = new THREE.BoxGeometry(1, 1, 1), i = Array.from(g.index!.array); g.setIndex([...i.slice(0, 12), ...(end > 0 ? i.slice(12, 18) : i.slice(18, 24)), ...i.slice(24, 30)]); return g; };
 
 /** Collects triangles for one draw call. Texture coordinates come from the place, or from a cell of the picture sheet. */
-class Heap {
+export class Heap {
   private readonly p: number[] = [];
   private readonly n: number[] = [];
   private readonly u: number[] = [];
@@ -114,11 +114,11 @@ class Heap {
   }
 }
 
-const canvas = (w: number, h: number): CanvasRenderingContext2D => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d')!; };
-const texture = (g: CanvasRenderingContext2D, repeat = false): THREE.CanvasTexture => { const t = new THREE.CanvasTexture(g.canvas); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+export const canvas = (w: number, h: number): CanvasRenderingContext2D => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d')!; };
+export const texture = (g: CanvasRenderingContext2D, repeat = false): THREE.CanvasTexture => { const t = new THREE.CanvasTexture(g.canvas); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
 
 /** Nearly white plaster with trowel marks, stains and hairline cracks; 3 m wide, tiles. Colours come from the vertices. */
-function plaster(): THREE.CanvasTexture {
+export function plaster(): THREE.CanvasTexture {
   const S = 512, g = canvas(S, S);
   g.fillStyle = '#efefef';
   g.fillRect(0, 0, S, S);
@@ -168,7 +168,7 @@ function concrete(): THREE.CanvasTexture {
   return texture(g);
 }
 
-const FONT = '"Arial Black", "Segoe UI Black", Impact, Arial, sans-serif', PLAIN = '"Segoe UI", Arial, sans-serif';
+export const FONT = '"Arial Black", "Segoe UI Black", Impact, Arial, sans-serif', PLAIN = '"Segoe UI", Arial, sans-serif';
 interface Sheet { map: THREE.CanvasTexture; cell: Record<'sign' | 'blade' | 'white' | 'flag' | 'tyres' | 'oil' | 'kit' | 'prices' | 'calendar' | 'clock' | 'open' | 'engine', Cell> }
 
 /** All pictures and lettering of the shop on one sheet */
@@ -280,7 +280,7 @@ function pictures(): Sheet {
 }
 
 /** Steps along a length, with extra lines at the edges of openings */
-const steps = (a: number, b: number, d: number, extra: number[] = []): number[] => {
+export const steps = (a: number, b: number, d: number, extra: number[] = []): number[] => {
   const n = Math.max(1, Math.round((b - a) / d)), l = [...Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n), ...extra.filter((e) => e > a && e < b)].sort((x, y) => x - y);
   return l.filter((v, i) => i === 0 || v - l[i - 1] > 1e-3 || extra.includes(v));
 };

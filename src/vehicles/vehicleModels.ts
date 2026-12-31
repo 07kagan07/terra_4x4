@@ -39,6 +39,8 @@ export interface RemoteVehicleVisualPose {
   steerAngle: number;
   spinAngle: [number, number, number, number];
   mudCoat: [number, number, number, number];
+  /** Mud on the body; missing = as much as on the tyres */
+  bodyDirt?: number;
   tireDeflection: [number, number, number, number];
   tirePsi: number;
   braking: boolean;
@@ -75,6 +77,8 @@ export interface VehicleVisualRig {
   setFilm: (n: number) => void;
   setLights: (on: boolean) => void;
   setXRay: (enabled: boolean) => void;
+  /** Mud on the body of the own truck, 0..1; null = as much as on the tyres */
+  setBodyDirt: (v: number | null) => void;
   dispose: () => void;
   syncFromPhysics: (
     phys: VehiclePhysics,
@@ -536,7 +540,9 @@ export function createVehicleVisual(
     rod.quaternion.setFromUnitVectors(upVec, tmpDir);
   };
 
+  let bodyDirt: number | null = null;
   return {
+    setBodyDirt(v: number | null) { bodyDirt = v; },
     root,
     bodyGroup,
     wheelPivots,
@@ -665,7 +671,7 @@ export function createVehicleVisual(
         }
       }
 
-      mats.uniforms.uMud.value = Math.min(1, mud);
+      mats.uniforms.uMud.value = Math.min(1, bodyDirt ?? mud);
       brokenAxles = phys.axles.broken;
 
       const rlSpin = interpPose ? interpPose.spinAngle[2] : phys.wheels[2].spinAngle;
@@ -699,7 +705,7 @@ export function createVehicleVisual(
       brokenAxles = pose.brokenAxles ?? 0;
       const psiClamped = Math.max(8, Math.min(42, pose.tirePsi));
       const kTire = 62000 + psiClamped * 5900;
-      mats.uniforms.uMud.value = Math.min(1, (pose.mudCoat[0] + pose.mudCoat[1] + pose.mudCoat[2] + pose.mudCoat[3]) * 0.25);
+      mats.uniforms.uMud.value = Math.min(1, pose.bodyDirt ?? (pose.mudCoat[0] + pose.mudCoat[1] + pose.mudCoat[2] + pose.mudCoat[3]) * 0.25);
 
       for (let i = 0; i < 4; i++) {
         const isFront = i < 2;

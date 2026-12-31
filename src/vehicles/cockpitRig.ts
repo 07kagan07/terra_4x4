@@ -38,11 +38,11 @@ export class CockpitRig {
   private readonly mat = createCabinMaterial();
   private readonly instruments: CockpitInstruments;
   private readonly readings: InstrumentReadings = {
-    rpm: 0, speedKmh: 0, gearText: 'D1', driveMode: '', manual: false, shifting: false, pitchDeg: 0, rollDeg: 0,
+    rpm: 0, speedKmh: 0, gearText: 'D1', driveMode: '', manual: false, sport: false, shifting: false, pitchDeg: 0, rollDeg: 0,
     tirePsi: 0, boostBar: 0, waterDepthM: 0, coolantTempC: null
   };
   private lastGear = 0;
-  private lastManual = false;
+  private lastLever = '';
 
   constructor(private readonly spec: VehicleSpec) {
     const { layout: L, cabin, wheel } = getCockpitGeometry(spec);
@@ -72,13 +72,14 @@ export class CockpitRig {
     const r = this.readings;
     r.rpm = phys.rpm;
     r.speedKmh = Math.abs(phys.forwardSpeedMs) * 3.6;
-    if (phys.gear !== this.lastGear || phys.manualTrans !== this.lastManual || r.driveMode === '') {
+    if (phys.gear !== this.lastGear || phys.lever !== this.lastLever || r.driveMode === '') {
       this.lastGear = phys.gear;
-      this.lastManual = phys.manualTrans;
-      r.gearText = phys.gear === -1 ? 'R' : `${phys.manualTrans ? 'M' : 'D'}${phys.gear}`;
+      this.lastLever = phys.lever;
+      r.gearText = phys.gear === -1 ? 'R' : `${phys.lever}${phys.gear}`;
     }
     r.driveMode = phys.driveMode;
     r.manual = phys.manualTrans;
+    r.sport = phys.inSport;
     r.shifting = phys.shiftInProgress;
     r.pitchDeg = phys.pitchDeg;
     r.rollDeg = phys.rollDeg;

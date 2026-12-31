@@ -4,7 +4,8 @@ import type { VehiclePhysics } from '../physics/vehiclePhysics';
 import { ShopMenu, type Damage } from '../ui/shopMenu';
 import { VEHICLE_SPECS, type VehicleId } from '../vehicles/specs';
 import { AutoShop } from '../world/autoShop';
-import { inShop, SHOP_SITES, shopPoint, type ShopSite } from '../world/shopSites';
+import { WashBay } from '../world/washBay';
+import { inShop, SHOP_SITES, shopPoint, washSite, type ShopSite } from '../world/shopSites';
 import type { GameWorld } from '../world/worldTypes';
 import type { Obstacle } from '../physics/tireContactTypes';
 import type { Career } from './career';
@@ -56,6 +57,9 @@ interface Deps {
   scenery: (indoor: boolean) => void;
   opened: () => void;
   left: () => void;
+  /** Another shop is shown now, null = none; `y` = its floor */
+  moved: (s: ShopSite | null, y: number) => void;
+  washSolids: WashBay['solids'];
   alert: (msg: string, level: 'warn' | 'danger' | 'success', ms: number) => void;
   sound: (k: 'repair' | 'click' | 'door') => void;
 }
@@ -146,6 +150,7 @@ export class Workshop {
     this.site = null;
     this.poll = 0;
     this.building.root.visible = false;
+    this.d.moved(null, 0);
     w.walls = [];
   }
 
@@ -155,7 +160,7 @@ export class Workshop {
   private refresh(x: number, z: number): void {
     const w = this.world!, all = SHOP_SITES[this.map as keyof typeof SHOP_SITES] ?? {}, st = w.stations ?? w.spawns;
     // Nobody finds himself inside a wall when a new shop opens around him
-    const now = Object.entries(all).filter(([id, s]) => (id in st) && (this.open.some((o) => o.id === id) || Math.hypot(s.x - x, s.z - z) > 11));
+    const now = Object.entries(all).filter(([id, s]) => (id in st) && (this.open.some((o) => o.id === id) || (Math.hypot(s.x - x, s.z - z) > 11 && Math.hypot(washSite(s).x - x, washSite(s).z - z) > 6)));
     if (now.length === this.open.length) return;
     this.open = now.map(([id, s]) => ({ id, ...s }));
     for (const k of Object.keys(this.doors)) delete this.doors[k];
@@ -163,7 +168,8 @@ export class Workshop {
     for (const s of this.open) {
       const y = w.sampleGround(s.x, s.z).height, cos = Math.cos(s.yaw), sin = Math.sin(s.yaw);
       this.doors[s.id] = { ...shopPoint(s, this.building.bay.x, 8.5), shop: true };
-      for (const b of this.building.solids) walls.push({ ...shopPoint(s, b.x, b.z), yMin: y - 1, yMax: y + b.h, radius: 0, hx: b.hx, hz: b.hz, cos, sin });
+      const wash = washSite(s);
+      for (const [at, solids] of [[s, this.building.solids], [wash, this.d.washSolids]] as const) for (const b of solids) walls.push({ ...shopPoint(at, b.x, b.z), yMin: y - 1, yMax: y + b.h, radius: 0, hx: b.hx, hz: b.hz, cos, sin });
     }
     w.walls = walls;
     this.site = null;
@@ -191,6 +197,7 @@ export class Workshop {
         r.position.set(best.x, this.world.sampleGround(best.x, best.z).height, best.z);
         r.rotation.y = best.yaw;
         r.updateMatrixWorld(true);
+        this.d.moved(best, r.position.y);
       }
     }
     const s = this.site;

@@ -19,6 +19,8 @@ export interface InstrumentReadings {
   rpm: number;
   speedKmh: number;
   gearText: string;
+  /** Lever in S */
+  sport: boolean;
   driveMode: string;
   manual: boolean;
   shifting: boolean;
@@ -410,7 +412,7 @@ export class CockpitInstruments {
     put(r.gearText);
     put(r.driveMode);
     put(r.shifting ? 1 : 0);
-    put(r.manual ? 1 : 0);
+    put(r.manual ? 2 : r.sport ? 1 : 0);
     put(Math.round(r.pitchDeg));
     put(Math.round(r.rollDeg));
     put(Math.round(r.tirePsi));
@@ -457,7 +459,7 @@ export class CockpitInstruments {
     g.fillText(r.gearText, 86, 122);
     g.fillStyle = '#93a0ac';
     g.font = F(20);
-    g.fillText(r.manual ? 'MANUEL' : 'OTOMATİK', 86, 188);
+    g.fillText(r.manual ? 'MANUEL' : r.sport ? 'SPORT' : 'OTOMATİK', 86, 188);
     g.fillStyle = '#ffffff';
     g.font = F(68, 600);
     g.fillText(String(Math.round(r.speedKmh)), 208, 118);

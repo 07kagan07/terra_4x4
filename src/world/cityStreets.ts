@@ -4,6 +4,7 @@ import type { Obstacle } from '../physics/tireContactTypes';
 import { arrayTexture, canvas, rnd, speckle, type CityBuildings } from './cityBuildings';
 import { APRON, KERB, inside, walkWidth, type CityPlan } from './cityPlan';
 import type { PropKind } from './cityProps';
+import { shopGround } from './shopSites';
 
 /** Pavements, kerbs, crossings, squares and everything standing on them, built square by square (320 m). */
 
@@ -169,7 +170,7 @@ export function* buildSquare(w: StreetWorld, houses: CityBuildings, cix: number,
   /** Free spot off the road, away from walls and from what already stands there */
   const placed: Array<[number, number, number]> = [];
   const free = (x: number, z: number, r: number, road = r): boolean => {
-    if (w.gap(x, z) < road || plan.houseGap(x, z) < r) return false;
+    if (w.gap(x, z) < road || plan.houseGap(x, z) < r || shopGround('konyaalti_feslikan', x, z, r)) return false;
     for (const [a, b, c] of placed) if ((a - x) ** 2 + (b - z) ** 2 < (r + c) ** 2) return false;
     placed.push([x, z, r]);
     return true;

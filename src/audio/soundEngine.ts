@@ -103,6 +103,8 @@ export class OffroadSoundEngine {
 
   // Scene, set by setScene()
   private garage = false;
+  /** 0..1, water of the car wash around the truck */
+  washing = 0;
   private view = 'chase';
   private map = 'proving_ground';
   private throttle = -1;
@@ -773,7 +775,7 @@ export class OffroadSoundEngine {
     }
     if (air) { air.gain.to(0.1 + 0.2 * high, now, 0.4); air.rate.to(0.55 * pitch, now, 0.2); }
     if (mountain) this.bed('cicada', this.worldBus)?.gain.to(0.3 * (1 - ramp(altitude, 250, 700)) * (1 - ramp(speed, 8, 20)) * (1 - GROUND.rain), now, 0.5);
-    const wet = Math.sqrt(GROUND.rain);
+    const wet = Math.max(Math.sqrt(GROUND.rain), this.washing);
     if (wet > 0.01 || this.loops.rain) {
       this.bed('rain', this.worldBus)?.gain.to(0.42 * wet, now, 0.6);
       this.bed('roof', this.sum)?.gain.to(this.garage ? 0 : (inside ? 0.5 : 0.06) * wet, now, 0.6);

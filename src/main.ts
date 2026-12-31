@@ -33,6 +33,9 @@ import { Duck } from './game/duck';
 import { styleAt } from './game/style';
 import { Career } from './game/career';
 import { CareWatch } from './game/care';
+import { BodyDirt } from './game/bodyDirt';
+import { GROUND } from './world/groundWetness';
+import { CarWash } from './game/carWash';
 import { TruckExtras } from './game/cargo';
 import { TANK_L, TruckCondition } from './game/condition';
 import { Ghost } from './game/ghost';
@@ -326,6 +329,8 @@ class OffroadProvingGroundApp {
   private readonly _truckState = { x: 0, z: 0, heading: 0, speed: 0, rearLock: false };
   private readonly career = new Career();
   private readonly condition = new TruckCondition();
+  private readonly dirt = new BodyDirt();
+  private wash!: CarWash;
   private extras!: TruckExtras;
   private jobs!: Jobs;
   private ghost!: Ghost;
@@ -653,6 +658,12 @@ class OffroadProvingGroundApp {
     document.getElementById('btn-dare')?.addEventListener('click', () => { document.getElementById('more-menu')?.classList.add('hidden'); if (!this.garageOpen) this.fun.choose(); });
     this.jobs.guide.own = (q) => (this.loan ? this.loan.own.has(q as UpgradeId) : this.career.owns(this.activeVehicleId, q));
     this.ghost = new Ghost(this.scene);
+    this.wash = new CarWash(document.getElementById('status-stack')!, {
+      scene: this.scene, dirt: this.dirt, career: this.career, particles: this.particles,
+      trailer: () => this.jobs.trailer,
+      alert: (m, l, ms) => this.hud.showAlert(m, l, ms),
+      sound: (k) => (k === 'done' ? this.audio.playAxle('repair', 0) : this.audio.playMechanicalClunk(210))
+    });
     this.shop = new Workshop(document.getElementById('status-stack')!, {
       scene: this.scene, career: this.career, condition: this.condition,
       physics: () => this.physics, vehicle: () => this.activeVehicleId,
@@ -669,6 +680,8 @@ class OffroadProvingGroundApp {
       others: () => this.remotePlayers.getColliders(),
       fit: (rides) => { if (rides) this.refit(); else this.syncExtras(); },
       scenery: (indoor) => { this.env.weather.indoor = indoor; },
+      moved: (s, y) => this.wash.place(s, y),
+      washSolids: this.wash.bay.solids,
       opened: () => { this.workPanel.toggle(false); this.bigMap.toggle(false); this.winchPickerOpen = false; this.hud.updateWinchPickerMarkers([]); this.radio.release(); },
       left: () => {
         this.jobs.reseat(this.physics, this.activeVehicleId);
@@ -1075,13 +1088,7 @@ class OffroadProvingGroundApp {
         this.physics.tirePsi = psi;
       },
       onToggleManualTrans: () => {
-        this.physics.manualTrans = !this.physics.manualTrans;
-        this.hud.syncDrivetrainButtons(this.physics);
-        this.hud.showAlert(
-          this.physics.manualTrans ? 'Manuel Vites Aktif (Q/E veya +/−)' : 'Otomatik Vites Aktif',
-          'success',
-          1800
-        );
+        this.cycleLever();
       },
       onShiftUp: () => {
         this.physics.manualTrans = true;
@@ -1192,6 +1199,7 @@ class OffroadProvingGroundApp {
         if (this.isUiModalOpen()) return;
         this.handleHdc();
       },
+      onLever: () => { if (!this.isUiModalOpen()) this.cycleLever(); },
       onShiftUp: () => {
         if (this.isUiModalOpen()) return;
         this.physics.manualTrans = true;
@@ -1325,6 +1333,16 @@ class OffroadProvingGroundApp {
   private worn(vid: VehicleId): ReadonlySet<UpgradeId> { return this.shop?.trying ?? this.loan?.own ?? this.career.has(vid); }
   private wornLook(vid: VehicleId): string { return this.shop?.tryingLook ?? (this.loan ? this.loan.look ?? '' : this.career.look(vid)); }
   private isMe(id: string): boolean { return id === 'ben' || id === this.mp.localId; }
+
+  /** D, then S where the lever has one, then by hand, and round again */
+  private cycleLever(): void {
+    const p = this.physics;
+    if (p.manualTrans) p.manualTrans = p.sportShift = false;
+    else if (p.spec.sport && !p.sportShift) p.sportShift = true;
+    else { p.sportShift = false; p.manualTrans = true; }
+    this.hud.syncDrivetrainButtons(p);
+    this.hud.showAlert(p.manualTrans ? 'Manuel Vites Aktif (Q/E veya +/−)' : p.inSport ? 'S: Sport Vites Aktif, vitesi yüksek devirde atar' : 'Otomatik Vites Aktif', 'success', 1800);
+  }
 
   /** Changes into the truck of a friend, or back into the own one. Parts and money of the garage stay as they are. */
   private lend(l: Loan | null): void {
@@ -1728,7 +1746,7 @@ class OffroadProvingGroundApp {
     const p = this.physics, three = (v: THREE.Vector3): number[] => [v.x, v.y, v.z], inv = this._netInvQuat.copy(this.interpQuat).invert(), j = this.jobs;
     const me: Actor = {
       id: this.mp.localId ?? 'ben', name: this.hud.getLocalPlayerName(), v: this.activeVehicleId, color: this.activeColorHex, p: three(this.interpPos), q: this.interpQuat.toArray(),
-      h: this.interpHubPos.map((h) => this._netLocalHub.copy(h).sub(this.interpPos).applyQuaternion(inv).y), sp: [...this.interpSpin], mc: p.wheels.map((w) => w.mudCoat), st: 0.5 * (this.interpSteer[0] + this.interpSteer[1]), psi: p.tirePsi,
+      h: this.interpHubPos.map((h) => this._netLocalHub.copy(h).sub(this.interpPos).applyQuaternion(inv).y), sp: [...this.interpSpin], mc: p.wheels.map((w) => w.mudCoat), bd: this.dirt.value, st: 0.5 * (this.interpSteer[0] + this.interpSteer[1]), psi: p.tirePsi,
       brake: Boolean((p as ExtendedVehiclePhysics).isBraking), rev: p.gear === -1, lights: this.lightsOn, axles: p.axles.broken, cargo: j.cargoOnBoard?.id ?? null, parts: packUpgrades(this.loan?.own ?? this.career.has(this.activeVehicleId)), look: this.loan ? this.loan.look : this.career.look(this.activeVehicleId), trailer: j.trailer?.report() ?? null
     }, out = [me, ...this.remotePlayers.actors()], w = j.wreck?.physics;
     if (w) { const at = inv.copy(w.quaternion).invert(); out.push({ id: 'wreck', name: '', v: w.spec.id as VehicleId, color: '#b9a13a', p: three(w.position), q: w.quaternion.toArray(), h: w.wheels.map((o) => this._netLocalHub.copy(o.worldHubPos).sub(w.position).applyQuaternion(at).y), sp: w.wheels.map((o) => o.spinAngle), mc: [0.4, 0.4, 0.4, 0.4], st: 0, psi: 12, brake: false, rev: false, lights: true, axles: 3, cargo: null, parts: 0, trailer: null }); }
@@ -2207,6 +2225,8 @@ class OffroadProvingGroundApp {
   }
 
   private syncVisualWithPose(brakingVisual: boolean, reverseVisual: boolean, centerGroundY: number): void {
+    this.dirt.use(this.activeVehicleId, this.loan !== null);
+    this.visual.setBodyDirt(this.dirt.value);
     (this.visual.syncFromPhysics as SyncFromPhysicsWithInterp)(
       this.physics,
       brakingVisual,
@@ -3558,6 +3578,9 @@ class OffroadProvingGroundApp {
     this.condition.level = !this.mp.mayControlRoom() && this.roomDamage !== null ? this.roomDamage : this.input.settings.damage;
     this.condition.update(busy || onRope ? 0 : simDt, this.physics, busy ? 0 : this.physics.impactSpeed);
     this.care.update(simDt, this.physics, at.heading, this.repairs, !busy);
+    this.dirt.use(this.activeVehicleId, this.loan !== null);
+    if (this.driving && !busy && !onRope && !this.isLoadingMap) this.dirt.update(simDt, this.physics, GROUND.rain);
+    this.wash.update(simDt, this.physics, this.driving && !busy && !onRope && !this.stage && !this.isLoadingMap);
     this.jobs.lent = this.loan !== null;
     if (this.driving && !busy && !onRope && !this.isLoadingMap) this.jobs.tend(this.physics);
     if (!busy && !onRope) this.jobs.update(simDt, this.physics, this.activeVehicleId, this.physics.impactSpeed, at.heading);
@@ -3658,6 +3681,7 @@ class OffroadProvingGroundApp {
           this.remotePlayers.history.wheel(`me/${i}`, hx, hz, f.x / l, f.z / l, d, this.physics.spec.tireWidth, w.mudCoat, this.physics.tread);
         }
       }
+      ns.bd = this.dirt.value;
       ns.st = 0.5 * (this.interpSteer[0] + this.interpSteer[1]);
       ns.psi = this.physics.tirePsi;
       let flags = 0;
@@ -3716,6 +3740,7 @@ class OffroadProvingGroundApp {
     this.updateWatching(rawDt);
     if (this.replay.on) { this.remotePlayers.show(false); this.jobs.show(false); }
     this.particles.update(simDt, this.physics);
+    this.audio.washing = this.wash.noise;
     const view = CAMERA_MODES[this.camModeIdx];
     // The sound engine knows the cabin mix by the name of the bonnet view
     const st = this.input.settings;

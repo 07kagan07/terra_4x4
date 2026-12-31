@@ -436,7 +436,7 @@ function plan(g: CanvasRenderingContext2D, x: number, y: number, s: number): voi
   g.restore();
 }
 
-export interface UnitReadings { speedKmh: number; gearText: string; driveMode: string; manual: boolean; shifting: boolean; pitchDeg: number; rollDeg: number; tirePsi: number; boostBar: number; waterDepthM: number; coolantTempC: number | null }
+export interface UnitReadings { speedKmh: number; gearText: string; driveMode: string; manual: boolean; sport: boolean; shifting: boolean; pitchDeg: number; rollDeg: number; tirePsi: number; boostBar: number; waterDepthM: number; coolantTempC: number | null }
 
 const face = (px: number, w = 600): string => `${w} ${px}px "Segoe UI", Arial, sans-serif`;
 
@@ -460,7 +460,7 @@ export function amarokCluster(g: CanvasRenderingContext2D, r: UnitReadings, cloc
   g.fillText(String(Math.round(r.speedKmh)), 220, 92);
   g.fillStyle = '#9aa5af';
   g.font = face(18);
-  g.fillText(r.manual ? 'MANUEL' : 'OTO', 56, 134);
+  g.fillText(r.manual ? 'MANUEL' : r.sport ? 'SPORT' : 'OTO', 56, 134);
   g.fillText('km/sa', 220, 134);
   g.fillStyle = '#39414a';
   g.fillRect(14, 162, 248, 2);

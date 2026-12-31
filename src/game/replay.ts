@@ -11,7 +11,7 @@ import { RemoteTrailer } from './trailer';
 /** One truck at one moment */
 export interface Actor {
   id: string; name: string; v: VehicleId; color: string;
-  p: number[]; q: number[]; h: number[]; sp: number[]; mc: number[];
+  p: number[]; q: number[]; h: number[]; sp: number[]; mc: number[]; bd?: number;
   st: number; psi: number; brake: boolean; rev: boolean; lights: boolean; axles: number;
   cargo: string | null; parts: number; look?: string; trailer: unknown;
 }
@@ -299,6 +299,7 @@ export class Replay {
         s.spinAngle[j] = a.sp[j] + Math.atan2(Math.sin(b.sp[j] - a.sp[j]), Math.cos(b.sp[j] - a.sp[j])) * jump;
         s.mudCoat[j] = a.mc[j];
       }
+      s.bodyDirt = a.bd;
       s.steerAngle = a.st + (b.st - a.st) * jump;
       s.tirePsi = a.psi; s.braking = a.brake; s.inReverse = a.rev; s.lightsOn = a.lights; s.brokenAxles = a.axles;
       s.groundY = w.sampleGround(s.position.x, s.position.z).height;

@@ -58,6 +58,8 @@ export interface VehicleSpec {
   engineBrakeNm: number; // friction + closed-throttle pumping at the redline
   // Transmission & Drivetrain
   gearRatios: number[]; // forward gears 1..N
+  /** The lever has an S beside D: gears are held longer and taken down earlier */
+  sport?: boolean;
   reverseRatio: number;
   finalDriveRatio: number;
   lowRangeRatio: number; // 4L reduction
@@ -158,6 +160,7 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
     engineBrakeNm: 118,
     // Ford 6R80 6-speed automatic ratios
     gearRatios: [4.17, 2.34, 1.52, 1.14, 0.87, 0.69],
+    sport: true,
     reverseRatio: 3.40,
     finalDriveRatio: 3.73,
     lowRangeRatio: 2.48,
@@ -248,6 +251,7 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
     engineBrakeNm: 150,
     // ZF 8HP70 8-speed automatic ratios
     gearRatios: [4.714, 3.143, 2.106, 1.667, 1.285, 1.000, 0.839, 0.667],
+    sport: true,
     reverseRatio: 3.317,
     finalDriveRatio: 3.70,
     lowRangeRatio: 2.72,

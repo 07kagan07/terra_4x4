@@ -133,6 +133,9 @@ export class Trailer {
   }
 
   get root(): THREE.Object3D { return this.visual.root; }
+  /** Mud on it, for the car wash */
+  get mud(): number { return this.visual.mud; }
+  soil(v: number): void { this.visual.soil(v); }
   /** The truck of a friend on the deck (kg), and what the ramps do meanwhile */
   loading = false;
   carry(kg: number, flaps: 0 | 1 | 2): void {

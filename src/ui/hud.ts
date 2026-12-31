@@ -1036,7 +1036,7 @@ export class OffroadHud {
     tcs?.setAttribute('aria-pressed', String(phys.tractionControl));
     this.elLamps[8].textContent = phys.tractionControl ? 'TCS' : 'TCS KAPALI';
     this.setCtl('btn-winch', phys.winch.active, phys.winch.active ? (phys.winch.pulling ? 'Çekiyor' : 'Bağlı') : 'Bağla');
-    if (btnTrans) btnTrans.textContent = phys.manualTrans ? 'MANUEL' : 'AUTO';
+    if (btnTrans) btnTrans.textContent = phys.manualTrans ? 'MANUEL' : phys.inSport ? 'SPORT' : 'AUTO';
   }
 
   updateWinchStrip(state: {
@@ -1197,7 +1197,7 @@ export class OffroadHud {
       this.elSpeed.textContent = speedStr;
     }
 
-    const gearText = phys.gear === -1 ? 'R' : (phys.manualTrans ? `M${phys.gear}` : `D${phys.gear}`);
+    const gearText = phys.gear === -1 ? 'R' : `${phys.lever}${phys.gear}`;
     if (gearText !== this.lastGearText) {
       this.lastGearText = gearText;
       this.elGear.textContent = gearText;

@@ -36,6 +36,8 @@ export interface VehicleNetState {
   sp: [number, number, number, number];
   /** Tire mud coating [FL, FR, RL, RR] (0..1) */
   mc: [number, number, number, number];
+  /** Mud on the body (0..1); older clients do not send it, their tyres tell then */
+  bd?: number;
   /** Tire radial deflection [FL, FR, RL, RR] (m) */
   df: [number, number, number, number];
   /** Depth of the hole under each wheel (m), -1 while the wheel is in the air; older clients do not send it */

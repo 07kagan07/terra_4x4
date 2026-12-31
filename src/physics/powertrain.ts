@@ -19,6 +19,8 @@ export interface DriveRequest {
   handbrake: boolean;
   mode: DriveMode;
   manual: boolean;
+  /** Lever in S */
+  sport: boolean;
   rearLock: boolean;
   frontLock: boolean;
   /** The driver left the brake-based traction control on. */
@@ -126,6 +128,9 @@ export class Powertrain {
     A[a * 7] += k; A[b * 7] += k; A[a * 6 + b] -= k; A[b * 6 + a] -= k;
   }
 
+  /** Revs at which the engine gives in with this much pedal */
+  private reach(throttle: number): number { return this.spec.idleRpm + 300 + (this.spec.redlineRpm - this.spec.idleRpm) * Math.pow(throttle, 0.65); }
+
   private autoShift(r: DriveRequest, turbineRpm: number): void {
     const s = this.spec, low = r.mode === '4L', n = this.gear, N = s.gearRatios.length, th = r.throttle;
     if (n < 1 || this.shiftLeft > 0) return;
@@ -137,8 +142,10 @@ export class Powertrain {
       return;
     }
     if (this.cooldown > 0) return;
-    const hi = s.shiftUpRpm + (low ? 350 : 150);
-    const up = (low ? 2100 : 1700) + (hi - (low ? 2100 : 1700)) * Math.min(1, th * 1.1);
+    // S: higher up in the revs at every pedal position, with the full pedal close to the limit
+    const lo = (low ? 2100 : 1700) + (r.sport ? 700 : 0), hi = r.sport ? s.redlineRpm - 250 : s.shiftUpRpm + (low ? 350 : 150);
+    // ... but never beyond the revs that this pedal can reach, or the box would wait for ever
+    const up = Math.min(lo + (hi - lo) * Math.min(1, th * 1.1), r.sport ? this.reach(th) - 350 : Infinity);
     if (n < N) {
       const step = s.gearRatios[n] / s.gearRatios[n - 1];
       if (th > 0.06 && r.brake < 0.05 && rpm > up && r.forwardSpeed > 1) {
@@ -153,7 +160,9 @@ export class Powertrain {
       const down = (low ? 1150 : 1050) + 800 * th * th;
       const kick = th > 0.75 && lower < up * 0.86;
       const struggling = th > 0.5 && this.accel < -0.15 && lower < up * 0.93;
-      if (rpm < down || kick || struggling) this.select(n - 1, r.mode);
+      // S takes the next one down early, for pull and engine braking, unless it would have to go up again at once
+      const early = r.sport && rpm < down + 600 && lower < (th > 0.06 ? up : lo) * 0.86;
+      if (rpm < down || early || kick || struggling) this.select(n - 1, r.mode);
     }
   }
 
@@ -207,7 +216,7 @@ export class Powertrain {
     const air = (na + (curve - na) * Math.min(1, this.boost * 1.06)) * heat * (r.drowned ? 0 : r.flooded ? 0.12 : 1);
     // The pedal asks for a share of the full curve and gives in as the revs rise past what it stands for, so a gentle
     // foot keeps spinning wheels slow. Without boost the engine cannot burn all of it yet.
-    const rise = s.idleRpm + 300 + (s.redlineRpm - s.idleRpm) * Math.pow(r.throttle, 0.65);
+    const rise = this.reach(r.throttle);
     const ask = r.throttle > 0 ? Math.pow(r.throttle, 0.8) * (curve + fric) * clamp((rise - rpm) / 700 + 0.3, 0, 1) : 0;
     const pedal = Math.min(ask, air + fric) * cut * (rpm > s.redlineRpm ? 0 : 1);
     const err = idle - we;

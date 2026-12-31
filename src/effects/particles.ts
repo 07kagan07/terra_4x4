@@ -233,6 +233,14 @@ export class TerrainParticleSystem {
     this.hardnesses[idx] = hardness;
   }
 
+  private dropped = false;
+  /** Water of the car wash: a drop, or the mist where it hits */
+  drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, color: number, life: number, mist: boolean): void {
+    this.dropped = true;
+    if (mist) this.spawn(x, y, z, vx, vy, vz, color, life, 0.55, 0.8, 2.6, 0.8, 0);
+    else this.spawn(x, y, z, vx, vy, vz, color, life, 0.9, 0.2, 0.42, 6, 0.3);
+  }
+
   /** Bow wave, wake and entry splash in water; spray from wet tarmac and puddles. */
   private emitWaterAndSpray(i: number, dt: number, phys: VehiclePhysics): void {
     const w = phys.wheels[i];
@@ -560,7 +568,8 @@ export class TerrainParticleSystem {
       }
     }
 
-    if (this.cursor !== first) spawnedAny = true;
+    if (this.cursor !== first || this.dropped) spawnedAny = true;
+    this.dropped = false;
     // Framerate- and slow-mo-independent exponential aerodynamic drag (soft dust vs heavy ballistic mud clods)
     const dragSoft = Math.exp(-dt * 1.32);
     const dragHeavy = Math.exp(-dt * 0.40);

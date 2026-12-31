@@ -9,6 +9,8 @@ export interface InputCallbacks {
   onToggleFrontLock: () => void;
   onToggleHdc: () => void;
   onToggleTcs: () => void;
+  /** D, S (where the lever has one), manual, and round again */
+  onLever: () => void;
   onShiftUp: () => void;
   onShiftDown: () => void;
   onWinchAction: () => void;
@@ -167,6 +169,7 @@ export class InputManager {
           case 'KeyF': this.cb.onToggleFrontLock(); break;
           case 'KeyH': this.cb.onToggleHdc(); break;
           case 'KeyY': this.cb.onToggleTcs(); break;
+          case 'Digit0': this.cb.onLever(); break;
           case 'KeyE': this.cb.onShiftUp(); break;
           case 'KeyQ': this.cb.onShiftDown(); break;
           case 'KeyV': this.cb.onWinchAction(); break;

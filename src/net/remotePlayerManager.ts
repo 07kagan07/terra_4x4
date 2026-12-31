@@ -535,7 +535,7 @@ export class RemotePlayerManager {
     for (const { profile: o, pose: p, hasPose, snapshots, wreck } of this.peers.values()) {
       if (!hasPose) continue;
       const s = snapshots[snapshots.length - 1].state;
-      out.push({ id: o.id, name: o.name, v: o.vehicleId, color: o.color, p: three(p.position), q: p.quaternion.toArray(), h: [...p.hubLocalY], sp: [...p.spinAngle], mc: [...p.mudCoat], st: p.steerAngle, psi: p.tirePsi, brake: p.braking, rev: p.inReverse, lights: p.lightsOn, axles: p.brokenAxles ?? 0, cargo: s.cg ?? null, parts: Number(s.up) || 0, look: this.lookOf(o.id, s.lk), trailer: s.tl ? [...s.tl] : null });
+      out.push({ id: o.id, name: o.name, v: o.vehicleId, color: o.color, p: three(p.position), q: p.quaternion.toArray(), h: [...p.hubLocalY], sp: [...p.spinAngle], mc: [...p.mudCoat], bd: p.bodyDirt, st: p.steerAngle, psi: p.tirePsi, brake: p.braking, rev: p.inReverse, lights: p.lightsOn, axles: p.brokenAxles ?? 0, cargo: s.cg ?? null, parts: Number(s.up) || 0, look: this.lookOf(o.id, s.lk), trailer: s.tl ? [...s.tl] : null });
       if (wreck) out.push(wreck.actor(o.id));
     }
     return out;
@@ -759,6 +759,7 @@ export class RemotePlayerManager {
         pose.mudCoat[w] = a.mc[w] + (b.mc[w] - a.mc[w]) * alpha;
         pose.tireDeflection[w] = a.df[w] + (b.df[w] - a.df[w]) * alpha;
       }
+      pose.bodyDirt = typeof b.bd === 'number' ? b.bd : undefined;
       pose.steerAngle = a.st + (b.st - a.st) * alpha;
       pose.tirePsi = a.psi + (b.psi - a.psi) * alpha;
 
