@@ -427,7 +427,7 @@ export function getTruckAtlas(key: VehicleId): TruckAtlas {
     g.fillStyle = '#15181c';
     g.textBaseline = 'middle';
     g.font = 'bold 84px "Arial Narrow", Arial, sans-serif';
-    g.fillText(isRanger ? '07 MYU 77' : isL200 ? '07 MIT 200' : isJimny ? '07 JMN 15' : isHilux ? '07 HLX 28' : isRubicon ? '07 RUB 77' : '06 AMR 606', 280, 66, 420);
+    g.fillText(isRanger ? '07 MYU 77' : isL200 ? '07 MIT 200' : isJimny ? '07 JMN 15' : isHilux ? '07 HLX 28' : isRubicon ? '07 RUB 77' : '07 EA 0753', 280, 66, 420);
   });
 
   const emblem = cell(0, 130, 256, 128, () => {

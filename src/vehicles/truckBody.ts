@@ -7,6 +7,7 @@ import { hiluxFront, hiluxRear } from './hiluxBody';
 import { jimnyOutside, jimnyUnderlay } from './jimnyBody';
 import { squeezer } from './jimnyShape';
 import { rubiconOutside, rubiconUnderlay } from './rubiconBody';
+import { amarokBonnet, amarokFlares, amarokNudgeBar, amarokRearBumper, amarokRoof, amarokSportsBar, amarokSteps } from './amarokKit';
 
 export interface BodySinks {
   paint: Sink;
@@ -54,6 +55,9 @@ const GLYPHS: Record<string, { o: V2[]; h?: V2[] }> = {
   U: { o: [[0.16, 0], [0.84, 0], [1, 0.18], [1, 1], [0.73, 1], [0.73, 0.28], [0.7, 0.24], [0.3, 0.24], [0.27, 0.28], [0.27, 1], [0, 1], [0, 0.18]] },
   X: { o: [[0, 0], [0.3, 0], [0.5, 0.32], [0.7, 0], [1, 0], [0.66, 0.5], [1, 1], [0.7, 1], [0.5, 0.68], [0.3, 1], [0, 1], [0.34, 0.5]] },
   E: { o: [[0, 0], [1, 0], [1, 0.24], [0.28, 0.24], [0.28, 0.38], [0.86, 0.38], [0.86, 0.62], [0.28, 0.62], [0.28, 0.76], [1, 0.76], [1, 1], [0, 1]] },
+  Q: { o: [[0.16, 0], [0.62, 0], [0.76, -0.14], [1, -0.14], [0.88, 0.04], [1, 0.18], [1, 0.82], [0.84, 1], [0.16, 1], [0, 0.82], [0, 0.18]], h: [[0.3, 0.24], [0.7, 0.24], [0.73, 0.28], [0.73, 0.72], [0.7, 0.76], [0.3, 0.76], [0.27, 0.72], [0.27, 0.28]] },
+  W: { o: [[0.14, 0], [0.38, 0], [0.5, 0.5], [0.62, 0], [0.86, 0], [1, 1], [0.78, 1], [0.71, 0.42], [0.59, 0.9], [0.41, 0.9], [0.29, 0.42], [0.22, 1], [0, 1]] },
+  4: { o: [[0.58, 0], [0.84, 0], [0.84, 0.2], [1, 0.2], [1, 0.42], [0.84, 0.42], [0.84, 1], [0.52, 1], [0, 0.42], [0, 0.2], [0.58, 0.2]], h: [[0.3, 0.42], [0.58, 0.42], [0.58, 0.74]] },
   M: { o: [[0, 0], [0.2, 0], [0.2, 0.62], [0.5, 0.2], [0.8, 0.62], [0.8, 0], [1, 0], [1, 1], [0.8, 1], [0.5, 0.56], [0.2, 1], [0, 1]] },
   L: { o: [[0, 0], [1, 0], [1, 0.24], [0.28, 0.24], [0.28, 1], [0, 1]] },
   2: { o: [[0, 0], [1, 0], [1, 0.24], [0.42, 0.24], [0.94, 0.56], [1, 0.68], [1, 0.85], [0.85, 1], [0.15, 1], [0, 0.85], [0, 0.66], [0.27, 0.66], [0.31, 0.76], [0.69, 0.76], [0.72, 0.68], [0, 0.24]] },
@@ -209,6 +213,7 @@ export function buildBody(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): {
     }
   }
   hoodAndCowl(k, S, T);
+  if (T.id === 'amarok') { amarokBonnet(k, S, T); amarokNudgeBar(k, S, T); }
   greenhouse(k, S, T);
   bed(k, S, T);
   if (R) {
@@ -281,7 +286,7 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
     });
     // Strap handle over its finger recess, with a keyhole on the front door
     const p = pointOn(T.flank, handleZ, hs);
-    k.to(R ? S.paint : S.paint);
+    if (T.id === 'amarok') k.to(S.parts, PLASTIC); else k.to(S.paint);
     k.at(p[0] + 0.031, hs + 0.004, handleZ, () => {
       k.pillow(0.020, 0.034, 0.226, 0.009, 3, (q) => {
         const e = Math.abs(q[2]) / 0.113;
@@ -294,7 +299,7 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
     for (const s of [-1, 1]) k.at(p[0] + 0.006, hs + 0.003, handleZ + s * 0.094, () => k.pillow(0.036, 0.028, 0.030, 0.008, 1));
     // Keyhole beside the handle of the front door
     if (z1 === d1) k.use(SATIN).cyl(0.0085, 0.008, p[0] + 0.004, hs + 0.004, handleZ - 0.132, 'x', 14);
-    if (!R) {
+    if (!R && T.id !== 'amarok') {
       k.use(CHROME).box(0.004, 0.006, 0.180, p[0] + 0.0410, hs + 0.001, handleZ, 0.0015);
     }
   };
@@ -448,7 +453,8 @@ function sidePanels(k: Kit, S: BodySinks, T: TruckShape): void {
 
   if (R) rangerFlares(k, S, T);
   else if (H) hiluxFlares(k, S, T);
-  else amarokArches(k, S, T);
+  else if (T.id === 'amarok') amarokFlares(k, S, T);
+  else pressedArches(k, S, T);
 
   // Mud flaps
   k.to(S.parts, RUBBER);
@@ -522,9 +528,11 @@ function steps(k: Kit, S: BodySinks, T: TruckShape, s0: number, s1: number, hs: 
       k.use(RUBBER);
       for (let i = -1; i <= 1; i++) k.box(0.010, 0.008, L - 0.42, 0.004 + i * 0.022, 0.0305, 0, 0.002);
     });
+  } else if (T.id === 'amarok') {
+    amarokSteps(k, S, s0, s1, hs);
   } else {
     k.to(S.parts, SATIN);
-    const x = T.id === 'l200' ? 0.918 : 0.955;
+    const x = 0.918;
     k.tube([[x - 0.16, hs + 0.05, s0 - 0.02], [x - 0.04, hs + 0.004, s0 + 0.05], [x, hs, s0 + 0.16], [x, hs, s1 - 0.16], [x - 0.04, hs + 0.004, s1 - 0.05], [x - 0.16, hs + 0.05, s1 + 0.02]], 0.036, 14, { smooth: 28 });
     k.use(PLASTIC);
     for (const z of [lerp(s0, s1, 0.27), lerp(s0, s1, 0.74)]) k.box(0.052, 0.012, 0.34, x, hs + 0.034, z, 0.005);
@@ -562,6 +570,7 @@ function mirror(k: Kit, S: BodySinks, T: TruckShape, z: number, h: number): void
       if (q[1] < low) q[1] = low + (q[1] - low) * 0.02;
     };
     if (R) k.to(S.parts, CHROME);
+    else if (T.id === 'amarok') k.to(S.parts, PLASTIC);
     else k.to(S.paint);
     k.pillow(w, hh, 0.128, 0.045, 3, (q) => { cap(q); });
     // Turn signal blade
@@ -608,7 +617,7 @@ function rangerFlares(k: Kit, S: BodySinks, T: TruckShape): void {
 }
 
 /** Pressed arch lips: a flat band standing proud of the fender, rolled into the wheel well. */
-function amarokArches(k: Kit, S: BodySinks, T: TruckShape): void {
+function pressedArches(k: Kit, S: BodySinks, T: TruckShape): void {
   const D = curve([[0, 0.090], [0.12, 0.080], [0.24, 0.068], [0.40, 0.050], [0.75, 0.010], [0.86, 0.000], [0.94, -0.004], [1, -0.002]]);
   const O = curve([[0, -0.004], [0.12, 0.003], [0.24, 0.016], [0.40, 0.0205], [0.75, 0.0225], [0.86, 0.017], [0.94, 0.004], [1, -0.022]]);
   const vs = [0, 0.09, 0.15, 0.20, 0.26, 0.36, 0.55, 0.75, 0.82, 0.88, 0.94, 1];
@@ -620,7 +629,7 @@ function amarokArches(k: Kit, S: BodySinks, T: TruckShape): void {
 }
 
 /** Sweeps a section (distance outside the opening, stand-off) along a wheel arch. */
-function archBand(k: Kit, T: TruckShape, sink: Sink, P: V2[], D: (v: number) => number, O: (v: number) => number, vs: number[], body: (z: number, h: number, v: number) => number, end: (u: number) => number = () => 1): Surface {
+export function archBand(k: Kit, T: TruckShape, sink: Sink, P: V2[], D: (v: number) => number, O: (v: number) => number, vs: number[], body: (z: number, h: number, v: number) => number, end: (u: number) => number = () => 1): Surface {
   const M = P.length - 1;
   const f: Surface = (u, v, o) => {
     const t = clamp(u, 0, 1) * M;
@@ -830,7 +839,7 @@ function greenhouse(k: Kit, S: BodySinks, T: TruckShape): void {
       k.use(PLASTIC);
       for (const [z, r] of [[zr0 + 0.05, -0.35], [zr1 - 0.05, 0.35]]) k.at(x, y(z) + 0.014, z, () => k.pillow(0.040, 0.044, 0.15, 0.016, 2), r);
     } else {
-      k.to(S.parts, SATIN);
+      k.to(S.parts, T.id === 'amarok' ? PLASTIC : SATIN);
       k.at(x, y(0) + 0.034, (zr0 + zr1) / 2, () => k.pillow(0.030, 0.026, zr1 - zr0, 0.010, 2, (q) => { q[1] -= 0.024 * smooth(0.40, 0.5, Math.abs(q[2]) / (zr1 - zr0)); }));
       k.use(PLASTIC);
       for (const z of [zr0 + 0.06, (zr0 + zr1) / 2, zr1 - 0.06]) k.at(x, y(z) + 0.008, z, () => k.pillow(0.036, 0.036, 0.10, 0.012, 1));
@@ -852,27 +861,7 @@ function greenhouse(k: Kit, S: BodySinks, T: TruckShape): void {
       q[2] = q[2] * (1 - 0.72 * t) - 0.045 * t;
     }));
     if (T.id === 'l200' || T.id === 'hilux') return;
-    // Slim LED bar on low mounts at the front edge of the roof
-    const zl = zf(0) - 0.13;
-    const bx = (x: number): number => zl - 0.05 * (x / 0.55) ** 2;
-    const yb = pointOn(T.roof, 0, zl)[1] + 0.040;
-    k.to(S.parts, PLASTIC);
-    k.patch(14, 1, (u, v, o) => {
-      const x = lerp(-0.55, 0.55, u);
-      const a = v * Math.PI * 2;
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      o[0] = x;
-      o[1] = yb + 0.021 * Math.sign(s) * Math.abs(s) ** 0.45;
-      o[2] = bx(x) + 0.030 * Math.sign(c) * Math.abs(c) ** 0.45;
-    }, null, undefined, undefined, Array.from({ length: 21 }, (_, i) => i / 20));
-    for (const x of [-0.552, 0.552]) k.box(0.014, 0.046, 0.066, x, yb, bx(x), 0.006);
-    for (const x of [-0.42, 0.42]) k.box(0.03, 0.05, 0.05, x, yb - 0.030, bx(x) - 0.01, 0.006);
-    k.to(S.bar);
-    const lens: Surface = (x, h, o) => { o[0] = x; o[1] = h; o[2] = bx(x) + 0.0315; };
-    k.panel(lens, rounded([[-0.53, yb - 0.014, 0.01], [0.53, yb - 0.014, 0.01], [0.53, yb + 0.014, 0.01], [-0.53, yb + 0.014, 0.01]], 3), { du: 0.12, dv: 1, r: 0.002, depth: 0.003, out: [0, 0, 1] });
-    k.to(S.parts, PLASTIC_DARK);
-    for (let i = -9; i <= 9; i++) k.box(0.003, 0.028, 0.004, i * 0.0555, yb, bx(i * 0.0555) + 0.032, 0.001);
+    amarokRoof(k, S, T);
   }
 }
 
@@ -942,9 +931,9 @@ function bed(k: Kit, S: BodySinks, T: TruckShape): void {
   const zt = pointOn(T.tail(), 0, T.railH)[2];
   k.at(0, T.railH - 0.012, zt + 0.047, () => k.pillow(2 * xi + 0.02, 0.034, 0.096, 0.012, 2));
 
-  if (T.id === 'amarok') amarokGear(k, S, T, z0, z1);
+  if (T.id === 'amarok') amarokSportsBar(k, S, T);
   if (T.id === 'hilux' || R) hiluxHoop(k, S, T);
-  if (M) {
+  if (M || T.id === 'amarok') {
     // Roll-up cover: narrow slats under a soft top, held by side rails
     k.to(S.parts, { color: 0x0f1012, rough: 0.78, metal: 0, dirt: 0.6 });
     const y = T.railH + 0.010;
@@ -990,50 +979,6 @@ function hiluxHoop(k: Kit, S: BodySinks, T: TruckShape): void {
     edge((t) => zh - 0.62 * (1 - t) ** 2.4 - 0.151 - 0.02 * t);
     k.use(PLASTIC).at(x, T.railH + 0.008, zh - 0.36, () => k.pillow(0.085, 0.020, 0.86, 0.008, 1));
     k.use(GLOSS);
-  });
-}
-
-function amarokGear(k: Kit, S: BodySinks, T: TruckShape, z0: number, z1: number): void {
-  const fl = T.bedFloor + 0.011;
-  // Stainless styling bar
-  k.to(S.parts, CHROME);
-  const top = T.railH + 0.47;
-  const zh = T.bedFront - 0.17;
-  const x = 0.80;
-  k.tube([[x, T.railH - 0.02, zh - 0.05], [x - 0.012, T.railH + 0.25, zh - 0.035], [x - 0.07, top - 0.045, zh - 0.015], [x - 0.17, top, zh], [0, top + 0.012, zh + 0.006], [-x + 0.17, top, zh], [-x + 0.07, top - 0.045, zh - 0.015], [-x + 0.012, T.railH + 0.25, zh - 0.035], [-x, T.railH - 0.02, zh - 0.05]], 0.036, 16, { smooth: 60 });
-  k.sym(() => {
-    k.use(CHROME);
-    k.tube([[x - 0.055, top - 0.055, zh - 0.02], [x - 0.012, T.railH + 0.24, zh - 0.42], [x, T.railH - 0.01, zh - 0.86]], 0.030, 14, { smooth: 16 });
-    k.use(PLASTIC);
-    k.at(x, T.railH + 0.012, zh - 0.05, () => k.pillow(0.10, 0.026, 0.13, 0.010, 1));
-    k.at(x, T.railH + 0.012, zh - 0.85, () => k.pillow(0.10, 0.026, 0.15, 0.010, 1));
-  });
-  // Recovery boards
-  const ORANGE: Look = { color: 0xc2410c, rough: 0.66, metal: 0, dirt: 0.6 };
-  const bz = (z0 + z1) / 2 - 0.02;
-  for (let i = 0; i < 2; i++) {
-    k.to(S.parts, ORANGE);
-    k.at(0.27, fl + 0.022 + i * 0.044, bz, () => {
-      k.pillow(0.31, 0.030, 1.10, 0.012, 1, (q) => { q[1] += 0.03 * smooth(0.38, 0.55, Math.abs(q[2])); });
-      if (i) for (let j = -7; j <= 7; j++) for (const a of [-0.09, 0, 0.09]) k.box(0.045, 0.016, 0.026, a, 0.018, j * 0.062, 0.005);
-    });
-  }
-  k.use(PLASTIC_DARK);
-  for (const z of [bz - 0.34, bz + 0.34]) k.box(0.33, 0.012, 0.036, 0.27, fl + 0.105, z, 0.003);
-  // Jerrycan
-  const RED: Look = { color: 0x7f1717, rough: 0.5, metal: 0.1, dirt: 0.5 };
-  k.at(-0.40, fl + 0.215, z0 - 0.20, () => {
-    k.to(S.parts, RED).pillow(0.165, 0.40, 0.33, 0.030, 3);
-    for (const s of [-1, 1]) for (const a of [0.72, -0.72]) k.box(0.012, 0.30, 0.022, s * 0.081, -0.01, 0, 0.005, a);
-    for (const a of [-0.045, 0, 0.045]) k.tube([[a, 0.19, -0.11], [a, 0.235, -0.085], [a, 0.235, 0.05], [a, 0.19, 0.075]], 0.008, 6, { smooth: 10 });
-    k.use(PLASTIC_DARK).cyl(0.026, 0.05, 0, 0.215, 0.125, 'y', 12);
-  });
-  // Tool case
-  k.at(-0.02, fl + 0.12, z0 - 0.24, () => {
-    k.to(S.parts, PLASTIC).pillow(0.50, 0.23, 0.36, 0.022, 2);
-    k.use(PLASTIC_DARK).box(0.51, 0.010, 0.37, 0, 0.055, 0, 0.003);
-    k.use(SATIN);
-    for (const a of [-0.15, 0.15]) k.box(0.05, 0.05, 0.012, a, 0.05, -0.184, 0.004);
   });
 }
 
@@ -1489,7 +1434,7 @@ function amarokFront(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): void {
     k.bead(T.wrap(() => -0.020), rounded([[0.612, 1.006], [0.612, 0.904, 0.02], [0.80, 0.902, 0.05], [sLow - 0.035, 0.905, 0.03], [sBack - 0.045, 0.985]], 5), 0.013, 0.010, { out: [0.2, 0, 1], step: 0.03 });
     k.to(S.parts, CHROME);
     k.bead(T.wrap(() => -0.034), [[0.63, 1.010], [0.88, 1.012], [sBack - 0.06, 1.0]], 0.012, 0.008, { out: [0.2, 0, 1], step: 0.04 });
-    k.use(AMBER);
+    k.use(HOUSING);
     k.panel(T.wrap(() => -0.040), rounded([[0.915, 0.925, 0.012], [sLow - 0.055, 0.925, 0.012], [sBack - 0.07, 0.985, 0.012], [0.92, 0.992, 0.012]], 3), { r: 0.004, depth: 0.02, out: [0.6, 0, 1] });
   }));
 }
@@ -1512,10 +1457,10 @@ function amarokRear(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): void {
     du: 0.10, dv: 0.05, gap: 0.004, r: 0.006, depth: 0.05, out: B,
     fineU: [[0.64, 0.68, 0.0125], [-0.68, -0.64, 0.0125]], fineV: [[0.765, 0.805, 0.0125], [1.085, 1.145, 0.010], [1.18, 1.24, 0.015]]
   });
-  k.to(S.parts, GLOSS);
+  k.to(S.paint);
   const hh = 1.166;
   k.at(0, hh, pointOn(gate, 0, hh)[2] - 0.004, () => k.pillow(0.215, 0.046, 0.026, 0.012, 2));
-  k.use(CHROME);
+  k.to(S.parts, SATIN);
   k.at(0, hh + 0.012, pointOn(gate, 0, hh)[2] - 0.018, () => k.pillow(0.185, 0.008, 0.006, 0.0025, 1));
   vwBadge(k, S, gate, 1.008, 0.070, 0.010, -1, B);
   // Name on the left, engine on the right (seen from behind)
@@ -1533,30 +1478,8 @@ function amarokRear(k: Kit, S: BodySinks, T: TruckShape, A: TruckAtlas): void {
     k.panel(T.wrap(), [[P.sAtZ(tl + 0.10), 0.742], [P.sAtZ(tl + 0.10), 0.868], [s1, 0.868], [s1, 0.742]], { du: 0.03, dv: 0.05, gap: 0.0015, r: 0.005, depth: 0.02, out: [0.5, 0, -1] });
   });
 
-  // --- Chrome step bumper with a black tread ---
-  const bt = 0.728;
-  const bo = (s: number, h: number): number => 0.058 * smooth(P.sAtZ(tl + 0.42), P.sAtZ(tl + 0.18), s) + 0.026 * (1 - ((h - 0.645) / 0.12) ** 2) * smooth(P.sAtZ(tl + 0.42), P.sAtZ(tl + 0.18), s);
-  const bmp = T.wrap(bo);
-  const sb = P.sAtZ(tl + 0.40);
-  k.sym(() => {
-    k.to(S.parts, CHROME);
-    k.panel(bmp, rounded([[sb, 0.545, 0.03], [sb, bt, 0.02], [L, bt], [L, 0.50], [L - 0.50, 0.50, 0.1]], 5), { du: 0.05, dv: 0.025, r: 0.012, depth: 0.05, seg: 2, out: B });
-    k.use(PLASTIC);
-    k.patch(22, 1, (u, v, o) => {
-      const p = pointOn(bmp, lerp(sb + 0.02, L, u), bt);
-      const q = pointOn(T.wrap(() => -0.05), lerp(sb + 0.02, L, u), bt);
-      o[0] = lerp(p[0], q[0], v * 0.98 + 0.02);
-      o[1] = bt + 0.001;
-      o[2] = lerp(p[2], q[2], v * 0.98 + 0.02);
-    }, [0, 1, 0]);
-    k.use(RUBBER);
-    for (let i = 0; i < 3; i++) k.box(0.42, 0.008, 0.014, 0.52, bt + 0.004, tl + 0.012 + i * 0.024, 0.003);
-    k.use(PLASTIC);
-    k.panel(T.wrap((s, h) => bo(s, h) + 0.004), rounded([[P.sAtX(0.80, true), 0.52, 0.02], [P.sAtX(0.83, true), 0.575, 0.02], [L, 0.575], [L, 0.505]], 4), { du: 0.06, dv: 0.03, r: 0.006, depth: 0.012, out: B });
-    k.use({ color: 0x8e0f0f, rough: 0.15, metal: 0, dirt: 0.3 });
-    k.panel(bmp, rounded([[P.sAtX(0.74, true), 0.532, 0.008], [P.sAtX(0.74, true), 0.560, 0.008], [P.sAtX(0.58, true), 0.560, 0.008], [P.sAtX(0.58, true), 0.532, 0.008]], 3), { r: 0.002, depth: 0.003, off: 0.007, out: B });
-  });
-  bumperBadge(k, S, T.tail((u, h) => bo(L - Math.abs(u), h) + 0.012), 0.628, A, -1, B);
+  amarokRearBumper(k, S, T, tl);
+  bumperBadge(k, S, (u, h, o) => { o[0] = u; o[1] = h; o[2] = tl - 0.103; }, 0.632, A, -1, B);
 }
 
 // =====================================================================================================================

@@ -81,7 +81,7 @@ function sanitizeName(raw, fallback) {
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
-const VEHICLE_COLORS = { ranger: '#c6ccd2', amarok: '#1d4d85', l200: '#c4581c', jimny: '#c9cf3a', hilux: '#eceef0', rubicon: '#a3181f' };
+const VEHICLE_COLORS = { ranger: '#c6ccd2', amarok: '#eceeec', l200: '#c4581c', jimny: '#c9cf3a', hilux: '#eceef0', rubicon: '#a3181f' };
 
 function sanitizeVehicleId(raw) {
   return Object.hasOwn(VEHICLE_COLORS, raw) ? raw : 'ranger';

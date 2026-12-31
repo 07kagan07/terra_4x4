@@ -197,7 +197,7 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
     model: 'Amarok V6 3.0 TDI 4MOTION',
     displayName: 'VW Amarok V6 4MOTION',
     shortName: 'VW Amarok V6',
-    defaultColor: '#1d4d85',
+    defaultColor: '#eceeec',
     // Real Gen 1 Facelift V6 3.0 TDI 4MOTION specs (distinct shorter wheelbase & Torsen feel!)
     length: 5.25,
     width: 1.95,

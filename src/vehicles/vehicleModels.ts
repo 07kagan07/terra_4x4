@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PAINTS } from '../game/style';
 import { VEHICLE_SPECS, VehicleSpec } from './specs';
+import { WHEEL_OUT } from './amarokKit';
 import { VehiclePhysics } from '../physics/vehiclePhysics';
 import { TireDeformationTelemetry } from '../physics/tireContactTypes';
 import { createContactShadowTexture } from '../world/terrainMaterial';
@@ -146,6 +147,8 @@ function prewarmOtherTrucks(): void {
   else setTimeout(build, 600);
 }
 
+const SOLID_WHITE = 'eceeec';
+
 /** Lamp brightness: running (lights off), lights on. */
 const HEAD_GLOW = [0.9, 4.2] as const;
 const BAR_GLOW = [0.05, 3.4] as const;
@@ -176,6 +179,9 @@ export function createVehicleVisual(
     zFront,
     zRear
   );
+  // The Amarok comes with dark windows
+  const stockFilm = spec.id === 'amarok' ? 0.85 : 0;
+  mats.film.value = stockFilm;
   const geo = getTruckGeometry(spec);
   prewarmOtherTrucks();
 
@@ -253,6 +259,7 @@ export function createVehicleVisual(
     pivot.add(tireRig.spinGroup);
     // Non-spinning multi-piston brake caliper attached directly to pivot (steers with wheel, NEVER spins!)
     pivot.add(tireRig.caliperGroup);
+    if (spec.id === 'amarok') for (const g of [tireRig.spinGroup, tireRig.caliperGroup]) g.position.x = (isLeft ? 1 : -1) * WHEEL_OUT[i >> 1];
     root.add(pivot);
 
     wheelPivots.push(pivot);
@@ -290,10 +297,12 @@ export function createVehicleVisual(
     const p = PAINTS[n] ?? PAINTS[0];
     coatNow = n;
     if (n) paintMaterial.color.setHex(p.color); else paintMaterial.color.copy(baseColor);
-    paintMaterial.metalness = p.metal;
+    // Candy White is a solid paint: with metal in it, it would look silver
+    paintMaterial.metalness = !n && spec.id === 'amarok' && baseColor.getHexString() === SOLID_WHITE ? 0.04 : p.metal;
     paintMaterial.roughness = p.rough;
     paintMaterial.clearcoat = p.coat;
   };
+  coat(0);
   let xrayActive = false;
   let lightsOn = false;
   const applyLights = (on: boolean): void => {
@@ -555,7 +564,7 @@ export function createVehicleVisual(
       coat(coatNow);
     },
     setPaint: coat,
-    setFilm(n: number) { mats.film.value = [0, 0.62, 0.93][n] ?? 0; },
+    setFilm(n: number) { mats.film.value = [stockFilm, 0.62, 0.93][n] ?? stockFilm; },
     setLights(on: boolean) {
       applyLights(on);
       for (const s of spotLights) s.intensity = on ? 170 : 0;

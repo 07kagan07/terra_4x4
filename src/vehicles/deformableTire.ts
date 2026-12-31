@@ -436,7 +436,7 @@ export function createDeformableTireMesh(
 
   // 1. High-resolution GPU-Deforming Rubber Tire Mesh (finer for the local truck; cached and shared)
   // L200: six straight spokes, machined faces over dark pockets
-  const isL200 = spec.id === 'l200', isJimny = spec.id === 'jimny', isHilux = spec.id === 'hilux', isRubicon = spec.id === 'rubicon';
+  const isL200 = spec.id === 'l200', isJimny = spec.id === 'jimny', isHilux = spec.id === 'hilux', isRubicon = spec.id === 'rubicon', isAmarok = spec.id === 'amarok';
   const sizeLabel = isRanger ? 'LT285/70R17' : isL200 || isHilux ? '265/60R18' : isRubicon ? 'LT285/70R17' : isJimny ? '215/75R15' : 'LT255/60R18';
   const uniforms: TireShaderUniforms = {
     uArcIndents: { value: new Float32Array(TIRE_ARC_SAMPLES) },
@@ -468,13 +468,13 @@ export function createDeformableTireMesh(
 
   // 2. Concave Machined Alloy Wheel Materials (2017 Ranger: deep-dish matte-black vs Amarok: diamond-cut silver)
   const rimFaceMat = new THREE.MeshStandardMaterial({
-    color: isRanger ? 0x3c4249 : isJimny ? 0x353a40 : isRubicon ? 0xa3a8ad : 0xdde4ed,
-    roughness: isRanger ? 0.32 : isRubicon ? 0.30 : 0.16,
-    metalness: isRanger ? 0.85 : 0.92,
+    color: isAmarok ? 0x0e1012 : isRanger ? 0x3c4249 : isJimny ? 0x353a40 : isRubicon ? 0xa3a8ad : 0xdde4ed,
+    roughness: isAmarok ? 0.36 : isRanger ? 0.32 : isRubicon ? 0.30 : 0.16,
+    metalness: isAmarok ? 0.4 : isRanger ? 0.85 : 0.92,
     envMapIntensity: isRanger ? 1.1 : 1.5
   });
   const rimAccentMat = new THREE.MeshStandardMaterial({
-    color: isRanger ? 0x2b313a : 0x262c36,
+    color: isAmarok ? 0xaab1b9 : isRanger ? 0x2b313a : 0x262c36,
     roughness: isRanger ? 0.34 : 0.20,
     metalness: isRanger ? 0.78 : 0.94
   });
@@ -534,11 +534,12 @@ export function createDeformableTireMesh(
       ? { count: 5, a0: 0.13, a1: 0.13, w0: 0.050, w1: 0.040, x0: halfW * 0.40, x1: halfW * 0.74, depth: 0.046, r0: 0.05, r1: rimR * 0.97 }
       : isJimny
       ? { count: 8, a0: 0.10, a1: 0.15, w0: 0.026, w1: 0.030, x0: halfW * 0.50, x1: halfW * 0.72, depth: 0.03, r0: 0.05, r1: rimR * 0.97 }
-      : { count: 5, a0: 0.2, a1: 0.17, w0: 0.03, w1: 0.036, x0: halfW * 0.62, x1: halfW * 0.74, depth: 0.034, r0: 0.05, r1: rimR * 0.97 },
+      // Amarok: black split spokes in a deep dish, their edges milled bright
+      : { count: 6, a0: 0.12, a1: 0.21, w0: 0.036, w1: 0.040, x0: halfW * 0.40, x1: halfW * 0.78, depth: 0.012, r0: 0.05, r1: rimR * 0.97 },
     outerSign
   );
   spinGroup.add(new THREE.Mesh(spokes.face, rimFaceMat), new THREE.Mesh(spokes.flank, isRanger ? rimFaceMat : rimAccentMat));
-  if (isRanger) {
+  if (isRanger || isAmarok) {
     // Milled beadlock bolts around the outer lip
     const beadBoltGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 0.012, 6).rotateZ(Math.PI / 2);
     for (let i = 0; i < 12; i++) {

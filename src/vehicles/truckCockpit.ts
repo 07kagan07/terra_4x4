@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, Kit, lerp, Look, rounded, Sink, smooth, Surface, V2, V3 } from './panelMesher';
 import { CHROME, GLOSS, PLASTIC_DARK, pointOn, SATIN } from './truckBody';
 import { TruckShape } from './truckShape';
+import { amarokArtQuads, amarokConsole, amarokDashboard, amarokMats, amarokOverhead, amarokScreen, amarokSeatSeams, amarokVisorLabel, amarokWheel, SILVER, type ArtQuad, type CabinFrame } from './amarokCockpit';
 
 /**
  * The driver's workplace. The interior in truckBody.ts is what others see through the glass; this one replaces it in the
@@ -18,6 +19,13 @@ export interface CockpitLayout {
   /** centre, tilt and size of the instrument face and of the centre display */
   cluster: { at: V3; tilt: number; w: number; h: number };
   screen: { at: V3; tilt: number; w: number; h: number };
+  /** lit prints elsewhere in the cabin */
+  art?: ArtQuad[];
+}
+
+/** Where the lamp in the headliner sits */
+function domeZ(T: TruckShape): number {
+  return lerp(T.zC(T.roofH) + 0.03, pointOn(T.glassFront, 0, T.roofH - 0.035)[2] - 0.020, 0.86);
 }
 
 const UP: V3 = [0, 1, 0];
@@ -29,12 +37,14 @@ export function cockpitLayout(T: TruckShape): CockpitLayout {
   const zd = T.zF - (R ? 0.50 : 0.49);
   const hd = T.hb;
   const x = 0.385;
+  const A = T.id === 'amarok';
   return {
     eye: [x, hd + (R ? 0.325 : 0.330), T.doorSplit + (R ? 0.225 : 0.225)],
     wheel: [x, hd - 0.026, zd - 0.318],
     wheelTilt: 0.42,
     cluster: { at: [x, hd + 0.016, zd - 0.160], tilt: 0.30, w: 0.316, h: 0.116 },
-    screen: { at: [0, hd - (R ? 0.030 : 0.034), zd - 0.208], tilt: 0.16, w: R ? 0.216 : 0.226, h: R ? 0.1296 : 0.1356 }
+    ...(A ? { art: amarokArtQuads(hd, zd, T.sill + 0.06, T.roofH, domeZ(T)) } : {}),
+    screen: A ? amarokScreen(hd, zd) : { at: [0, hd - (R ? 0.030 : 0.034), zd - 0.208], tilt: 0.16, w: R ? 0.216 : 0.226, h: R ? 0.1296 : 0.1356 }
   };
 }
 
@@ -53,7 +63,7 @@ function pad(k: Kit, prof: V2[], x0: number, x1: number, out: V3, nx: number, nv
 
 /** `cg` is the height of the body's origin above the ground, which the caller's transform has already taken off. */
 export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg: number): void {
-  const R = T.isRanger, J = T.id === 'rubicon', H = T.id === 'hilux';
+  const R = T.isRanger, J = T.id === 'rubicon', H = T.id === 'hilux', A = T.id === 'amarok';
   const L = cockpitLayout(T);
   const fl = T.sill + 0.06;
   const zf = T.zF - 0.42;
@@ -67,11 +77,11 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
   const HARD: Look = { color: R ? 0x42464c : 0x3a3e44, rough: 0.80, metal: 0, dirt: 0 };
   const DARK: Look = { color: 0x1d1f22, rough: 0.86, metal: 0, dirt: 0 };
   const LINER: Look = { color: J ? 0x54575b : R ? 0xb3ada1 : 0xa9a8a4, rough: 0.96, metal: 0, dirt: 0 };
-  const CLOTH: Look = { color: R ? 0x3a3d43 : 0x33363b, rough: 0.94, metal: 0, dirt: 0 };
-  const INSERT: Look = { color: R ? 0x4d535b : 0x4c525a, rough: 0.96, metal: 0, dirt: 0 };
-  const STITCH: Look = { color: J ? 0xb8231f : R ? 0xc8741c : H ? 0x8d9299 : 0x7f9ab8, rough: 0.8, metal: 0, dirt: 0 };
+  const CLOTH: Look = { color: A ? 0x232427 : R ? 0x3a3d43 : 0x33363b, rough: A ? 0.58 : 0.94, metal: 0, dirt: 0 };
+  const INSERT: Look = { color: A ? 0x3d3c3d : R ? 0x4d535b : 0x4c525a, rough: 0.96, metal: 0, dirt: 0 };
+  const STITCH: Look = { color: J ? 0xb8231f : R ? 0xc8741c : H || A ? 0x8d9299 : 0x7f9ab8, rough: 0.8, metal: 0, dirt: 0 };
   const LEATHER: Look = { color: 0x26282b, rough: 0.60, metal: 0, dirt: 0 };
-  const TRIM: Look = J ? { color: 0x8c1613, rough: 0.42, metal: 0.25, dirt: 0 } : R || H ? { color: 0x8f959c, rough: 0.36, metal: 0.8, dirt: 0 } : { color: 0x15171a, rough: 0.22, metal: 0.1, dirt: 0 };
+  const TRIM: Look = A ? SILVER : J ? { color: 0x8c1613, rough: 0.42, metal: 0.25, dirt: 0 } : R || H ? { color: 0x8f959c, rough: 0.36, metal: 0.8, dirt: 0 } : { color: 0x15171a, rough: 0.22, metal: 0.1, dirt: 0 };
   const LEGEND: Look = { color: 0xc9d0d6, rough: 0.7, metal: 0, dirt: 0 };
 
   k.to(cabin, DARK);
@@ -99,8 +109,9 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
   }, DOWN);
   // Seam down the middle, dome lamp, grab handles
   k.use(DARK);
-  const zl = lerp(back, front(0), 0.86);
-  k.at(0, T.roofH - 0.034, zl, () => {
+  const zl = domeZ(T);
+  if (A) amarokOverhead(k, LINER, DARK, T.roofH, zl);
+  else k.at(0, T.roofH - 0.034, zl, () => {
     k.use(HARD).pillow(0.150, 0.022, 0.120, 0.012, 1);
     k.use(LEGEND);
     for (const s of [-1, 1]) k.at(s * 0.034, -0.010, 0.012, () => k.pillow(0.050, 0.006, 0.050, 0.003, 1));
@@ -113,7 +124,8 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
     const zv = front(x) - 0.112;
     k.at(x, T.roofH - 0.054, zv, () => {
       k.pillow(0.40, 0.014, 0.150, 0.006, 1);
-      k.use({ ...LINER, color: 0x8f8b83 }).box(0.11, 0.002, 0.050, 0, -0.0075, -0.01, 0.001);
+      if (A && x < 0) amarokVisorLabel(k);
+      else k.use({ ...LINER, color: 0x8f8b83 }).box(0.11, 0.002, 0.050, 0, -0.0075, -0.01, 0.001);
       k.use(HARD).cyl(0.006, 0.40, 0, 0.002, 0.070, 'x', 8);
     }, 0.04);
   }
@@ -194,7 +206,7 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
         k.use(HARD);
         for (const z of frontDoor ? [-0.040, 0.0, 0.040] : [0]) k.box(0.020, 0.007, 0.026, 0, 0.006, z, 0.002, 0.15);
       }, -0.05);
-      k.use(TRIM);
+      k.use(A ? DARK : TRIM);
       const xs = skin(zm + len * 0.36, hd - 0.075) - 0.012;
       k.at(xs, hd - 0.082, zm + len * 0.34, () => {
         k.pillow(0.012, 0.050, 0.120, 0.006, 1);
@@ -222,6 +234,9 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
     p[1] -= 0.010 * e ** 6;
   };
   const W = 0.880;
+  const frame = (): CabinFrame => ({ L, zd, hd, fl, bend, pad, C: { SOFT, HARD, DARK, LINER, LEATHER, TRIM, LEGEND, STITCH } });
+  if (A) amarokDashboard(k, frame());
+  else {
   // Upper pad
   k.use(SOFT);
   pad(k, [[zd + 0.34, hd - 0.014], [zd + 0.16, hd + 0.008], [zd - 0.02, hd + 0.010], [zd - 0.110, hd + 0.000], [zd - 0.152, hd - 0.022], [zd - 0.166, hd - 0.052]], -W, W, [0, 1, -0.4], 28, 14, bend);
@@ -326,6 +341,8 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
     k.tube([[-half + 0.05, T.roofH - 0.100, T.doorSplit], [0, T.roofH - 0.088, T.doorSplit], [half - 0.05, T.roofH - 0.100, T.doorSplit]], 0.030, 10, { smooth: 10 });
   }
 
+  }
+
   // --- Instrument binnacle: a hood over the face, open towards the driver ---
   const C = L.cluster;
   k.at(C.at[0], C.at[1], C.at[2], () => {
@@ -384,7 +401,7 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
     }
   }, L.wheelTilt);
   // Light switch by the door
-  k.at(0.625, hd - 0.150, zd - 0.170 + 0.075 * (0.625 / 0.85) ** 4, () => {
+  k.at(0.625, hd - (A ? 0.205 : 0.150), zd - 0.170 + 0.075 * (0.625 / 0.85) ** 4, () => {
     k.use(DARK).pillow(0.100, 0.060, 0.012, 0.006, 1);
     k.use(CHROME).cyl(0.0195, 0.006, 0.014, 0, -0.006, 'z', 24);
     k.use(LEATHER).cyl(0.017, 0.016, 0.014, 0, -0.012, 'z', 24);
@@ -400,6 +417,10 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
   }
 
   // =================================================== Console =====================================================
+  if (A) {
+    amarokConsole(k, frame());
+    amarokMats(k, frame(), zf);
+  } else {
   const hc = fl + 0.36;
   const zs = zd - 0.40;
   k.use(HARD);
@@ -430,13 +451,15 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
   k.use(STITCH);
   for (const s of [-1, 1]) k.tube([[s * 0.088, fl + 0.4195, zd - 0.92], [s * 0.088, fl + 0.4195, zd - 0.68]], 0.0011, 4);
 
+  }
+
   // =================================================== Seats =======================================================
   const seat = (x: number, z: number): void => {
     const cy = fl + 0.33;
     k.use(CLOTH);
     k.at(x, cy, z + 0.14, () => k.pillow(0.50, 0.15, 0.50, 0.055, 3, (q) => { q[1] += 0.030 * smooth(0.14, 0.24, Math.abs(q[0])) * smooth(-0.02, 0.05, q[1]); }), -0.08);
     k.use(INSERT);
-    k.at(x, cy + 0.016, z + 0.15, () => k.pillow(0.28, 0.14, 0.46, 0.04, 2), -0.08);
+    k.at(x, cy + 0.016, z + 0.15, () => { k.pillow(0.28, 0.14, 0.46, 0.04, 2); if (A) amarokSeatSeams(k, false); }, -0.08);
     k.use(CLOTH);
     k.at(x, cy + 0.36, z - 0.135, () => {
       k.pillow(0.485, 0.62, 0.14, 0.055, 3, (q) => {
@@ -444,6 +467,7 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
         q[0] *= 1 - 0.16 * smooth(0.02, 0.31, q[1]);
       });
       k.use(INSERT).at(0, -0.02, 0.012, () => k.pillow(0.265, 0.52, 0.135, 0.04, 2));
+      if (A) amarokSeatSeams(k, true);
       k.use(STITCH);
       for (const s of [-1, 1]) k.tube([[s * 0.136, -0.24, 0.080], [s * 0.136, 0.0, 0.083], [s * 0.130, 0.23, 0.076]], 0.0022, 4);
       k.use(SATIN);
@@ -484,18 +508,19 @@ export function buildCockpit(k: Kit, cabin: Sink, wheel: Sink, T: TruckShape, cg
   }
   k.occ = 1;
 
-  steeringWheel(k, wheel, T, cg, { LEATHER, HARD, DARK, STITCH, TRIM, LEGEND });
+  steeringWheel(k, wheel, T, cg, { SOFT, LINER, LEATHER, HARD, DARK, STITCH, TRIM, LEGEND });
 }
 
 /** Built round its own hub, the spokes in the x-y plane, the driver looking along +z. */
-function steeringWheel(k: Kit, sink: Sink, T: TruckShape, cg: number, C: Record<'LEATHER' | 'HARD' | 'DARK' | 'STITCH' | 'TRIM' | 'LEGEND', Look>): void {
+function steeringWheel(k: Kit, sink: Sink, T: TruckShape, cg: number, C: Record<'SOFT' | 'LINER' | 'LEATHER' | 'HARD' | 'DARK' | 'STITCH' | 'TRIM' | 'LEGEND', Look>): void {
   const R = T.isRanger;
   const r = 0.188;
+  const A = T.id === 'amarok';
   k.occ = 1;
   const rim = (a: number): V3 => {
     let x = Math.cos(a) * r;
     let y = Math.sin(a) * r;
-    if (!R) y = Math.max(y, -0.158 - 0.004 * Math.cos(x * 12)); // flat bottom
+    if (!R) y = Math.max(y, (A ? -0.174 : -0.158) - 0.004 * Math.cos(x * 12)); // flat bottom
     return [x, y, 0];
   };
   k.push(new THREE.Matrix4().makeTranslation(0, cg, 0), () => {
@@ -532,6 +557,7 @@ function steeringWheel(k: Kit, sink: Sink, T: TruckShape, cg: number, C: Record<
       const l = Math.hypot(p[0], p[1]);
       k.at(p[0], p[1], 0, () => k.tube(Array.from({ length: 12 }, (_, i): V3 => [Math.cos((i / 12) * 6.2832) * 0.0162, 0, Math.sin((i / 12) * 6.2832) * 0.0178]), 0.0011, 4, { closed: true }), 0, 0, Math.atan2(p[1] / l, p[0] / l));
     }
+    if (A) { amarokWheel(k, C); return; }
     // Airbag cover
     k.use(C.DARK);
     k.at(0, -0.006, 0.010, () => k.pillow(R ? 0.150 : 0.128, R ? 0.112 : 0.118, 0.052, 0.026, 3, (q) => {

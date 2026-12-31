@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { VehicleSpec } from './specs';
 import { CABIN_DEPTH_GLSL } from './truckMaterials';
 import { CockpitLayout } from './truckCockpit';
+import { amarokArt, amarokCluster, amarokRadio, artUv } from './amarokCockpit';
 
 /**
  * Instrument cluster and centre display. The dial faces and the lamp symbols are painted once; needles and lamps are
@@ -53,7 +54,7 @@ const faces = new Map<string, THREE.CanvasTexture>();
 function rpmMax(spec: VehicleSpec): number {
   return spec.redlineRpm > 5200 ? 8000 : 6000;
 }
-const speedMax = (spec: VehicleSpec): number => (spec.id === 'amarok' ? 220 : 200);
+const speedMax = (spec: VehicleSpec): number => (spec.id === 'amarok' ? 240 : 200);
 
 function lampIcon(g: CanvasRenderingContext2D, i: number, x: number, y: number, s: number): void {
   const COLORS = ['#ffb000', '#ffb000', '#39d667', '#39d667', '#4aa3ff', '#ff3b2f', '#ffb000', '#ffb000', '#ff3b2f', '#ffb000'];
@@ -137,7 +138,7 @@ function lampIcon(g: CanvasRenderingContext2D, i: number, x: number, y: number, 
 function faceTexture(spec: VehicleSpec): THREE.CanvasTexture {
   const hit = faces.get(spec.id);
   if (hit) return hit;
-  const R = spec.id === 'ranger';
+  const R = spec.id === 'ranger', A = spec.id === 'amarok';
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
@@ -181,8 +182,9 @@ function faceTexture(spec: VehicleSpec): THREE.CanvasTexture {
       if (!M) continue;
       const t = label(v);
       g.fillStyle = v >= redFrom ? '#ff6455' : '#f4f6f8';
-      g.font = `600 ${t.length > 2 ? 31 : 37}px "Segoe UI", Arial, sans-serif`;
-      const rr = DIAL_R - (t.length > 2 ? 56 : 51);
+      const dense = A && d === 1;
+      g.font = `600 ${dense ? 23 : t.length > 2 ? 31 : 37}px "Segoe UI", Arial, sans-serif`;
+      const rr = DIAL_R - (dense ? 47 : t.length > 2 ? 56 : 51);
       g.fillText(t, x + Math.cos(a) * rr, CY + Math.sin(a) * rr + 2);
     }
     g.fillStyle = '#aab3bc';
@@ -192,7 +194,7 @@ function faceTexture(spec: VehicleSpec): THREE.CanvasTexture {
   const rm = rpmMax(spec);
   dial(0, rm, 1000, 250, (v) => String(v / 1000), spec.redlineRpm - 100, '×1000 d/dk');
   const sm = speedMax(spec);
-  dial(1, sm, 20, 5, (v) => (v % 40 === 0 ? String(v) : ''), 1e9, 'km/sa');
+  dial(1, sm, 20, 5, (v) => (A ? v > 0 : v % 40 === 0) ? String(v) : '', 1e9, 'km/sa');
   // Recess for the display
   g.fillStyle = '#020303';
   g.beginPath();
@@ -227,6 +229,7 @@ const f1 = (v: number): string => v.toFixed(4);
 const FRAG = /* glsl */ `
   uniform sampler2D uFace;
   uniform sampler2D uDyn;
+  uniform sampler2D uArt;
   uniform vec2 uNeedle;
   uniform vec4 uLampA, uLampB;
   uniform vec2 uLampC;
@@ -255,7 +258,12 @@ const FRAG = /* glsl */ `
   }
   void main() {
     vec3 col;
-    if (vKind > 0.5) {
+    if (vKind > 1.5) {
+      // Prints lit from behind; the reading light is a lamp and shines
+      vec4 art = texture2D(uArt, vP);
+      if (art.a < 0.5) discard;
+      col = art.rgb * (vKind > 2.5 ? 1.15 + 0.9 * uGlow : 0.75 + 0.55 * uGlow);
+    } else if (vKind > 0.5) {
       col = texture2D(uDyn, vP).rgb * (0.85 + 0.35 * uGlow);
     } else {
       vec2 p = vP * vec2(${W}.0, ${FACE_H}.0);
@@ -299,14 +307,23 @@ export class CockpitInstruments {
   private rpmShown = 0;
   private speedShown = 0;
   private sincePaint = 1;
+  private readonly art: THREE.CanvasTexture | null = null;
   private clock = '';
   private clockTimer = 0;
 
   constructor(private readonly spec: VehicleSpec, L: CockpitLayout, cg: number) {
     const c = document.createElement('canvas');
-    c.width = DYN_W;
-    c.height = DYN_H;
+    // The large head unit carries small print
+    const fine = spec.id === 'amarok' ? 1.5 : 1;
+    c.width = DYN_W * fine;
+    c.height = DYN_H * fine;
     this.g = c.getContext('2d')!;
+    this.g.scale(fine, fine);
+    if (L.art) {
+      this.art = new THREE.CanvasTexture(amarokArt());
+      this.art.colorSpace = THREE.SRGBColorSpace;
+      this.art.anisotropy = 8;
+    }
     this.dyn = new THREE.CanvasTexture(c);
     this.dyn.colorSpace = THREE.SRGBColorSpace;
     this.dyn.anisotropy = 4;
@@ -317,6 +334,7 @@ export class CockpitInstruments {
       uniforms: {
         uFace: { value: faceTexture(spec) },
         uDyn: { value: this.dyn },
+        uArt: { value: this.art },
         uNeedle: { value: new THREE.Vector2() },
         uLampA: { value: new THREE.Vector4() },
         uLampB: { value: new THREE.Vector4() },
@@ -345,11 +363,12 @@ export class CockpitInstruments {
     };
     add(L.cluster, 0, 0.002, [0, 1, 1, 0]);
     add(L.screen, 1, -0.0012, [SCREEN[0] / DYN_W, 0, 1, 1]);
+    for (const a of L.art ?? []) add(a, a.lamp ? 3 : 2, 0, artUv(a.px));
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setAttribute('aKind', new THREE.Float32BufferAttribute(kind, 1));
-    geo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    geo.setIndex(Array.from({ length: kind.length / 4 }, (_, i) => [0, 1, 2, 0, 2, 3].map((q) => q + i * 4)).flat());
     this.mesh = new THREE.Mesh(geo, this.mat);
   }
 
@@ -408,6 +427,17 @@ export class CockpitInstruments {
     const accent = R ? '#7fd0f5' : '#e8ecf0';
     const F = (px: number, w = 600): string => `${w} ${px}px "Segoe UI", Arial, sans-serif`;
     g.textBaseline = 'middle';
+    if (this.spec.id === 'amarok') {
+      amarokCluster(g, r, this.clock, DYN_H);
+      g.save();
+      g.translate(SCREEN[0], 0);
+      g.beginPath();
+      g.rect(0, 0, SCREEN[2], SCREEN[3]);
+      g.clip();
+      amarokRadio(g, r, this.clock, SCREEN[2], SCREEN[3], this.spec.availableModes);
+      g.restore();
+      return;
+    }
     // --- Between the dials ---
     g.fillStyle = '#05080b';
     g.fillRect(0, 0, 280, DYN_H);
@@ -524,5 +554,6 @@ export class CockpitInstruments {
     this.mesh.geometry.dispose();
     this.mat.dispose();
     this.dyn.dispose();
+    this.art?.dispose();
   }
 }
